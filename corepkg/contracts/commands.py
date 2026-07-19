@@ -1,0 +1,111 @@
+"""CommandBus - 进程内命令总线(PR-15)。
+
+设计:
+- Command 是冻结 msgspec.Struct 子类的基类,handler 注册到 bus。
+- bus.dispatch(cmd) 调用 handler,handler 返回 list[Intent]。
+- 与 EventBus(D1 事件流)解耦:Command 是命令式,Event 是观察式。
+- 与 Intent 关系:Intent.payload["command"] = cmd 是转换点,
+  handler return RaiseCommand(cmd) -> App 阶段 7 后转 bus.dispatch(cmd)。
+
+PR-15 仅搭框架。CancelOrder / SwapOnCall 是骨架示例(handler 由业务方注册);
+handler 返回的 Intent 由调用方 apply_intents 落地发送。
+"""
+
+from __future__ import annotations
+
+from typing import Any, Awaitable, Callable
+
+import msgspec
+
+from .intent import Intent
+from ..runtime.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class Command(msgspec.Struct, frozen=True, kw_only=True):
+    """命令基类。子类添加 typed 字段。"""
+
+    kind: str = ""
+    trace_id: str = ""
+
+
+class CancelOrder(Command, frozen=True, kw_only=True):
+    """示例:取消订单命令。"""
+
+    kind: str = "cancel_order"
+    order_id: str = ""
+    reason: str = ""
+
+
+class SwapOnCall(Command, frozen=True, kw_only=True):
+    """示例:换班命令。"""
+
+    kind: str = "swap_on_call"
+    from_user: str = ""
+    to_user: str = ""
+    window: str = ""
+
+
+class CommandRaised(msgspec.Struct, frozen=True, kw_only=True):
+    """PR-15:EventBus 发布的事件(handler return 了 RaiseCommand Intent 时)。"""
+
+    command_kind: str
+    command_id: str = ""
+    trace_id: str = ""
+
+
+CommandHandler = Callable[[Command], Awaitable[list[Intent]]]
+
+
+class CommandBus:
+    """异步命令分发总线。"""
+
+    def __init__(self) -> None:
+        # key 用 type(cmd) 而不是 cmd.kind,避免跨模块 kind 字符串拼写错。
+        self._handlers: dict[type, CommandHandler] = {}
+
+    def subscribe(self, cmd_type: type[Command], handler: CommandHandler) -> None:
+        self._handlers[cmd_type] = handler
+        logger.debug(
+            "CommandBus subscribe | type=%s | handler=%s",
+            cmd_type.__name__,
+            getattr(handler, "__qualname__", repr(handler)),
+        )
+
+    def subscribed(self, cmd_type: type) -> bool:
+        return cmd_type in self._handlers
+
+    async def dispatch(self, cmd: Command) -> list[Intent]:
+        """派发命令;返回 handler 产生的 Intent 列表。
+
+        未注册类型时返回空列表(默认 skip,与 plan 一致)。
+        """
+        handler = self._handlers.get(type(cmd))
+        if handler is None:
+            logger.debug(
+                "CommandBus 未订阅 | type=%s | kind=%s",
+                type(cmd).__name__, cmd.kind,
+            )
+            return []
+        try:
+            return await handler(cmd)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "CommandBus handler 异常 | type=%s | %s: %s",
+                type(cmd).__name__, type(exc).__name__, exc,
+            )
+            return []
+
+    def handler_count(self) -> int:
+        return len(self._handlers)
+
+
+__all__ = [
+    "Command",
+    "CancelOrder",
+    "SwapOnCall",
+    "CommandHandler",
+    "CommandBus",
+    "CommandRaised",
+]

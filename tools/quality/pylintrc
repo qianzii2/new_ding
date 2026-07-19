@@ -1,0 +1,10 @@
+[MAIN]
+py-version=3.12
+recursive=yes
+ignore=.venv,tests_old,build,dist,downloads,logs
+
+[MESSAGES CONTROL]
+enable=all
+
+[FORMAT]
+max-line-length=100

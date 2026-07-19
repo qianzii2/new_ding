@@ -1,0 +1,25 @@
+{
+    "include": [
+        "../../corepkg",
+        "../../adapters",
+        "../../app",
+        "../../features",
+        "../../tests",
+        "../../main.py"
+    ],
+    "exclude": [
+        "../../.venv",
+        "../../tests_old",
+        "../../build",
+        "../../dist",
+        "../../downloads",
+        "../../logs"
+    ],
+    "typeCheckingMode": "all",
+    "pythonVersion": "3.12",
+    "venvPath": "../..",
+    "venv": ".venv",
+    "failOnWarnings": true,
+    "reportMissingImports": "error",
+    "reportMissingTypeStubs": "error"
+}

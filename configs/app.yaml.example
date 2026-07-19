@@ -1,0 +1,108 @@
+# App 配置示例 - 复制为 configs/app.yaml 后编辑
+# 字段缺失时会启动期报错并打印对应 example 路径,提示复制。
+
+app:
+
+  # ---- Peers (消息发送目标) ----
+  peers:
+    # 示例 1: 钉钉 Bot
+    - kind: bot
+      name: order_bot                 # 受信任名称,handler / Source 都引用此字符串
+      app_key: YOUR_APP_KEY
+      app_secret: YOUR_APP_SECRET
+      robot_code: YOUR_ROBOT_CODE
+      conversation_windows:
+        default: oc_xxxxxxxx          # SDK 通道需要的 open_conversation_id
+      webhooks:
+        default: https://oapi.dingtalk.com/robot/send?access_token=xxxxxx
+
+    # 示例 2: ERP (主动 ws)
+    - kind: erp
+      name: erp_main
+      ws_url: ws://erp.example.com/ws
+      default_message_type: erp.reply
+
+  # ---- Sources (消息来源) ----
+  sources:
+    # 钉钉 Stream (每 bot 一个)
+    - kind: dingtalk
+      name: order_bot
+      app_key: YOUR_APP_KEY
+      app_secret: YOUR_APP_SECRET
+
+    # 1) ERP 作为被连接方,我们提供 ws server
+    - kind: erp_server
+      bind_host: 0.0.0.0
+      port: 8765
+
+    # 2) 或者 ERP 作为连接方,我们主动连
+    # - kind: erp_client
+    #   name: erp_main
+    #   ws_url: ws://erp.example.com/ws
+
+    # 本地定时触发
+    - kind: tick
+      name: main_tick
+      ticks:
+        - id: oncall_morning
+          at: "09:00"
+          env_type: oncall.today
+          text: ""
+        - id: oncall_evening
+          at: "18:00"
+          env_type: oncall.today
+
+  # ---- Handler 模块 ----
+  # 通过 import 副作用触发 @handler 装饰器注册
+  handler_modules:
+    - features.order.handlers.query
+    - features.order.handlers.help
+    - features.order.handlers.issue
+    - features.order.handlers.submit
+    - features.schedule.handlers.urgent
+    - features.schedule.handlers.oncall
+    - features.schedule.handlers.swap
+
+  # ---- 依赖注入 ----
+  # deps 直接给值(value)或工厂(factory 字符串 "package.module.fn")
+  deps:
+    - name: order_usecase
+      factory: app.factories.make_order_usecase
+    - name: schedule_usecase
+      factory: app.factories.make_schedule_usecase
+
+  # ---- Pillar 配置(PR-4 引入) ----
+  # topic_router:基于 SemanticTopic 的 handler 预筛
+  # rate_limit:PR-5 占位
+  pillars:
+    topic_router:
+      enabled: true
+    rate_limit:
+      max_per_minute: 30
+
+# ---- 健康监控配置（可选，默认关闭）----
+# 两节点互相 ping，φ > 阈值时重启对端
+# 对端也需要配置相同的 health_monitor，只是 self_node_id 和 peers 互换
+# 注意：必须同时在 YAML 中启用 AND App(use_health_monitor=True) 才生效
+health_monitor:
+  enabled: false                   # 需显式设置为 true 启用
+  self_node_id: "middleware"       # 本节点 ID（每个节点唯一）
+  health_port: 8081               # 本节点暴露的 /health 端口
+  phi_threshold: 8.0              # φ > 8 判定死亡（99.9999% 置信）
+  check_interval: 5.0             # 检查间隔（秒）
+
+  # 要监控的对端列表
+  # peers:
+  #   - name: erp_primary
+  #     host: "192.168.1.101"
+  #     health_port: 8080
+  #     restart_command: "ssh user@192.168.1.101 'systemctl restart erp-service'"
+
+  # ---- Plugin 清单(可选,PR-17) ----
+  # plugins 是 JSON manifest 文件路径列表
+  # JSON manifest 格式: {"name": "...", "version": "0.1.0", "trusted": false,
+  #                      "handler_modules": [...], "entry": ""}
+  # trusted=false:仅 import handler_modules
+  # trusted=true:执行 entry 指向的 register(app) 函数
+  # plugins:
+  #   - plugins/my_plugin.json

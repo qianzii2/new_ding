@@ -1,0 +1,30 @@
+# ============================================================
+# 钉钉机器人 - 开发期依赖
+# ============================================================
+# 仅 dev / CI / 类型检查需要，独立到 requirements-dev.txt，
+# 避免生产部署 pip install -r requirements.txt 时被强拉进来。
+
+# ---------- 静态分析与类型检查 ----------
+ruff
+basedpyright
+mypy
+pylint
+
+# ---------- 安全与供应链 ----------
+bandit[toml]
+semgrep
+pip-audit
+detect-secrets
+
+# ---------- 可维护性与依赖检查 ----------
+vulture
+radon
+xenon
+interrogate
+deptry
+import-linter
+
+# ---------- 测试 ----------
+pytest~=9.1
+pytest-asyncio~=1.4
+pytest-cov

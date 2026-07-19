@@ -1,0 +1,34 @@
+# ============================================================
+# 钉钉机器人 - 生产依赖
+# ============================================================
+# 基础运行时依赖
+msgspec~=0.21
+pydantic>=2.0
+pyyaml>=6.0
+websockets>=12.0
+anyio>=4.0
+
+# 钉钉 SDK（消息收发必需）
+alibabacloud-dingtalk>=2.0
+dingtalk-stream>=0.24
+
+# Web 服务（ERP Server Source）
+fastapi>=0.100
+uvicorn>=0.23
+
+# HTTP 客户端（健康监控必需）
+aiohttp>=3.9
+
+# 链路追踪（可选，OTelTracePillar）
+opentelemetry-api>=1.20
+opentelemetry-sdk>=1.20
+
+# ============================================================
+# 可选依赖
+# ============================================================
+# 网页爬虫
+# playwright>=1.40
+# playwright install chromium
+
+# 高级定时调度
+# APScheduler>=3.10

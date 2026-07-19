@@ -1,0 +1,6 @@
+exclude_dirs:
+  - .venv
+  - tests
+  - tests_old
+  - build
+  - dist
