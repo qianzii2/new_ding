@@ -16,7 +16,7 @@ app.register_dep(order_usecase=OrderUseCase(InMemoryOrderRepository()))
 # 或从 YAML 装配
 app = App.from_yaml("configs/app.yaml")
 
-asyncio.run(app.run())   # 阻塞直到 SIGINT/SIGTERM
+asyncio.run(app.run())  # 阻塞直到 SIGINT/SIGTERM
 ```
 
 ## 公共 API
@@ -25,7 +25,9 @@ asyncio.run(app.run())   # 阻塞直到 SIGINT/SIGTERM
 from app import (
     App,
     StubSource,
-    HandlerFailed, IntentRaised, MessageDelivered,
+    HandlerFailed,
+    IntentRaised,
+    MessageDelivered,
 )
 ```
 
@@ -48,11 +50,11 @@ from app import (
 ### App 实例方法
 
 ```python
-app.register_source(source)        # Source 实例
-app.register_peer(peer)            # Peer 实例（BotInstance / ErpInstance）
-app.register_handler(handler_fn)   # @handler 装饰的函数
-app.register_dep(**deps)           # 依赖注入，key=名，value=实例
-app.install_pillar(**pillars)     # 手动装入 Pillar（trace/guard/audit 等）
+app.register_source(source)  # Source 实例
+app.register_peer(peer)  # Peer 实例（BotInstance / ErpInstance）
+app.register_handler(handler_fn)  # @handler 装饰的函数
+app.register_dep(**deps)  # 依赖注入，key=名，value=实例
+app.install_pillar(**pillars)  # 手动装入 Pillar（trace/guard/audit 等）
 app.install_command(cmd_type, handler_fn)  # 注册 Command handler
 ```
 

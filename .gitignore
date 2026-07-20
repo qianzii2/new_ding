@@ -23,9 +23,6 @@ downloads/
 
 # 工具缓存
 .cache/
-.mypy_cache/
-.pytest_cache/
-.ruff_cache/
 .coverage
 htmlcov/
 

@@ -1,11 +1,11 @@
 target-version = "py312"
 line-length = 100
 preview = true
+respect-gitignore = true
+cache-dir = ".cache/ruff"
 exclude = [
+    ".cache",
     ".git",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
     ".venv",
     "build",
     "dist",
@@ -15,16 +15,38 @@ exclude = [
 ]
 
 [lint]
+# Ruff is the single static style gate. ALL keeps newly added rule families
+# enabled as Ruff grows; explicit ignores document project-level exceptions.
 select = ["ALL"]
+ignore = [
+    "any-type", # Dynamic adapter payloads are intentionally accepted.
+    "missing-trailing-comma", # Conflicts with Ruff formatter.
+    "incorrect-blank-line-before-class",   # Keep one blank line before class docstrings.
+    "multi-line-summary-second-line",   # Keep summaries on the first docstring line.
+    "single-line-implicit-string-concatenation", # Conflicts with Ruff formatter.
+    "too-many-arguments", # Some protocol constructors have stable wide signatures.
+]
+
+[lint.mccabe]
+max-complexity = 10
 
 [lint.pydocstyle]
 convention = "google"
 
 [lint.per-file-ignores]
-"tests/**/*.py" = ["S101"]
+"../../tests/**/*.py" = [
+    "ANN",
+    "D",
+    "implicit-namespace-package",
+    "magic-value-comparison",
+    "assert",
+    "private-member-access",
+]
+"*.py" = ["implicit-namespace-package"]
 
 [format]
 quote-style = "double"
 indent-style = "space"
-line-ending = "auto"
+line-ending = "lf"
 docstring-code-format = true
+docstring-code-line-length = 100

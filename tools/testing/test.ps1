@@ -14,5 +14,6 @@ if (-not (Test-Path $Python)) {
 }
 
 Set-Location $ProjectRoot
+$env:HYPOTHESIS_STORAGE_DIRECTORY = Join-Path $ProjectRoot ".cache\hypothesis"
 & $Python -m pytest $Path @PytestArgs
 exit $LASTEXITCODE

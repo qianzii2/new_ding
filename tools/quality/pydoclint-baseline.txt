@@ -1,0 +1,5 @@
+corepkg/runtime/health_monitor.py
+    DOC108: Method `PhiAccrualMonitor.record_heartbeat`: The option `--arg-type-hints-in-signature` is `False` but there are argument type hints in the signature
+    DOC108: Method `PhiAccrualMonitor.calculate_phi`: The option `--arg-type-hints-in-signature` is `False` but there are argument type hints in the signature
+    DOC203: Method `PhiAccrualMonitor.calculate_phi` return type(s) in docstring not consistent with the return annotation. Return annotation types: ['float']; docstring return section types: ['']
+--------------------

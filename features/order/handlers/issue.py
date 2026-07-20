@@ -1,7 +1,16 @@
-"""订单问题关键词 (<30 字符) — 转接客服。不阻断后续 plugin。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""订单问题关键词 (<30 字符) - 转接客服。不阻断后续 plugin."""
+
 from __future__ import annotations
 
-from features.shared import text, SendText, handler, RegexRule, Target
+from typing import TYPE_CHECKING
+
+from corepkg.contracts.intent import Intent, SendText
+from features.shared import RegexRule, Target, handler, text
+
+if TYPE_CHECKING:
+    from corepkg.contracts.envelope import Envelope
+    from corepkg.runtime.sender import Sender
 
 
 @handler(
@@ -11,10 +20,19 @@ from features.shared import text, SendText, handler, RegexRule, Target
     priority=30,
     block=False,
 )
-async def order_issue(env, send):
+async def order_issue(env: Envelope, send: Sender) -> list[Intent]:  # ruff:ignore[unused-function-argument,unused-async]
+    """处理订单问题关键词.
+
+    Args:
+        env: Envelope.
+        send: Sender (未使用).
+
+    Returns:
+        list[Intent]: 转接客服消息.
+    """
     # 装饰器 regex 已保证匹配,直接处理
-    msg = text(env)
-    result = f"您的订单问题已转接客服处理，请稍候。"
+    text(env)
+    result = "您的订单问题已转接客服处理, 请稍候."
     return [SendText(result)]
 
 

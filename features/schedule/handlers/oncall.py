@@ -1,8 +1,17 @@
-"""/值班 — 今日值班。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""/值班 - 今日值班."""
+
 from __future__ import annotations
 
-from features.schedule.usecase import ScheduleUseCase
-from features.shared import SendText, handler, RegexRule, Target
+from typing import TYPE_CHECKING
+
+from corepkg.contracts.intent import Intent, SendText
+from features.shared import RegexRule, Target, handler
+
+if TYPE_CHECKING:
+    from corepkg.contracts.envelope import Envelope
+    from corepkg.runtime.sender import Sender
+    from features.schedule.usecase import ScheduleUseCase
 
 
 @handler(
@@ -11,9 +20,23 @@ from features.shared import SendText, handler, RegexRule, Target
     send_to=[Target(kind="bot", name="default", window="default")],
     priority=40,
 )
-async def oncall_today(env, send, *, schedule_usecase: ScheduleUseCase):
+async def oncall_today(
+    env: Envelope,  # ruff:ignore[unused-function-argument]
+    send: Sender,  # ruff:ignore[unused-function-argument]
+    *,
+    schedule_usecase: ScheduleUseCase,
+) -> list[Intent]:
+    """获取今日值班信息.
+
+    Args:
+        env: Envelope (未使用).
+        send: Sender (未使用).
+        schedule_usecase: 排班用例.
+
+    Returns:
+        list[Intent]: 今日值班信息.
+    """
     text = await schedule_usecase.today_oncall()
-    # send_to 已在装饰器声明,SendText 不传 target 使用默认值
     return [SendText(text)]
 
 

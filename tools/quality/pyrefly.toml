@@ -1,0 +1,14 @@
+# Pyrefly strict gate. See tools/quality/check.ps1 for the entry point.
+# All paths are pinned to an absolute parent computed relative to this config
+# file so the config can live under tools/quality/ alongside other quality
+# settings while still resolving project sources from the repo root.
+project_includes = ["../../corepkg", "../../adapters", "../../app", "../../features", "../../main.py"]
+project_excludes = ["../../tests", "../../tests_old", "../../.venv", "../../.cache"]
+search_path = ["../.."]
+python_version = "3.12"
+preset = "strict"
+# bs4 / playwright are runtime-only dependencies used by crawler adapters;
+# they aren't required for static analysis. When their packages are absent from
+# the active interpreter (e.g. in a CI dev venv), replace them with `Any`
+# instead of failing type checking.
+ignore-missing-imports = ["bs4.*", "bs4", "playwright.*", "playwright", "opentelemetry.exporter.otlp.*"]

@@ -1,0 +1,10 @@
+[tool.ruff]
+extend = "tools/quality/ruff.toml"
+cache-dir = ".cache/ruff"
+
+[tool.mutmut]
+source_paths = ["corepkg/"]
+only_mutate = ["corepkg/contracts/*"]
+also_copy = ["mutmut_pytest.ini"]
+pytest_add_cli_args = ["-c", "mutmut_pytest.ini"]
+pytest_add_cli_args_test_selection = ["tests/unit/core/contracts/"]

@@ -1,8 +1,7 @@
-"""Rule 测试。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""Rule 测试。."""
 
 from __future__ import annotations
-
-import re
 
 import pytest
 
@@ -16,122 +15,162 @@ from corepkg.contracts.rule import (
     SourceRule,
     TypeRule,
 )
+from tests.unit.core.asserts import expect_equal, expect_none, expect_not_none
 
 
-def _env(text: str = "", type_: str = "t", kind: MsgKind = MsgKind.TEXT,
-         source_kind: SourceKind | None = SourceKind.DINGTALK,
-         source_name: str = "bot") -> Envelope:
+def _env(
+    text: str = "",
+    type_: str = "t",
+    kind: MsgKind = MsgKind.TEXT,
+    source_kind: SourceKind | None = SourceKind.DINGTALK,
+    source_name: str = "bot",
+) -> Envelope:
     src = SourceRef(kind=source_kind, name=source_name) if source_kind else None
     return Envelope(type=type_, text=text, msg_kind=kind, source=src)
 
 
-class TestRegexRule:
-    def test_search_match(self) -> None:
+class _TestRegexRule:
+    @staticmethod
+    def test_search_match() -> None:
         r = RegexRule(r"^/cmd\s+(\S+)")
         m = r.matches(_env("/cmd abc"))
-        assert m is not None
-        assert m.group(1) == "abc"
+        expect_not_none(m, "正则规则应匹配命令文本")
+        expect_equal(m.group(1), "abc", 'm.group(1) == "abc"')
 
-    def test_no_match(self) -> None:
+    @staticmethod
+    def test_no_match() -> None:
         r = RegexRule(r"^/cmd\s+(\S+)")
-        assert r.matches(_env("hello")) is None
+        expect_none(r.matches(_env("hello")), 'r.matches(_env("hello")) is None')
 
 
-class TestKeywordRule:
-    def test_match_keyword(self) -> None:
+class _TestKeywordRule:
+    @staticmethod
+    def test_match_keyword() -> None:
         r = KeywordRule("紧急", "故障")
-        assert r.matches(_env("服务器紧急")) is not None
+        expect_not_none(r.matches(_env("服务器紧急")), "应匹配紧急关键字")
 
-    def test_case_insensitive(self) -> None:
+    @staticmethod
+    def test_case_insensitive() -> None:
         r = KeywordRule("URGENT")
-        assert r.matches(_env("urgent issue")) is not None
+        expect_not_none(r.matches(_env("urgent issue")), "关键字匹配应忽略大小写")
 
-    def test_empty_kw(self) -> None:
-        with pytest.raises(ValueError):
+    @staticmethod
+    def test_empty_kw() -> None:
+        with pytest.raises(ValueError, match="KeywordRule"):
             KeywordRule()
 
-    def test_all_empty(self) -> None:
-        with pytest.raises(ValueError):
+    @staticmethod
+    def test_all_empty() -> None:
+        with pytest.raises(ValueError, match="KeywordRule"):
             KeywordRule("", "   ")
 
 
-class TestMsgKindRule:
-    def test_match(self) -> None:
+class _TestMsgKindRule:
+    @staticmethod
+    def test_match() -> None:
         r = MsgKindRule(MsgKind.TEXT)
-        assert r.matches(_env("hi")) is not None
+        expect_not_none(r.matches(_env("hi")), "应匹配文本消息")
         env2 = _env("x", kind=MsgKind.IMAGE)
-        assert r.matches(env2) is None
+        expect_none(r.matches(env2), "r.matches(env2) is None")
 
-    def test_multi(self) -> None:
+    @staticmethod
+    def test_multi() -> None:
         r = MsgKindRule(MsgKind.TEXT, MsgKind.IMAGE)
-        assert r.matches(_env("x", kind=MsgKind.IMAGE)) is not None
+        expect_not_none(r.matches(_env("x", kind=MsgKind.IMAGE)), "应匹配图片消息")
 
-    def test_empty(self) -> None:
-        with pytest.raises(ValueError):
+    @staticmethod
+    def test_empty() -> None:
+        with pytest.raises(ValueError, match="MsgKindRule"):
             MsgKindRule()
 
 
-class TestSourceRule:
-    def test_kind_only(self) -> None:
+class _TestSourceRule:
+    @staticmethod
+    def test_kind_only() -> None:
         r = SourceRule(kind=SourceKind.DINGTALK)
-        assert r.matches(_env()) is not None
+        expect_not_none(r.matches(_env()), "应匹配钉钉来源")
         env = _env(source_kind=SourceKind.ERP, source_name="erp_a")
-        assert r.matches(env) is None
+        expect_none(r.matches(env), "r.matches(env) is None")
 
-    def test_names_only(self) -> None:
+    @staticmethod
+    def test_names_only() -> None:
         r = SourceRule(names=("order_bot", "admin_bot"))
-        assert r.matches(_env(source_name="order_bot")) is not None
+        expect_not_none(r.matches(_env(source_name="order_bot")), "应匹配指定来源名称")
         env = _env(source_name="other_bot")
-        assert r.matches(env) is None
+        expect_none(r.matches(env), "r.matches(env) is None")
 
-    def test_kind_and_names(self) -> None:
+    @staticmethod
+    def test_kind_and_names() -> None:
         r = SourceRule(kind=SourceKind.DINGTALK, names=("order_bot",))
-        assert r.matches(_env(source_name="order_bot")) is not None
+        expect_not_none(r.matches(_env(source_name="order_bot")), "应匹配指定来源名称")
         env = _env(source_kind=SourceKind.ERP, source_name="order_bot")
-        assert r.matches(env) is None
+        expect_none(r.matches(env), "r.matches(env) is None")
 
-    def test_no_source(self) -> None:
+    @staticmethod
+    def test_no_source() -> None:
         r = SourceRule(kind=SourceKind.DINGTALK)
         env = Envelope(source=None)
-        assert r.matches(env) is None
+        expect_none(r.matches(env), "r.matches(env) is None")
 
 
-class TestTypeRule:
-    def test_exact(self) -> None:
+class _TestTypeRule:
+    @staticmethod
+    def test_exact() -> None:
         r = TypeRule("order.query")
-        assert r.matches(_env(type_="order.query")) is not None
-        assert r.matches(_env(type_="order.cancel")) is None
+        expect_not_none(r.matches(_env(type_="order.query")), "应精确匹配消息类型")
+        expect_none(
+            r.matches(_env(type_="order.cancel")), 'r.matches(_env(type_="order.cancel")) is None'
+        )
 
-    def test_wildcard_star(self) -> None:
+    @staticmethod
+    def test_wildcard_star() -> None:
         r = TypeRule("*")
-        assert r.matches(_env(type_="anything")) is not None
+        expect_not_none(r.matches(_env(type_="anything")), "星号应匹配任意类型")
 
-    def test_one_segment(self) -> None:
+    @staticmethod
+    def test_one_segment() -> None:
         r = TypeRule("erp.*")
-        assert r.matches(_env(type_="erp.reply")) is not None
-        assert r.matches(_env(type_="erp.order.status")) is None
+        expect_not_none(r.matches(_env(type_="erp.reply")), "应匹配 ERP 子类型")
+        expect_none(
+            r.matches(_env(type_="erp.order.status")),
+            'r.matches(_env(type_="erp.order.status")) is None',
+        )
 
-    def test_multi_segment(self) -> None:
+    @staticmethod
+    def test_multi_segment() -> None:
         r = TypeRule("erp.**")
-        assert r.matches(_env(type_="erp.reply")) is not None
-        assert r.matches(_env(type_="erp.order.status")) is not None
-        assert r.matches(_env(type_="order.cancel")) is None
+        expect_not_none(r.matches(_env(type_="erp.reply")), "应匹配 ERP 子类型")
+        expect_not_none(r.matches(_env(type_="erp.order.status")), "双星号应匹配多段类型")
+        expect_none(
+            r.matches(_env(type_="order.cancel")), 'r.matches(_env(type_="order.cancel")) is None'
+        )
 
 
-class TestCombinators:
-    def test_all_and(self) -> None:
+class _TestCombinators:
+    @staticmethod
+    def test_all_and() -> None:
         r = AllRule(MsgKindRule(MsgKind.TEXT), RegexRule(r"^/"))
-        assert r.matches(_env("/hi")) is not None
-        assert r.matches(_env("hi")) is None
+        expect_not_none(r.matches(_env("/hi")), "组合规则应同时匹配")
+        expect_none(r.matches(_env("hi")), 'r.matches(_env("hi")) is None')
 
-    def test_any_or(self) -> None:
+    @staticmethod
+    def test_any_or() -> None:
         r = AnyRule(KeywordRule("a"), KeywordRule("b"))
-        assert r.matches(_env("a only")) is not None
-        assert r.matches(_env("b only")) is not None
-        assert r.matches(_env("c only")) is None
+        expect_not_none(r.matches(_env("a only")), "任一规则匹配时应成功")
+        expect_not_none(r.matches(_env("b only")), "第二条规则匹配时应成功")
+        expect_none(r.matches(_env("c only")), 'r.matches(_env("c only")) is None')
 
-    def test_empty_combinator(self) -> None:
-        with pytest.raises(ValueError):
+    @staticmethod
+    def test_empty_combinator() -> None:
+        with pytest.raises(ValueError, match="AllRule"):
             AllRule()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="AnyRule"):
             AnyRule()
+
+
+TestCombinators = _TestCombinators
+TestKeywordRule = _TestKeywordRule
+TestMsgKindRule = _TestMsgKindRule
+TestRegexRule = _TestRegexRule
+TestSourceRule = _TestSourceRule
+TestTypeRule = _TestTypeRule

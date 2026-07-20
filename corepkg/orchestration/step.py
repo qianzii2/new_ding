@@ -1,4 +1,5 @@
-"""Step - Saga 单步状态机。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""Step - Saga 单步状态机.
 
 PR-14:只搭脚手架,不强制业务使用。
 
@@ -14,14 +15,26 @@ PR-14:只搭脚手架,不强制业务使用。
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
-from ..contracts.envelope import Envelope
-from ..contracts.semantic import SemanticTopic
+from corepkg.contracts.envelope import Envelope
+
+if TYPE_CHECKING:
+    from corepkg.contracts.semantic import SemanticTopic
 
 
-class StepStatus(str, enum.Enum):
+class StepStatus(enum.StrEnum):
+    """Saga Step 状态枚举.
+
+    状态机:
+        PENDING -> RUNNING -> DONE
+                       |-> FAILED  (run 抛异常)
+        FAILED  -> COMPENSATING -> COMPENSATED
+                                 -> COMPENSATE_FAILED
+    """
+
     PENDING = "pending"
     RUNNING = "running"
     DONE = "done"
@@ -38,7 +51,7 @@ CompensateFn = Callable[[Envelope, Any], Awaitable[None]]
 
 @dataclass(frozen=True)
 class Step:
-    """Saga 一步。topic 用于自动注册到 TopicRegistry(可选)。
+    """Saga 一步. topic 用于自动注册到 TopicRegistry(可选).
 
     run 接收 Envelope,返回任意值(result);若抛异常,Saga 标记 FAILED 并触发
     compensate。compensate 接收 Envelope + result,负责把副作用回滚。
@@ -54,4 +67,4 @@ class Step:
     error: str | None = None
 
 
-__all__ = ["Step", "StepStatus", "RunFn", "CompensateFn"]
+__all__ = ["CompensateFn", "RunFn", "Step", "StepStatus"]

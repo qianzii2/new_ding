@@ -1,4 +1,5 @@
-"""TickSource - 本地定时触发,产 Envelope 走 Router。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""TickSource - 本地定时触发,产 Envelope 走 Router。.
 
 每个 tick 触发一次,构造指定 type/text 的 Envelope(source.kind=TICK)。
 """
@@ -6,9 +7,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import inspect
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, override
+
+import anyio
 
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
 from corepkg.contracts.semantic import topic_from_type
@@ -21,23 +26,25 @@ logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class TickSpec:
-    """单个 tick 声明。"""
+    """单个 tick 声明。."""
 
     id: str
-    at: str                                # "HH:MM"
+    at: str  # "HH:MM"
     env_type: str = "tick.fire"
     text: str = ""
     content: dict[str, Any] = field(default_factory=dict)
 
 
-class TickSource(Source):
-    """按本地时间每日 HH:MM 触发一次。
+class _TickSource(Source):
+    """按本地时间每日 HH:MM 触发一次。.
 
     PR-9a:
     - ``use_anyio=True`` 时,sleep 用 anyio.sleep(可在 taskgroup 内被取消),
       同时精确"睡到下个 HH:MM"取代 20s 轮询。
     - ``use_anyio=False``(默认)保持原 20s 轮询,行为不变。
     """
+
+    _DEFAULT_POLL_INTERVAL: float = 20.0
 
     def __init__(
         self,
@@ -56,35 +63,46 @@ class TickSource(Source):
         self._last_reset_date: str | None = None
 
     def add_tick(self, tick: TickSpec) -> None:
+        """添加一个 tick。.
+
+        Args:
+            tick: Tick 规范.
+        """
         self._ticks.append(tick)
 
+    @override
     async def start(self, dispatch: DispatchFn) -> None:
         self._dispatch = dispatch
         self._running = True
         self._task = asyncio.create_task(self._loop())
 
     async def _loop(self) -> None:
+        """主循环。."""
         while self._running:
             try:
                 await self._tick_once()
-            except Exception as exc:
+            except Exception as exc:  # ruff:ignore[blind-except] - tick 循环需吞掉任意异常以维持心跳
                 logger.warning(
                     "TickSource tick 异常 | %s: %s",
-                    type(exc).__name__, exc,
+                    type(exc).__name__,
+                    exc,
                 )
             if self._use_anyio:
-                import anyio
                 sleep_for = self._seconds_until_next_tick()
                 if sleep_for > 0:
                     await anyio.sleep(sleep_for)
             else:
-                await asyncio.sleep(20.0)  # 原 20s 轮询
+                await asyncio.sleep(self._DEFAULT_POLL_INTERVAL)
 
     def _seconds_until_next_tick(self) -> float:
-        """距离下一个 tick.at(HH:MM)还差多少秒。无 tick 时返回 60.0。"""
+        """计算距离下一个 tick 的秒数。.
+
+        Returns:
+            距离下一个 tick.at(HH:MM) 的秒数,无 tick 时返回 60.0.
+        """
         if not self._ticks:
             return 60.0
-        now = datetime.now()
+        now = datetime.now(tz=UTC)
         earliest: float | None = None
         for tick in self._ticks:
             try:
@@ -100,7 +118,7 @@ class TickSource(Source):
         return earliest if earliest is not None else 60.0
 
     async def _tick_once(self) -> None:
-        now = datetime.now()
+        now = datetime.now(tz=UTC)
         today = now.strftime("%Y-%m-%d")
         if today != self._last_reset_date:
             self._fired_today.clear()
@@ -117,13 +135,15 @@ class TickSource(Source):
             if self._dispatch is not None:
                 try:
                     await self._dispatch(env)
-                except Exception as exc:
+                except Exception as exc:  # ruff:ignore[blind-except] - dispatcher 边界:tick 独立隔离
                     logger.warning(
                         "tick dispatch 异常 | %s: %s",
-                        type(exc).__name__, exc,
+                        type(exc).__name__,
+                        exc,
                     )
 
-    def _build_envelope(self, tick: TickSpec) -> Envelope:
+    @staticmethod
+    def _build_envelope(tick: TickSpec) -> Envelope:
         return Envelope(
             id=new_envelope_id(),
             type=tick.env_type,
@@ -137,21 +157,33 @@ class TickSource(Source):
 
     # 测试用
     async def fire_now(self, tick: TickSpec) -> None:
-        """立即触发某个 tick(测试用)。"""
-        if self._dispatch is None:
-            raise RuntimeError("TickSource not started")
-        await self._dispatch(self._build_envelope(tick))
+        """立即触发某个 tick(测试用)。.
 
+        Args:
+            tick: 要触发的 Tick.
+
+        Raises:
+            RuntimeError: 如果 TickSource 未启动.
+        """
+        if self._dispatch is None:
+            msg = "TickSource not started"
+            raise RuntimeError(msg)
+        result = self._dispatch(self._build_envelope(tick))
+        if inspect.isawaitable(result):
+            await result
+
+    @override
     async def stop(self) -> None:
         self._running = False
         if self._task is not None:
             self._task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._task
-            except (asyncio.CancelledError, Exception):
-                pass
             self._task = None
         self._dispatch = None
+
+
+TickSource = _TickSource
 
 
 __all__ = ["TickSource", "TickSpec"]

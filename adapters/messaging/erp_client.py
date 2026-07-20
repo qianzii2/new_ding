@@ -1,10 +1,14 @@
-"""ERP Client Source - 主动连接外部 ERP。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""ERP Client Source - 主动连接外部 ERP。."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
-from typing import Any
+from typing import Any, override
+
+import websockets
 
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
 from corepkg.contracts.semantic import topic_from_type
@@ -16,9 +20,10 @@ from corepkg.runtime.source import DispatchFn, Source
 logger = get_logger(__name__)
 
 
-class ErpClientSource(Source):
-    """用 websockets.connect 主动连 ERP。ws_url 中的 host:port 决定连接。
-    本地 name 注册时声明,作为受信任 source.name。
+class _ErpClientSource(Source):
+    """用 websockets.connect 主动连 ERP。ws_url 中的 host:port 决定连接。.
+
+    本地 name 注册时声明,作为受信任 source.name。.
 
     PR-9b:
     - ``use_anyio=True`` 时把重连循环迁到 ReconnectFSM(支持指数退避 + jitter,
@@ -46,6 +51,7 @@ class ErpClientSource(Source):
         self._delay = reconnect_delay_s
         self._fsm: ReconnectFSM | None = None
 
+    @override
     async def start(self, dispatch: DispatchFn) -> None:
         self._dispatch = dispatch
         self._running = True
@@ -54,21 +60,22 @@ class ErpClientSource(Source):
                 base_delay=self._base_delay,
                 max_delay=self._max_delay,
             )
-            self._fsm.set_anyio(True)
+            self._fsm.set_anyio(flag=True)
             self._task = asyncio.create_task(self._loop_anyio())
         else:
             self._task = asyncio.create_task(self._loop())
 
     async def _loop_anyio(self) -> None:
-        assert self._fsm is not None
+        if self._fsm is None:
+            msg = "_loop_anyio called before fsm initialization"
+            raise RuntimeError(msg)
         await self._fsm.run(self._connect_fn, self._on_connected)
 
     async def _connect_fn(self) -> Any:
-        import websockets
         return await websockets.connect(self._ws_url)
 
     async def _on_connected(self, ws: Any) -> None:
-        """FSM 回调:连接成功后,循环收消息并 dispatch。"""
+        """FSM 回调:连接成功后,循环收消息并 dispatch。."""
         logger.info("ERP 已连接 | name=%s url=%s", self.name, self._ws_url)
         async for raw in ws:
             if not self._running:
@@ -83,20 +90,23 @@ class ErpClientSource(Source):
             if self._dispatch is not None:
                 try:
                     await self._dispatch(env)
-                except Exception as exc:
+                except Exception as exc:  # ruff:ignore[blind-except] - dispatcher 边界:消息独立隔离
                     logger.warning(
                         "ERP 消息 dispatch 异常 | %s: %s",
-                        type(exc).__name__, exc,
+                        type(exc).__name__,
+                        exc,
                     )
 
     async def _loop(self) -> None:
         while self._running:
             try:
                 await self._run_once()
-            except Exception as exc:
+            except Exception as exc:  # ruff:ignore[blind-except] - 重连循环需吞掉任意异常以维持重连
                 logger.warning(
                     "ErpClientSource %s 异常 | %s: %s",
-                    self.name, type(exc).__name__, exc,
+                    self.name,
+                    type(exc).__name__,
+                    exc,
                 )
             if not self._running:
                 break
@@ -104,7 +114,6 @@ class ErpClientSource(Source):
             self._delay = min(self._delay * 2, self._max_delay)
 
     async def _run_once(self) -> None:
-        import websockets
         self._delay = self._base_delay
         async with websockets.connect(self._ws_url) as ws:
             logger.info("ERP 已连接 | name=%s url=%s", self.name, self._ws_url)
@@ -121,10 +130,11 @@ class ErpClientSource(Source):
                 if self._dispatch is not None:
                     try:
                         await self._dispatch(env)
-                    except Exception as exc:
+                    except Exception as exc:  # ruff:ignore[blind-except]
                         logger.warning(
                             "ERP 消息 dispatch 异常 | %s: %s",
-                            type(exc).__name__, exc,
+                            type(exc).__name__,
+                            exc,
                         )
 
     def _build_envelope(self, data: dict[str, Any]) -> Envelope:
@@ -150,18 +160,20 @@ class ErpClientSource(Source):
             topic=topic_from_type(msg_type or "erp.message"),
         )
 
+    @override
     async def stop(self) -> None:
         self._running = False
         if self._fsm is not None:
             self._fsm.stop()
         if self._task is not None:
             self._task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._task
-            except (asyncio.CancelledError, Exception):
-                pass
             self._task = None
         self._dispatch = None
+
+
+ErpClientSource = _ErpClientSource
 
 
 __all__ = ["ErpClientSource"]

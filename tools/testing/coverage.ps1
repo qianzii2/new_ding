@@ -17,9 +17,12 @@ if (-not (Test-Path $Python)) {
 
 New-Item -ItemType Directory -Force -Path (Split-Path $CoverageFile), $HtmlDirectory | Out-Null
 $env:COVERAGE_FILE = $CoverageFile
+$env:HYPOTHESIS_STORAGE_DIRECTORY = Join-Path $ProjectRoot ".cache\hypothesis"
 
+$CoverageConfig = Join-Path $ProjectRoot "tools\quality\.coveragerc"
 Set-Location $ProjectRoot
 & $Python -m pytest $Path `
+    --cov-config $CoverageConfig `
     --cov=corepkg `
     --cov=adapters `
     --cov=app `
@@ -27,5 +30,6 @@ Set-Location $ProjectRoot
     --cov=main `
     --cov-report=term-missing `
     "--cov-report=html:$HtmlDirectory" `
+    --cov-fail-under=79.79 `
     @PytestArgs
 exit $LASTEXITCODE

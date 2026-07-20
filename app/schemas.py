@@ -1,18 +1,21 @@
-"""Pydantic 配置 schema - PR-4 Schema-first 配置加载。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""Pydantic 配置 schema - PR-4 Schema-first 配置加载。.
 
 启动期报错必须含字段路径(``peers.0.app_key: Field required``)。
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-
 # ---------- Peers ----------
 
+
 class BotPeerSpec(BaseModel):
+    """Bot peer specification."""
+
     model_config = ConfigDict(extra="forbid")
     kind: Literal["bot"]
     name: str
@@ -25,6 +28,8 @@ class BotPeerSpec(BaseModel):
 
 
 class ErpPeerSpec(BaseModel):
+    """ERP peer specification."""
+
     model_config = ConfigDict(extra="forbid")
     kind: Literal["erp"]
     name: str
@@ -33,14 +38,17 @@ class ErpPeerSpec(BaseModel):
 
 
 PeerSpec = Annotated[
-    Union[BotPeerSpec, ErpPeerSpec],
+    BotPeerSpec | ErpPeerSpec,
     Field(discriminator="kind"),
 ]
 
 
 # ---------- Sources ----------
 
+
 class DingtalkSourceSpec(BaseModel):
+    """DingTalk source specification."""
+
     model_config = ConfigDict(extra="forbid")
     kind: Literal["dingtalk"]
     name: str
@@ -49,13 +57,17 @@ class DingtalkSourceSpec(BaseModel):
 
 
 class ErpServerSourceSpec(BaseModel):
+    """ERP server source specification."""
+
     model_config = ConfigDict(extra="forbid")
     kind: Literal["erp_server"]
-    bind_host: str = "0.0.0.0"
+    bind_host: str = "127.0.0.1"
     port: int = 8765
 
 
 class ErpClientSourceSpec(BaseModel):
+    """ERP client source specification."""
+
     model_config = ConfigDict(extra="forbid")
     kind: Literal["erp_client"]
     name: str
@@ -63,15 +75,19 @@ class ErpClientSourceSpec(BaseModel):
 
 
 class TickEntrySpec(BaseModel):
+    """Tick entry specification."""
+
     model_config = ConfigDict(extra="forbid")
     id: str
-    at: str                                # HH:MM
+    at: str  # HH:MM
     env_type: str = "tick.fire"
     text: str = ""
     content: dict[str, Any] = Field(default_factory=dict)
 
 
 class TickSourceSpec(BaseModel):
+    """Tick source specification."""
+
     model_config = ConfigDict(extra="forbid")
     kind: Literal["tick"]
     name: str = "tick"
@@ -79,15 +95,17 @@ class TickSourceSpec(BaseModel):
 
 
 SourceSpec = Annotated[
-    Union[DingtalkSourceSpec, ErpServerSourceSpec,
-          ErpClientSourceSpec, TickSourceSpec],
+    DingtalkSourceSpec | ErpServerSourceSpec | ErpClientSourceSpec | TickSourceSpec,
     Field(discriminator="kind"),
 ]
 
 
 # ---------- Dependency ----------
 
+
 class DependencySpec(BaseModel):
+    """Dependency specification."""
+
     model_config = ConfigDict(extra="forbid")
     name: str
     value: Any = None
@@ -96,17 +114,24 @@ class DependencySpec(BaseModel):
 
 # ---------- Pillars(PR-4 仅实现 topic_router 节点示例) ----------
 
+
 class TopicRouterPillarConfig(BaseModel):
+    """Topic router pillar config."""
+
     model_config = ConfigDict(extra="forbid")
     enabled: bool = True
 
 
 class RateLimitPillarConfig(BaseModel):
+    """Rate limit pillar config."""
+
     model_config = ConfigDict(extra="forbid")
     max_per_minute: int = 30
 
 
 class PillarsConfig(BaseModel):
+    """Pillars configuration."""
+
     model_config = ConfigDict(extra="forbid")
     topic_router: TopicRouterPillarConfig = Field(
         default_factory=TopicRouterPillarConfig,
@@ -118,8 +143,10 @@ class PillarsConfig(BaseModel):
 
 # ---------- Health Monitor ----------
 
+
 class PeerHealthSpec(BaseModel):
-    """对端健康检查配置"""
+    """对端健康检查配置."""
+
     model_config = ConfigDict(extra="forbid")
     name: str  # 对端名称
     host: str  # 对端 IP 或域名
@@ -128,23 +155,26 @@ class PeerHealthSpec(BaseModel):
 
 
 class HealthMonitorConfigSpec(BaseModel):
-    """健康监控总配置"""
+    """健康监控总配置."""
+
     model_config = ConfigDict(extra="forbid")
-    enabled: bool = False  # 默认 False，需显式启用
-    self_node_id: str = "node"  # 本节点 ID
-    health_port: int = 8080  # 本节点暴露的 /health 端口
-    phi_threshold: float = 8.0  # φ > 此值判定死亡（默认 8.0 = 99.9999% 置信）
-    check_interval: float = 5.0  # 检查间隔（秒）
-    peers: list[PeerHealthSpec] = Field(default_factory=list)  # 对端列表
+    enabled: bool = False  # default False, must be explicitly enabled
+    self_node_id: str = "node"  # this node's ID
+    health_port: int = 8080  # port for /health endpoint on this node
+    phi_threshold: float = 8.0  # phi > this value means dead (default 8.0 = 99.9999% confidence)
+    check_interval: float = 5.0  # check interval in seconds
+    peers: list[PeerHealthSpec] = Field(default_factory=list)  # peer list
 
 
 # ---------- Rule(Rule 的 discriminated union 用 model_validator 简化) ----------
+
 
 class RuleSpec(BaseModel):
     """Rule discriminated union on ``kind``.
 
     不同 kind 对应不同字段;本 spec 用 model_validator 检查必填字段组合。
     """
+
     model_config = ConfigDict(extra="forbid")
     kind: Literal["keyword", "regex", "msg_kind", "source", "type", "all", "any"]
     keywords: list[str] | None = None
@@ -153,18 +183,22 @@ class RuleSpec(BaseModel):
     kinds: list[str] | None = None
     source_kind: str | None = None
     source_names: list[str] | None = None
-    rules: list["RuleSpec"] | None = None
+    rules: list[RuleSpec] | None = None
 
     @model_validator(mode="after")
-    def _check_required_fields(self) -> "RuleSpec":
+    def _check_required_fields(self) -> RuleSpec:
         if self.kind == "keyword" and not self.keywords:
-            raise ValueError("keyword rule 需要 keywords 字段")
+            msg = "keyword rule 需要 keywords 字段"
+            raise ValueError(msg)
         if self.kind == "regex" and not self.pattern:
-            raise ValueError("regex rule 需要 pattern 字段")
+            msg = "regex rule 需要 pattern 字段"
+            raise ValueError(msg)
         if self.kind == "msg_kind" and not self.kinds:
-            raise ValueError("msg_kind rule 需要 kinds 字段")
-        if self.kind in ("all", "any") and not self.rules:
-            raise ValueError(f"{self.kind} rule 需要 rules 字段(子规则列表)")
+            msg = "msg_kind rule 需要 kinds 字段"
+            raise ValueError(msg)
+        if self.kind in {"all", "any"} and not self.rules:
+            msg = f"{self.kind} rule 需要 rules 字段(子规则列表)"
+            raise ValueError(msg)
         return self
 
 
@@ -173,7 +207,10 @@ RuleSpec.model_rebuild()
 
 # ---------- Root ----------
 
+
 class AppConfig(BaseModel):
+    """Application configuration."""
+
     model_config = ConfigDict(extra="forbid")
     peers: list[PeerSpec] = Field(default_factory=list)
     sources: list[SourceSpec] = Field(default_factory=list)
@@ -189,21 +226,21 @@ class AppConfig(BaseModel):
 
 
 __all__ = [
+    "AppConfig",
     "BotPeerSpec",
-    "ErpPeerSpec",
-    "PeerSpec",
+    "DependencySpec",
     "DingtalkSourceSpec",
-    "ErpServerSourceSpec",
     "ErpClientSourceSpec",
+    "ErpPeerSpec",
+    "ErpServerSourceSpec",
+    "HealthMonitorConfigSpec",
+    "PeerHealthSpec",
+    "PeerSpec",
+    "PillarsConfig",
+    "RateLimitPillarConfig",
+    "RuleSpec",
+    "SourceSpec",
     "TickEntrySpec",
     "TickSourceSpec",
-    "SourceSpec",
-    "DependencySpec",
-    "RuleSpec",
     "TopicRouterPillarConfig",
-    "RateLimitPillarConfig",
-    "PillarsConfig",
-    "PeerHealthSpec",
-    "HealthMonitorConfigSpec",
-    "AppConfig",
 ]

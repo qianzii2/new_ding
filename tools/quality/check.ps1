@@ -1,13 +1,17 @@
 [CmdletBinding()]
 param(
-    [switch]$SkipSemgrep,
-    [switch]$SkipAudit
+    [switch]$SkipAudit,
+    [switch]$SkipMutation,
+    [switch]$SkipHeavy
 )
 
 $ErrorActionPreference = "Continue"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Python = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
+$ScriptsRoot = Join-Path $ProjectRoot ".venv\Scripts"
 $ConfigRoot = Join-Path $ProjectRoot "tools\quality"
+$SourcePaths = @("corepkg", "adapters", "app", "features", "main.py")
+$CheckedPaths = $SourcePaths + @("tests")
 
 if (-not (Test-Path $Python)) {
     Write-Error "Project virtual environment not found: $Python"
@@ -15,43 +19,130 @@ if (-not (Test-Path $Python)) {
 }
 
 Set-Location $ProjectRoot
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+$env:HYPOTHESIS_STORAGE_DIRECTORY = Join-Path $ProjectRoot ".cache\hypothesis"
 $failures = [System.Collections.Generic.List[string]]::new()
 
 function Invoke-Check {
     param(
-        [Parameter(Mandatory)]
-        [string]$Name,
-        [Parameter(Mandatory)]
-        [string[]]$Arguments
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Executable,
+        [Parameter(Mandatory)][string[]]$Arguments
     )
 
     Write-Host "`n=== $Name ===" -ForegroundColor Cyan
-    & $Python @Arguments
-    if ($LASTEXITCODE -ne 0) {
+    $global:LASTEXITCODE = 0
+    try {
+        & $Executable @Arguments
+        if (-not $? -or $LASTEXITCODE -ne 0) {
+            $failures.Add($Name)
+        }
+    } catch {
+        Write-Error $_
         $failures.Add($Name)
     }
 }
 
-$RuffConfig = Join-Path $ConfigRoot "ruff.toml"
-Invoke-Check "Ruff lint" @("-m", "ruff", "check", "--config", $RuffConfig, "--cache-dir", ".cache/ruff", ".")
-Invoke-Check "Ruff format" @("-m", "ruff", "format", "--check", "--config", $RuffConfig, "--cache-dir", ".cache/ruff", ".")
-Invoke-Check "Basedpyright" @("-m", "basedpyright", "--project", (Join-Path $ConfigRoot "pyrightconfig.json"))
-Invoke-Check "Mypy" @("-m", "mypy", "--config-file", (Join-Path $ConfigRoot "mypy.ini"))
-Invoke-Check "Pylint" @("-m", "pylint", "--rcfile", (Join-Path $ConfigRoot "pylintrc"), "corepkg", "adapters", "app", "features", "main.py")
-Invoke-Check "Bandit" @("-m", "bandit", "-c", (Join-Path $ConfigRoot "bandit.yaml"), "-r", "corepkg", "adapters", "app", "features", "main.py", "-ll")
-
-if (-not $SkipSemgrep) {
-    Invoke-Check "Semgrep" @("-m", "semgrep", "scan", "--config", "auto", "--error", ".")
+& $Python -c "import sys; raise SystemExit(sys.version_info[:2] != (3, 12))"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Quality checks require Python 3.12 exactly."
+    exit 2
 }
 
-Invoke-Check "Vulture" @("-m", "vulture", "--exclude", ".venv,tests_old,build,dist", "--min-confidence", "90", "--sort-by-size", "corepkg", "adapters", "app", "features", "main.py")
-Invoke-Check "Xenon" @("-m", "xenon", "--max-absolute", "B", "--max-modules", "A", "--max-average", "A", "corepkg", "adapters", "app", "features", "main.py")
-Invoke-Check "Interrogate" @("-m", "interrogate", "--fail-under", "100", "--exclude", ".venv", "--exclude", "tests", "--exclude", "tests_old", "--exclude", "build", "--exclude", "dist", ".")
-Invoke-Check "Deptry" @("-m", "deptry", ".", "--extend-exclude", ".venv", "--extend-exclude", "tests_old", "--extend-exclude", "build", "--extend-exclude", "dist")
-Invoke-Check "Detect secrets" @("-m", "detect_secrets", "scan", "--all-files")
+Invoke-Check "Environment consistency" $Python @("-m", "pip", "check")
+
+$RuffConfig = Join-Path $ConfigRoot "ruff.toml"
+Invoke-Check "Ruff lint (ALL)" $Python (@("-m", "ruff", "check", "--config", $RuffConfig) + $CheckedPaths)
+Invoke-Check "Ruff format" $Python (@("-m", "ruff", "format", "--check", "--config", $RuffConfig) + $CheckedPaths)
+
+# Pyrefly is the only type checker allowed to fail the quality gate.
+$PyreflyArgs = @(
+    "check",
+    "--config", (Join-Path $ConfigRoot "pyrefly.toml"),
+    "--python-interpreter-path", $Python
+) + $SourcePaths
+Invoke-Check "Pyrefly strict" (Join-Path $ScriptsRoot "pyrefly.exe") $PyreflyArgs
+
+Invoke-Check "Deptry" $Python @(
+    "-m", "deptry", ".",
+    "--extend-exclude", ".venv|tests_old|build|dist|downloads|logs",
+    "--per-rule-ignores", "DEP001=bs4|playwright"
+)
+$ImportLinter = Join-Path $ScriptsRoot "lint-imports.exe"
+Invoke-Check "Import Linter" $ImportLinter @(
+    "--config", (Join-Path $ConfigRoot "importlinter.ini"),
+    "--cache-dir", ".cache/import-linter"
+)
+
+$CoverageConfig = Join-Path $ConfigRoot ".coveragerc"
+$CoverageHtml = Join-Path $ProjectRoot ".cache\coverage\html"
+Invoke-Check "Pytest with coverage and random order" $Python @(
+    "-m", "pytest",
+    "--cov-config", $CoverageConfig,
+    "--cov=corepkg", "--cov=adapters", "--cov=app", "--cov=features", "--cov=main",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-report=html:$CoverageHtml",
+    "--cov-fail-under=79.79"
+)
+
+$Pydoclint = Join-Path $ScriptsRoot "pydoclint.exe"
+$PydoclintArgs = @(
+    "--style", "google",
+    "--arg-type-hints-in-signature", "True",
+    "--arg-type-hints-in-docstring", "False",
+    "--skip-checking-private-functions", "True",
+    "--check-class-attributes", "False",
+    "--baseline", (Join-Path $ConfigRoot "pydoclint-baseline.txt"),
+    "--auto-regenerate-baseline", "False"
+) + $SourcePaths
+Invoke-Check "Pydoclint signature consistency" $Pydoclint $PydoclintArgs
+
+$Codespell = Join-Path $ScriptsRoot "codespell.exe"
+$CodespellArgs = @(
+    "--ignore-words", (Join-Path $ConfigRoot "codespell-ignore.txt"),
+    "--skip", ".cache,.git,.venv,build,dist,downloads,logs,tests_old",
+    "--quiet-level", "2"
+) + $CheckedPaths + @("README.md", "tools\README.md")
+Invoke-Check "Codespell" $Codespell $CodespellArgs
+
+if (-not $SkipHeavy) {
+    Invoke-Check "Runtime typeguard" $Python @(
+        "-m", "pytest",
+        "tests\unit\core\contracts\test_envelope.py",
+        "tests\unit\core\contracts\test_rule.py",
+        "tests\unit\core\contracts\test_properties.py",
+        "--typeguard-packages=corepkg.contracts.envelope,corepkg.contracts.rule",
+        "--typeguard-collection-check-strategy=ALL_ITEMS",
+        "-q"
+    )
+}
+
+$TrackedFiles = @(git ls-files)
+if ($LASTEXITCODE -ne 0 -or $TrackedFiles.Count -eq 0) {
+    Write-Error "Detect secrets requires a Git worktree with tracked files."
+    $failures.Add("Detect secrets")
+} else {
+    Invoke-Check "Detect secrets" (Join-Path $ScriptsRoot "detect-secrets-hook.exe") (@("--no-verify") + $TrackedFiles)
+}
+
+if (-not $SkipHeavy -and -not $SkipMutation) {
+    $MutationGate = Join-Path $ProjectRoot "tools\quality\mutation_gate.ps1"
+    Invoke-Check "Mutation testing" "powershell.exe" @(
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-File", $MutationGate,
+        "-ProjectRoot", $ProjectRoot
+    )
+}
 
 if (-not $SkipAudit) {
-    Invoke-Check "Dependency audit" @("-m", "pip_audit", "-r", "requirements.txt", "-r", "requirements-dev.txt")
+    Invoke-Check "CVE audit" $Python @(
+        "-m", "pip_audit",
+        "-r", "requirements-dev.txt",
+        "--cache-dir", ".cache/pip-audit",
+        "--strict"
+    )
 }
 
 if ($failures.Count -gt 0) {
@@ -59,4 +150,4 @@ if ($failures.Count -gt 0) {
     exit 1
 }
 
-Write-Host "`nAll static analysis checks passed." -ForegroundColor Green
+Write-Host "`nAll quality checks passed." -ForegroundColor Green

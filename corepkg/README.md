@@ -71,9 +71,19 @@ compensation.py  compensation_order() 工具
 
 ```python
 from corepkg import (
-    Envelope, Intent, Target, HandlerGroup,
-    EventBus, Peer, PeerRegistry, HandlerSpec, handler,
-    Sender, apply_intents, SemanticTopic, TopicRegistry,
+    Envelope,
+    Intent,
+    Target,
+    HandlerGroup,
+    EventBus,
+    Peer,
+    PeerRegistry,
+    HandlerSpec,
+    handler,
+    Sender,
+    apply_intents,
+    SemanticTopic,
+    TopicRegistry,
 )
 ```
 

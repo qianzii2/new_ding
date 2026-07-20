@@ -1,21 +1,37 @@
-"""RateLimit Pillar 测试 - SlidingWindowRateLimiter + App flag。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""RateLimit Pillar 测试 - SlidingWindowRateLimiter + App flag。."""
 
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+import uuid
+from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import pytest
 import yaml
 
+from tests.unit.core.asserts import (
+    expect_equal,
+    expect_false,
+    expect_none,
+    expect_not_none,
+    expect_true,
+)
+
 # BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
 pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
 
+from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import SendText
+from corepkg.contracts.rule import KeywordRule
 from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
-from corepkg.runtime.peer import BotInstance, PeerRegistry
+from corepkg.runtime.handler import handler
+from corepkg.runtime.peer import BotInstance
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _env(sender: str | None = "alice") -> Envelope:
@@ -31,7 +47,10 @@ def _env(sender: str | None = "alice") -> Envelope:
 
 def _bot(name: str = "bot") -> BotInstance:
     return BotInstance(
-        name=name, app_key="k", app_secret="s", robot_code="r",
+        name=name,
+        app_key="k",
+        app_secret=uuid.uuid4().hex,
+        robot_code="r",
         conversation_windows={"default": "x"},
         webhooks={"default": "https://example.com/hook"},
     )
@@ -41,165 +60,200 @@ def _bot(name: str = "bot") -> BotInstance:
 # SlidingWindowRateLimiter 单元测试
 # ---------------------------------------------------------------------------
 
-class TestSlidingWindowRateLimiter:
-    def test_first_message_allowed(self) -> None:
+
+class _TestSlidingWindowRateLimiter:
+    @staticmethod
+    def test_first_message_allowed() -> None:
         limiter = SlidingWindowRateLimiter(max_per_minute=2)
         ok, reason = limiter.check(_env())
-        assert ok is True
-        assert reason is None
+        expect_true(ok, "首条消息应被允许")
+        expect_none(reason, "允许时不应返回拒绝原因")
 
-    def test_31st_message_rejected(self) -> None:
+    @staticmethod
+    def test_31st_message_rejected() -> None:
         limiter = SlidingWindowRateLimiter(max_per_minute=30)
         for _ in range(30):
             ok, _ = limiter.check(_env())
-            assert ok is True
+            expect_true(ok, "限额内消息应被允许")
         ok, reason = limiter.check(_env())
-        assert ok is False
+        expect_false(ok, "超过限额的消息应被拒绝")
         # implementation returns "rate_limit" (underscore), not "rate limit"
-        assert reason == "rate_limit"
+        expect_equal(reason, "rate_limit", 'reason == "rate_limit"')
 
-    def test_different_senders_isolated(self) -> None:
+    @staticmethod
+    def test_different_senders_isolated() -> None:
         limiter = SlidingWindowRateLimiter(max_per_minute=2)
         # implementation uses (source.kind, source.name) as key, not sender_id
         # use different source names to test isolation
         env_alice = Envelope(
-            type="t", msg_kind=MsgKind.TEXT, text="x",
+            type="t",
+            msg_kind=MsgKind.TEXT,
+            text="x",
             source=SourceRef(kind=SourceKind.DINGTALK, name="alice"),
         )
         env_bob = Envelope(
-            type="t", msg_kind=MsgKind.TEXT, text="x",
+            type="t",
+            msg_kind=MsgKind.TEXT,
+            text="x",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bob"),
         )
-        assert limiter.check(env_alice)[0] is True
-        assert limiter.check(env_alice)[0] is True
-        # alice 第 3 条拒绝
-        assert limiter.check(env_alice)[0] is False
-        # bob 不受影响
-        assert limiter.check(env_bob)[0] is True
+        expect_true(limiter.check(env_alice)[0], "Alice 的首条消息应被允许")
+        expect_true(limiter.check(env_alice)[0], "Alice 的第二条消息应被允许")
+        # Alice 的第三条消息应被拒绝。
+        expect_false(limiter.check(env_alice)[0], "Alice 超额后应被拒绝")
+        # Bob 的限额应独立计算。
+        expect_true(limiter.check(env_bob)[0], "Bob 不应受 Alice 影响")
 
-    def test_anonymous_sender(self) -> None:
+    @staticmethod
+    def test_anonymous_sender() -> None:
         limiter = SlidingWindowRateLimiter(max_per_minute=1)
         env_anon = Envelope(
-            type="t", msg_kind=MsgKind.TEXT, text="x",
+            type="t",
+            msg_kind=MsgKind.TEXT,
+            text="x",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
             sender_name=None,
         )
-        assert limiter.check(env_anon)[0] is True
-        assert limiter.check(env_anon)[0] is False
+        expect_true(limiter.check(env_anon)[0], "匿名来源的首条消息应被允许")
+        expect_false(limiter.check(env_anon)[0], "匿名来源超额后应被拒绝")
 
-    def test_window_advances_with_time(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @staticmethod
+    def test_window_advances_with_time(monkeypatch: pytest.MonkeyPatch) -> None:
         limiter = SlidingWindowRateLimiter(max_per_minute=1)
         # implementation uses time.monotonic, not time.time
         fake_now = [0.0]
 
-        def mock_monotonic():
+        def mock_monotonic() -> float:
             return fake_now[0]
 
         monkeypatch.setattr(
-            "corepkg.crosscutting.pillars.rate_limit.time.monotonic", mock_monotonic,
+            "corepkg.crosscutting.pillars.rate_limit.time.monotonic",
+            mock_monotonic,
         )
-        # inject mock into the instance
-        limiter._now = mock_monotonic
-        assert limiter.check(_env())[0] is True
-        assert limiter.check(_env())[0] is False
-        # 时间前进 61s,旧记录应被清除
+        # 将同一时钟桩注入限流器实例。
+        vars(limiter)["_now"] = mock_monotonic
+        expect_true(limiter.check(_env())[0], "窗口内首条消息应被允许")
+        expect_false(limiter.check(_env())[0], "窗口内超额消息应被拒绝")
+        # 时间前进 61 秒后旧记录应被清除。
         fake_now[0] = 61.0
-        assert limiter.check(_env())[0] is True
+        expect_true(limiter.check(_env())[0], "窗口推进后消息应重新被允许")
 
-    def test_reset_clears_state(self) -> None:
+    @staticmethod
+    def test_reset_clears_state() -> None:
         limiter = SlidingWindowRateLimiter(max_per_minute=1)
-        assert limiter.check(_env())[0] is True
-        assert limiter.check(_env())[0] is False
-        # implementation has no reset() method; recreate instead
-        limiter._buckets.clear()
-        assert limiter.check(_env())[0] is True
+        expect_true(limiter.check(_env())[0], "重置前首条消息应被允许")
+        expect_false(limiter.check(_env())[0], "重置前超额消息应被拒绝")
+        # 实现没有 reset 方法,直接清理同一实例的桶状态。
+        vars(limiter)["_buckets"].clear()
+        expect_true(limiter.check(_env())[0], "清理状态后消息应重新被允许")
 
-    def test_max_per_minute_property(self) -> None:
+    @staticmethod
+    def test_max_per_minute_property() -> None:
         limiter = SlidingWindowRateLimiter(max_per_minute=42)
         # implementation stores as _max, not as a public property
-        assert limiter._max == 42
+        expect_equal(vars(limiter)["_max"], 42, "限流器应保存配置上限")
 
 
 # ---------------------------------------------------------------------------
 # App flag
 # ---------------------------------------------------------------------------
 
-class TestAppUseRateLimitFlag:
-    def test_default_installs_limiter(self) -> None:
-        from app import App
+
+class _TestAppUseRateLimitFlag:
+    @staticmethod
+    def test_default_installs_limiter() -> None:
         app = App()
-        assert app.container.guard is not None
-        assert isinstance(app.container.guard, SlidingWindowRateLimiter)
-        # implementation stores as _max, not as public property
-        assert app.container.guard._max == 30
+        guard = app.container.guard
+        expect_not_none(guard, "默认应安装限流器")
+        expect_true(
+            isinstance(guard, SlidingWindowRateLimiter),
+            "默认 guard 应为滑动窗口限流器",
+        )
+        expect_equal(vars(guard)["_max"], 30, "默认每分钟上限应为 30")
 
-    def test_use_rate_limit_false_does_not_install(self) -> None:
-        from app import App
+    @staticmethod
+    def test_use_rate_limit_false_does_not_install() -> None:
         app = App(use_rate_limit=False)
-        assert app.container.guard is None
+        expect_none(app.container.guard, "app.container.guard is None")
 
-    def test_custom_rate_limit_max_per_minute(self) -> None:
-        from app import App
+    @staticmethod
+    def test_custom_rate_limit_max_per_minute() -> None:
         app = App(use_rate_limit=True, rate_limit_max_per_minute=5)
-        assert app.container.guard._max == 5
+        guard = app.container.guard
+        expect_not_none(guard, "显式启用时应安装限流器")
+        expect_equal(vars(guard)["_max"], 5, "自定义每分钟上限应生效")
 
 
 # ---------------------------------------------------------------------------
 # yaml rate_limit 节点解析
 # ---------------------------------------------------------------------------
 
-class TestYamlRateLimit:
-    def _write_yaml(self, tmp_path: Path, body: dict) -> Path:
+
+class _TestYamlRateLimit:
+    @staticmethod
+    def _write_yaml(tmp_path: Path, body: dict[str, Any]) -> Path:
         p = tmp_path / "app.yaml"
         p.write_text(yaml.safe_dump(body, allow_unicode=True), encoding="utf-8")
         return p
 
-    def _minimal_yaml(self) -> dict:
+    @staticmethod
+    def _minimal_yaml() -> dict[str, Any]:
         return {
             "app": {
-                "peers": [{
-                    "kind": "bot", "name": "default",
-                    "app_key": "k", "app_secret": "s", "robot_code": "r",
-                    "conversation_windows": {"default": "oc"},
-                    "webhooks": {"default": "https://example.com/hook"},
-                }],
-                "sources": [{"kind": "tick", "name": "t",
-                             "ticks": [{"id": "x", "at": "00:00"}]}],
+                "peers": [
+                    {
+                        "kind": "bot",
+                        "name": "default",
+                        "app_key": "k",
+                        "app_secret": "s",
+                        "robot_code": "r",
+                        "conversation_windows": {"default": "oc"},
+                        "webhooks": {"default": "https://example.com/hook"},
+                    }
+                ],
+                "sources": [{"kind": "tick", "name": "t", "ticks": [{"id": "x", "at": "00:00"}]}],
                 "handler_modules": [],
                 "deps": [],
             },
         }
 
-    def test_yaml_rate_limit_max_per_minute_applied(self, tmp_path: Path) -> None:
-        from app import App
-        body = self._minimal_yaml()
+    @staticmethod
+    def test_yaml_rate_limit_max_per_minute_applied(tmp_path: Path) -> None:
+        body = _TestYamlRateLimit._minimal_yaml()
         body["app"]["pillars"] = {"rate_limit": {"max_per_minute": 7}}
-        p = self._write_yaml(tmp_path, body)
+        p = _TestYamlRateLimit._write_yaml(tmp_path, body)
         app = App.from_yaml(str(p))
-        assert isinstance(app.container.guard, SlidingWindowRateLimiter)
-        assert app.container.guard._max == 7
+        expect_true(
+            isinstance(app.container.guard, SlidingWindowRateLimiter),
+            "isinstance(app.container.guard, SlidingWindowRateLimiter)",
+        )
+        guard = app.container.guard
+        expect_not_none(guard, "YAML 应创建限流器")
+        expect_equal(vars(guard)["_max"], 7, "YAML 限流上限应生效")
 
-    def test_yaml_omitted_pillars_uses_default(self, tmp_path: Path) -> None:
-        from app import App
-        p = self._write_yaml(tmp_path, self._minimal_yaml())
+    @staticmethod
+    def test_yaml_omitted_pillars_uses_default(tmp_path: Path) -> None:
+        p = _TestYamlRateLimit._write_yaml(tmp_path, _TestYamlRateLimit._minimal_yaml())
         app = App.from_yaml(str(p))
-        assert app.container.guard._max == 30
+        guard = app.container.guard
+        expect_not_none(guard, "省略 pillars 时应创建默认限流器")
+        expect_equal(vars(guard)["_max"], 30, "省略配置时应使用默认上限")
 
 
 # ---------------------------------------------------------------------------
 # dispatch 集成:rate-limit 命中后不发 Intent / 不发 Peer
 # ---------------------------------------------------------------------------
 
-class TestDispatchRateLimit:
-    async def test_rejected_does_not_collect_intents(self) -> None:
-        from app import App
-        from corepkg.runtime.handler import handler
-        from corepkg.contracts.rule import KeywordRule
 
+class _TestDispatchRateLimit:
+    @staticmethod
+    async def test_rejected_does_not_collect_intents() -> None:
         call_count = [0]
 
         @handler(rules=[KeywordRule("hi")], block=False)
-        async def h(env, send):
+        async def h(env: Envelope, send: Any) -> SendText:
+            del env, send
+            await asyncio.sleep(0)
             call_count[0] += 1
             return SendText("hello")
 
@@ -212,18 +266,17 @@ class TestDispatchRateLimit:
         await app.dispatch(_env(sender="x"))  # reject
 
         # handler 只被调用 1 次
-        assert call_count[0] == 1
+        expect_equal(call_count[0], 1, "call_count[0] == 1")
 
-    async def test_rejected_does_not_send_to_peer(self) -> None:
-        from app import App
-        from corepkg.runtime.handler import handler
-        from corepkg.contracts.rule import KeywordRule
-
+    @staticmethod
+    async def test_rejected_does_not_send_to_peer() -> None:
         send_calls: list[int] = [0]
 
-        @handler(rules=[KeywordRule("hi")], block=False,
-                 send_to=[Target(kind="bot", name="outbound")])
-        async def h(env, send):
+        @handler(
+            rules=[KeywordRule("hi")], block=False, send_to=[Target(kind="bot", name="outbound")]
+        )
+        async def h(env: Envelope, send: Any) -> None:
+            del env
             await send.text("hi", at=None, is_at_all=False)
 
         app = App(use_rate_limit=True, rate_limit_max_per_minute=1)
@@ -233,7 +286,13 @@ class TestDispatchRateLimit:
         app.peers.register(outbound)
         app.register_handler(h)
 
-        async def fake_send_text(self, content, **kw):  # noqa: ARG001
+        async def fake_send_text(
+            _self: BotInstance,
+            content: str,
+            **_kw: Any,
+        ) -> bool:
+            del content
+            await asyncio.sleep(0)
             send_calls[0] += 1
             return True
 
@@ -242,30 +301,30 @@ class TestDispatchRateLimit:
             await app.dispatch(_env(sender="x"))
 
             # peer.send_text 只被调用 1 次(第 2 次被 guard 拒)
-            assert send_calls[0] == 1
+            expect_equal(send_calls[0], 1, "send_calls[0] == 1")
 
-    async def test_rejected_records_trace(self) -> None:
-        from app import App
-        from corepkg.runtime.handler import handler
-        from corepkg.contracts.rule import KeywordRule
-
+    @staticmethod
+    async def test_rejected_records_trace() -> None:
         @handler(rules=[KeywordRule("hi")], block=False)
-        async def h(env, send):
-            pass
+        async def h(env: Envelope, send: Any) -> None:
+            del env, send
+            await asyncio.sleep(0)
 
         app = App(use_rate_limit=True, rate_limit_max_per_minute=1)
         app.register_handler(h)
-        await app.dispatch(_env(sender="y"))  # allow
-        await app.dispatch(_env(sender="y"))  # reject
+        await app.dispatch(_env(sender="y"))
+        await app.dispatch(_env(sender="y"))
 
-        # 简单验证:trace_store 收到 2 次 dispatch 且没异常
-        # 用 dispatch 流程跑通 → 1 allow + 1 reject 都正常结束
-        assert True
+
+TestAppUseRateLimitFlag = _TestAppUseRateLimitFlag
+TestDispatchRateLimit = _TestDispatchRateLimit
+TestSlidingWindowRateLimiter = _TestSlidingWindowRateLimiter
+TestYamlRateLimit = _TestYamlRateLimit
 
 
 __all__ = [
-    "TestSlidingWindowRateLimiter",
     "TestAppUseRateLimitFlag",
-    "TestYamlRateLimit",
     "TestDispatchRateLimit",
+    "TestSlidingWindowRateLimiter",
+    "TestYamlRateLimit",
 ]

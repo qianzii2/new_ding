@@ -125,6 +125,7 @@ class NewUseCase:
     async def handle_create(self, id: str, name: str) -> list[Intent]:
         """返回 Intent list，由 App 层统一 fan-out。"""
         from corepkg.contracts.intent import SendText
+
         item = NewItem(id=id, status=NewStatus.PENDING, name=name)
         await self._repo.put(item)
         return [SendText(f"已创建 {id}")]
@@ -214,7 +215,7 @@ def make_new_usecase() -> NewUseCase:
 ```python
 @handler(
     rules=[KeywordRule("查询")],
-    deps=["order_uc"],          # ← 注入 key
+    deps=["order_uc"],  # ← 注入 key
 )
 async def handler_fn(env, send, *, order_uc: OrderUseCase):
     # order_uc 自动从 app.register_dep(...) 注入
@@ -262,8 +263,12 @@ Handler 返回 `list[Intent]`，App 统一处理：
 
 ```python
 from corepkg.contracts.intent import (
-    SendText, SendImage, SendFile,
-    AuditLog, Remember, RaiseCommand,
+    SendText,
+    SendImage,
+    SendFile,
+    AuditLog,
+    Remember,
+    RaiseCommand,
 )
 
 # 同时返回多个 Intent

@@ -20,7 +20,7 @@
 
 ### 1. 环境要求
 
-- **Python**: 3.10+
+- **Python**: 3.12
 - **操作系统**: Windows / Linux / macOS
 - **推荐**: 使用虚拟环境
 
@@ -129,6 +129,7 @@ from corepkg.contracts.envelope import Target
 from corepkg.contracts.intent import SendText
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime.handler import handler
+
 
 @handler(
     rules=[RegexRule(r"^/订单\s+(\S+)")],
@@ -244,11 +245,13 @@ new_ding/
 .\tools\quality\check.ps1
 ```
 
-该入口统一运行代码规范、格式、类型、安全、复杂度、文档和依赖检查。Semgrep 与依赖审计可能访问网络，离线检查可使用：
+该入口统一运行 Ruff 全量静态规则、Pyrefly strict 类型门禁、架构与依赖检查、动态测试质量、安全审计和文档拼写检查。门禁固定 Python 3.12，要求 branch coverage 不低于当前 79.8% 精确基线；Pyrefly 是唯一类型硬门禁，Pydoclint 只补充 Ruff D 规则无法覆盖的签名一致性。CVE 审计可能访问网络，mutmut 需要 WSL 中的 Python 3.12。离线或本地快速检查可使用：
 
 ```powershell
-.\tools\quality\check.ps1 -SkipSemgrep -SkipAudit
+.\tools\quality\check.ps1 -SkipAudit -SkipMutation -SkipHeavy
 ```
+
+Ruff `ALL`、Pyrefly strict、Typeguard、Hypothesis、pytest-randomly、mutmut、Import Linter、Deptry、pip-audit、detect-secrets 和 Codespell/Pydoclint 均属于质量链；Pyrefly 是唯一类型硬门禁。
 
 ### 测试与覆盖率
 
@@ -275,11 +278,12 @@ from corepkg.contracts.intent import SendText
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime.handler import handler
 
+
 @handler(
-    name="order_notify",                    # 唯一名称
+    name="order_notify",  # 唯一名称
     rules=[RegexRule(r"^/通知\s+(\S+)")],  # 匹配规则
     send_to=[Target(kind="bot", name="default")],
-    priority=10,                           # 越小越先执行
+    priority=10,  # 越小越先执行
 )
 async def order_notify(env, send, *, order_usecase):
     # env.match 包含正则匹配结果
@@ -420,40 +424,61 @@ A: 检查两处配置：
 
 ```python
 from app import (
-    App,                          # 主容器
-    StubSource, StubSink,         # 测试用
-    Target,                       # 发送目标
-    EventBus,                     # 进程内事件总线
-    IntentRaised,                 # Intent 派发事件
-    MessageDelivered,             # 消息送达事件
-    HandlerFailed,                # handler 异常事件
-    CommandRaised,                # 命令触发事件
-    PeerDied,                     # 对端死亡事件
-    SendText, SendImage, SendFile,  # Intent 工厂
-    AuditLog, Remember, RaiseCommand,
+    App,  # 主容器
+    StubSource,
+    StubSink,  # 测试用
+    Target,  # 发送目标
+    EventBus,  # 进程内事件总线
+    IntentRaised,  # Intent 派发事件
+    MessageDelivered,  # 消息送达事件
+    HandlerFailed,  # handler 异常事件
+    CommandRaised,  # 命令触发事件
+    PeerDied,  # 对端死亡事件
+    SendText,
+    SendImage,
+    SendFile,  # Intent 工厂
+    AuditLog,
+    Remember,
+    RaiseCommand,
 )
 
 from corepkg.runtime import (
-    handler, HandlerSpec,
-    EventBus, Peer, PeerRegistry,
-    HealthMonitor, HealthMonitorConfig,
+    handler,
+    HandlerSpec,
+    EventBus,
+    Peer,
+    PeerRegistry,
+    HealthMonitor,
+    HealthMonitorConfig,
 )
 
 from corepkg.contracts import (
-    Envelope, SourceKind, MsgKind,
-    Intent, SemanticTopic,
-    RegexRule, KeywordRule, AllRule,
-    Command, CommandBus,
+    Envelope,
+    SourceKind,
+    MsgKind,
+    Intent,
+    SemanticTopic,
+    RegexRule,
+    KeywordRule,
+    AllRule,
+    Command,
+    CommandBus,
 )
 
 from corepkg.crosscutting import (
-    Container, GuardPillar, TracePillar,
-    TopicRouterPillar, WorkflowPillar,
-    PluginManifest, RegexClassifier,
+    Container,
+    GuardPillar,
+    TracePillar,
+    TopicRouterPillar,
+    WorkflowPillar,
+    PluginManifest,
+    RegexClassifier,
 )
 
 from adapters.workflows import (
-    SagaStore, MemorySagaStore, SqliteSagaStore,
+    SagaStore,
+    MemorySagaStore,
+    SqliteSagaStore,
 )
 ```
 

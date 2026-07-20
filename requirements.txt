@@ -18,6 +18,12 @@ uvicorn>=0.23
 
 # HTTP 客户端（健康监控必需）
 aiohttp>=3.9
+aiofiles>=24.1
+requests>=2.32
+
+# 钉钉 SDK 的直接导入依赖
+alibabacloud-tea-openapi>=0.4
+alibabacloud-tea-util>=0.3
 
 # 链路追踪（可选，OTelTracePillar）
 opentelemetry-api>=1.20
@@ -27,6 +33,7 @@ opentelemetry-sdk>=1.20
 # 可选依赖
 # ============================================================
 # 网页爬虫
+# beautifulsoup4>=4.12
 # playwright>=1.40
 # playwright install chromium
 

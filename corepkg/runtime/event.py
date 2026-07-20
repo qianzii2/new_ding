@@ -1,4 +1,5 @@
-"""EventBus - 进程内事件总线(D1)。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""EventBus - 进程内事件总线(D1).
 
 - subscribe(event_type, handler) 注册订阅。
 - publish(event) 同步等待所有订阅者完成。
@@ -13,7 +14,8 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from typing import Any, Callable, Coroutine, TypeVar
+from collections.abc import Callable, Coroutine
+from typing import Any, TypeVar
 
 from .logging import get_logger
 
@@ -23,22 +25,48 @@ Handler = Callable[[E], Coroutine[Any, Any, None]]
 logger = get_logger(__name__)
 
 
-class EventBus:
+class _EventBus:
+    """进程内事件总线."""
+
     def __init__(self) -> None:
-        self._subs: dict[type, list[Handler]] = defaultdict(list)
+        self._subs: dict[type, list[Handler[Any]]] = defaultdict(list)
 
     def subscribe(self, event_type: type[E], handler: Handler[E]) -> None:
+        """注册事件订阅者.
+
+        Args:
+            event_type: 事件类型.
+            handler: 处理函数.
+        """
         self._subs[event_type].append(handler)  # type: ignore[arg-type]
 
-    def subscribe_many(self, mapping: dict[type, list[Handler]]) -> None:
+    def subscribe_many(self, mapping: dict[type, list[Handler[Any]]]) -> None:
+        """批量注册订阅者.
+
+        Args:
+            mapping: 事件类型到处理函数列表的映射.
+        """
         for t, hs in mapping.items():
             for h in hs:
-                self.subscribe(t, h)
+                self.subscribe(t, h)  # type: ignore[arg-type]
 
     def subscriber_count(self, event_type: type) -> int:
+        """获取订阅者数量.
+
+        Args:
+            event_type: 事件类型.
+
+        Returns:
+            int: 订阅者数量.
+        """
         return len(self._subs[event_type])
 
     async def publish(self, event: E) -> None:
+        """同步发布事件,等待所有订阅者完成.
+
+        Args:
+            event: 待发布的事件.
+        """
         subs = list(self._subs[type(event)])
         if not subs:
             return
@@ -46,14 +74,27 @@ class EventBus:
         await asyncio.gather(*(self._safe(h, event) for h in subs), return_exceptions=True)
 
     def dispatch(self, event: E) -> asyncio.Task[None]:
-        """fire-and-forget。返回 Task 方便测试时 await。"""
+        """fire-and-forget.返回 Task 方便测试时 await.
+
+        Args:
+            event: 待派发的事件.
+
+        Returns:
+            asyncio.Task[None]: 异步任务.
+        """
         return asyncio.create_task(self.publish(event))
 
     @staticmethod
-    async def _safe(h: Handler, event: E) -> None:
+    async def _safe(h: Handler[Any], event: E) -> None:
+        """安全调用 handler,捕获异常防止传染.
+
+        Args:
+            h: 处理函数.
+            event: 事件.
+        """
         try:
             await h(event)
-        except Exception as exc:  # noqa: BLE001 - 隔离用
+        except Exception as exc:  # ruff:ignore[blind-except] - 异常隔离:每条消息独立隔离
             logger.warning(
                 "subscriber raised | type=%s | handler=%s | %s: %s",
                 type(event).__name__,
@@ -61,6 +102,9 @@ class EventBus:
                 type(exc).__name__,
                 exc,
             )
+
+
+EventBus = _EventBus
 
 
 __all__ = ["EventBus"]

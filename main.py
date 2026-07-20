@@ -1,4 +1,5 @@
-"""入口:启动 App。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""入口:启动 App。.
 
 用法::
 
@@ -11,53 +12,67 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import logging
+import importlib
 import sys
 from pathlib import Path
+
+from corepkg.runtime.logging import get_logger
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="new_ding",
-        description="统一事件总线 (new_ding)",
+        description="Unified event bus (new_ding)",
     )
     parser.add_argument(
         "--config",
         default="configs/app.yaml",
-        help="YAML 配置路径 (默认: configs/app.yaml)",
+        help="YAML config path (default: configs/app.yaml)",
     )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Main entry point."""
     args = _parse_args(sys.argv[1:] if argv is None else argv)
 
-    # 启动 logger;level 通过 APP_LOG_LEVEL 覆盖
-    from corepkg.runtime.logging import get_logger
+    # Start logger; level can be overridden via APP_LOG_LEVEL
     logger = get_logger("main")
 
     try:
-        from app import App
-        config_path = Path(args.config)
-        if not config_path.exists():
-            example = config_path.with_suffix(f"{config_path.suffix}.example")
-            raise FileNotFoundError(
-                f"配置文件不存在: {config_path}"
-                + (f"\n请参考示例: {example}" if example.exists() else "")
-            )
-        app = App.from_yaml(str(config_path))
-        asyncio.run(app.run())
+        _run_app(args.config)
     except KeyboardInterrupt:
-        logger.info("收到 KeyboardInterrupt,退出")
+        logger.info("Received KeyboardInterrupt, exiting")
     except FileNotFoundError as exc:
-        logger.critical("启动失败 | %s", exc)
+        logger.critical("Startup failed | %s", exc)
         sys.exit(2)
     except Exception as exc:
         logger.critical(
-            "App 启动失败 | %s: %s",
-            type(exc).__name__, exc, exc_info=True,
+            "App startup failed | %s: %s",
+            type(exc).__name__,
+            exc,
+            exc_info=True,
         )
         raise
+
+
+def _run_app(config_path_str: str) -> None:
+    """运行应用.
+
+    Raises:
+        FileNotFoundError: 如果配置文件不存在.
+    """
+    app_module = importlib.import_module("app")
+
+    config_path = Path(config_path_str)
+    if not config_path.exists():
+        example = config_path.with_suffix(f"{config_path.suffix}.example")
+        msg = f"Config file not found: {config_path}"
+        if example.exists():
+            msg += f"\nSee example: {example}"
+        raise FileNotFoundError(msg)
+    app = app_module.App.from_yaml(str(config_path))
+    asyncio.run(app.run())
 
 
 if __name__ == "__main__":

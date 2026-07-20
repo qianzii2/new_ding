@@ -1,4 +1,5 @@
-"""Platform crosscutting — 横切关注点(trace / pillar / router / plugin)。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""Platform crosscutting — 横切关注点(trace / pillar / router / plugin)。.
 
 包含 Protocol + 默认实现 + WorkflowPillar(saga 入口)。
 
@@ -22,6 +23,13 @@ from corepkg.crosscutting.pillar import (
     TracePillar,
     WorkflowPillar,
 )
+
+# pillars/ 中的默认实现
+from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
+from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
+
+# TopicRouterPillar 默认实现也叫 TopicRouterPillar(满足 pillar.Protocol),通过别名导出
+from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar as TopicRouterPillarImpl
 from corepkg.crosscutting.plugin import (
     PluginManifest,
     install_plugin,
@@ -34,30 +42,32 @@ from corepkg.crosscutting.router import (
 )
 from corepkg.crosscutting.trace_store import DispatchTrace, TraceStore
 
-# pillars/ 中的默认实现
-from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
-from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
-# TopicRouterPillar 默认实现也叫 TopicRouterPillar(满足 pillar.Protocol),通过别名导出
-from corepkg.crosscutting.pillars.topic_router import (
-    TopicRouterPillar as _TopicRouterPillarDefault,
-)
-
 # 与 platform.crosscutting.pillar 里 Protocol 同名;为方便老 caller(``from corepkg.crosscutting
 # import TopicRouterPillarImpl``),给一个别名。
-TopicRouterPillarImpl = _TopicRouterPillarDefault
-
-
 __all__ = [
-    # Pillar Protocol + Container
-    "MatchPillar", "DispatchPillar", "SendPillar", "TracePillar",
-    "GuardPillar", "AuditPillar", "TopicRouterPillar", "WorkflowPillar",
+    "AuditPillar",
+    "ClassifierFn",
     "Container",
-    # Pillar 默认实现
-    "TopicRouterPillarImpl", "SlidingWindowRateLimiter", "OTelTracePillar",
-    # Router
-    "IntentClassifier", "RegexClassifier", "ClassifierFn",
-    # Plugin
-    "PluginManifest", "load_plugin", "install_plugin",
+    "DispatchPillar",
     # Trace
-    "DispatchTrace", "TraceStore",
+    "DispatchTrace",
+    "GuardPillar",
+    # Router
+    "IntentClassifier",
+    # Pillar Protocol + Container
+    "MatchPillar",
+    "OTelTracePillar",
+    # Plugin
+    "PluginManifest",
+    "RegexClassifier",
+    "SendPillar",
+    "SlidingWindowRateLimiter",
+    "TopicRouterPillar",
+    # Pillar 默认实现
+    "TopicRouterPillarImpl",
+    "TracePillar",
+    "TraceStore",
+    "WorkflowPillar",
+    "install_plugin",
+    "load_plugin",
 ]

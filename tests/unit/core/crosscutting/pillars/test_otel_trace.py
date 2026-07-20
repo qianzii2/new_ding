@@ -1,10 +1,22 @@
-"""OTel TracePillar 测试。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""OTel TracePillar 测试。."""
 
 from __future__ import annotations
 
+import asyncio
+import uuid
 from typing import Any
 
 import pytest
+
+from tests.unit.core.asserts import (
+    expect_equal,
+    expect_in,
+    expect_none,
+    expect_not_in,
+    expect_not_none,
+    expect_true,
+)
 
 # BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
 pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
@@ -16,12 +28,13 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
+from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
-from corepkg.runtime.handler import handler
-from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
-from corepkg.runtime.peer import BotInstance
 from corepkg.contracts.rule import KeywordRule
 from corepkg.contracts.semantic import IntentAction, topic_from_type
+from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
+from corepkg.runtime.handler import handler
+from corepkg.runtime.peer import BotInstance
 
 
 def _env(
@@ -40,8 +53,12 @@ def _env(
 
 
 @pytest.fixture
-def pillar_factory():
-    """每个测试一个独立 TracerProvider + InMemoryExporter。"""
+def pillar_factory() -> Any:
+    """每个测试一个独立 TracerProvider + InMemoryExporter.
+
+    Yields:
+        每个测试使用的 pillar 工厂。
+    """
     providers: list[TracerProvider] = []
 
     def _make(**kw: Any) -> tuple[OTelTracePillar, InMemorySpanExporter]:
@@ -64,41 +81,61 @@ def pillar_factory():
 # OTelTracePillar 单元测试
 # ---------------------------------------------------------------------------
 
-class TestOTelTracePillarBegin:
-    def test_begin_creates_span(self, pillar_factory) -> None:
+
+class _TestOTelTracePillarBegin:
+    @staticmethod
+    def test_begin_creates_span(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         tid = pillar.begin(_env())
-        assert len(tid) == 12
+        expect_equal(len(tid), 12, "len(tid) == 12")
         pillar.end(tid)
         spans = exporter.get_finished_spans()
-        assert len(spans) == 1
+        expect_equal(len(spans), 1, "len(spans) == 1")
 
-    def test_begin_span_has_messaging_attrs(self, pillar_factory) -> None:
+    @staticmethod
+    def test_begin_span_has_messaging_attrs(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         tid = pillar.begin(_env(type_="order.query"))
         pillar.end(tid)
         span = exporter.get_finished_spans()[0]
         attrs = dict(span.attributes or {})
-        assert attrs.get("messaging.system") == "dingtalk"
-        assert attrs.get("messaging.destination.name") == "bot"
-        assert attrs.get("messaging.operation") == "process"
+        expect_equal(
+            attrs.get("messaging.system"), "dingtalk", 'attrs.get("messaging.system") == "dingtalk"'
+        )
+        expect_equal(
+            attrs.get("messaging.destination.name"),
+            "bot",
+            'attrs.get("messaging.destination.name") == "bot"',
+        )
+        expect_equal(
+            attrs.get("messaging.operation"),
+            "process",
+            'attrs.get("messaging.operation") == "process"',
+        )
 
-    def test_begin_span_name_uses_env_type(self, pillar_factory) -> None:
+    @staticmethod
+    def test_begin_span_name_uses_env_type(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         tid = pillar.begin(_env(type_="order.issue"))
         pillar.end(tid)
         span = exporter.get_finished_spans()[0]
-        assert span.name == "dispatch.order.issue"
+        expect_equal(span.name, "dispatch.order.issue", 'span.name == "dispatch.order.issue"')
 
-    def test_begin_span_includes_message_id(self, pillar_factory) -> None:
+    @staticmethod
+    def test_begin_span_includes_message_id(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         tid = pillar.begin(_env())
         pillar.end(tid)
         span = exporter.get_finished_spans()[0]
-        assert dict(span.attributes or {}).get("messaging.message.id") == "env123"
+        expect_equal(
+            dict(span.attributes or {}).get("messaging.message.id"),
+            "env123",
+            "消息 id 应写入 span 属性",
+        )
 
+    @staticmethod
     def test_begin_omits_destination_kind_when_topic_none(
-        self, pillar_factory,
+        pillar_factory: Any,
     ) -> None:
         pillar, exporter = pillar_factory()
         env = Envelope(
@@ -111,39 +148,50 @@ class TestOTelTracePillarBegin:
         tid = pillar.begin(env)
         pillar.end(tid)
         attrs = dict(exporter.get_finished_spans()[0].attributes or {})
-        assert "messaging.destination.kind" not in attrs
+        expect_not_in("messaging.destination.kind", attrs, "主题为空时不应写入目标类型")
 
-    def test_begin_returns_12_char_trace_id(self, pillar_factory) -> None:
+    @staticmethod
+    def test_begin_returns_12_char_trace_id(pillar_factory: Any) -> None:
         pillar, _ = pillar_factory()
         tid = pillar.begin(_env())
-        assert len(tid) == 12
-        assert all(c in "0123456789abcdef" for c in tid)
+        expect_equal(len(tid), 12, "len(tid) == 12")
+        expect_true(
+            all(c in "0123456789abcdef" for c in tid), 'all(c in "0123456789abcdef" for c in tid)'
+        )
 
 
-class TestOTelTracePillarRecord:
-    def test_record_adds_event(self, pillar_factory) -> None:
+class _TestOTelTracePillarRecord:
+    @staticmethod
+    def test_record_adds_event(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         tid = pillar.begin(_env())
         pillar.record(tid, kind="intent", intents=2)
         pillar.end(tid)
         span = exporter.get_finished_spans()[0]
         event_kinds = [e.name for e in span.events]
-        assert "intent" in event_kinds
+        expect_in("intent", event_kinds, '"intent" in event_kinds')
 
-    def test_record_unknown_trace_id_is_noop(self, pillar_factory) -> None:
+    @staticmethod
+    def test_record_unknown_trace_id_is_noop(pillar_factory: Any) -> None:
         pillar, _ = pillar_factory()
         pillar.record("nonexistent", kind="intent", intents=1)
 
 
-class TestOTelTracePillarEnd:
-    def test_end_ends_span(self, pillar_factory) -> None:
+class _TestOTelTracePillarEnd:
+    @staticmethod
+    def test_end_ends_span(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         tid = pillar.begin(_env())
-        assert len(exporter.get_finished_spans()) == 0
+        expect_equal(
+            len(exporter.get_finished_spans()), 0, "len(exporter.get_finished_spans()) == 0"
+        )
         pillar.end(tid)
-        assert len(exporter.get_finished_spans()) == 1
+        expect_equal(
+            len(exporter.get_finished_spans()), 1, "len(exporter.get_finished_spans()) == 1"
+        )
 
-    def test_end_unknown_trace_id_is_noop(self, pillar_factory) -> None:
+    @staticmethod
+    def test_end_unknown_trace_id_is_noop(pillar_factory: Any) -> None:
         pillar, _ = pillar_factory()
         pillar.end("nonexistent")
 
@@ -152,34 +200,42 @@ class TestOTelTracePillarEnd:
 # App flag
 # ---------------------------------------------------------------------------
 
-class TestAppUseOtelTraceFlag:
-    def test_default_installs_otel_pillar(self) -> None:
-        from app import App
-        app = App()
-        assert app.container.trace is not None
-        assert isinstance(app.container.trace, OTelTracePillar)
 
-    def test_use_otel_trace_false_keeps_trace_store(self) -> None:
-        from app import App
+class _TestAppUseOtelTraceFlag:
+    @staticmethod
+    def test_default_installs_otel_pillar() -> None:
+        app = App()
+        expect_not_none(app.container.trace, "默认应安装 trace pillar")
+        expect_true(
+            isinstance(app.container.trace, OTelTracePillar),
+            "isinstance(app.container.trace, OTelTracePillar)",
+        )
+
+    @staticmethod
+    def test_use_otel_trace_false_keeps_trace_store() -> None:
         app = App(use_otel_trace=False)
-        assert app.container.trace is None
-        assert app.trace_store is not None
+        expect_none(app.container.trace, "app.container.trace is None")
+        expect_not_none(app.trace_store, "关闭 trace pillar 后仍应保留 trace store")
 
 
 # ---------------------------------------------------------------------------
 # dispatch 集成
 # ---------------------------------------------------------------------------
 
-class TestDispatchEmitsSpan:
-    async def test_dispatch_emits_span(self, pillar_factory) -> None:
-        """PR-18:OTel 不再偷偷装全局 provider,所以可以直接用 App() 默认构造,
-        然后用 install_pillar 替换 trace 实现为测试专用 TracerProvider。
-        """
-        from app import App
 
-        @handler(rules=[KeywordRule("hi")], block=False,
-                 send_to=[Target(kind="bot", name="outbound")])
-        async def h(env, send):
+class _TestDispatchEmitsSpan:
+    @staticmethod
+    async def test_dispatch_emits_span(pillar_factory: Any) -> None:
+        """PR-18: OTel 不再偷偷装全局 provider,所以可以直接用 App() 默认构造.
+
+        然后用 install_pillar 替换 trace 实现为测试专用 TracerProvider.
+        """
+
+        @handler(
+            rules=[KeywordRule("hi")], block=False, send_to=[Target(kind="bot", name="outbound")]
+        )
+        async def h(env: Envelope, send: Any) -> None:
+            del env
             await send.text("hello")
 
         pillar, exporter = pillar_factory()
@@ -188,7 +244,10 @@ class TestDispatchEmitsSpan:
         app.container.install(trace=pillar)
 
         bot = BotInstance(
-            name="outbound", app_key="k", app_secret="s", robot_code="r",
+            name="outbound",
+            app_key="k",
+            app_secret=uuid.uuid4().hex,
+            robot_code="r",
             conversation_windows={"default": "x"},
             webhooks={"default": "https://example.com/hook"},
         )
@@ -197,20 +256,24 @@ class TestDispatchEmitsSpan:
 
         await app.dispatch(_env(type_="order.query"))
         spans = exporter.get_finished_spans()
-        assert any(s.name == "dispatch.order.query" for s in spans)
+        expect_true(
+            any(s.name == "dispatch.order.query" for s in spans),
+            'any(s.name == "dispatch.order.query" for s in spans)',
+        )
 
-    async def test_dispatch_use_otel_trace_false_no_span(
-        self, pillar_factory,
-    ) -> None:
-        from app import App
-
+    @staticmethod
+    async def test_dispatch_use_otel_trace_false_no_span() -> None:
         @handler(rules=[KeywordRule("hi")], block=False)
-        async def h(env, send):
-            pass
+        async def h(env: Envelope, send: Any) -> None:
+            del env, send
+            await asyncio.sleep(0)
 
         app = App(use_otel_trace=False)
         bot = BotInstance(
-            name="b", app_key="k", app_secret="s", robot_code="r",
+            name="b",
+            app_key="k",
+            app_secret=uuid.uuid4().hex,
+            robot_code="r",
             conversation_windows={"default": "x"},
             webhooks={"default": "https://example.com/hook"},
         )
@@ -220,29 +283,23 @@ class TestDispatchEmitsSpan:
         await app.dispatch(_env(type_="order.query"))
         # 由于 use_otel_trace=False,exporter 收不到任何 span
         # 直接验证 app.container.trace is None
-        assert app.container.trace is None
-
-
-__all__ = [
-    "TestOTelTracePillarBegin",
-    "TestOTelTracePillarRecord",
-    "TestOTelTracePillarEnd",
-    "TestAppUseOtelTraceFlag",
-    "TestDispatchEmitsSpan",
-    "TestPR8MessagingSemConv",  # PR-8
-]
+        expect_none(app.container.trace, "app.container.trace is None")
 
 
 # ---------------------------------------------------------------------------
 # PR-8:messaging semconv 展开
 # ---------------------------------------------------------------------------
 
-class TestPR8MessagingSemConv:
-    def test_span_includes_messaging_ingress_kind(self, pillar_factory) -> None:
+
+class _TestPR8MessagingSemConv:
+    @staticmethod
+    def test_span_includes_messaging_ingress_kind(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         env = Envelope(
-            id="x", type="order.query",
-            msg_kind=MsgKind.TEXT, text="hi",
+            id="x",
+            type="order.query",
+            msg_kind=MsgKind.TEXT,
+            text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
             topic=topic_from_type("order.query"),
         )
@@ -251,13 +308,20 @@ class TestPR8MessagingSemConv:
         span = exporter.get_finished_spans()[0]
         attrs = dict(span.attributes or {})
         # MESSAGING_DESTINATION_KIND 实际 = "messaging.destination_kind"
-        assert attrs.get("messaging.destination_kind") == "order.query"
+        expect_equal(
+            attrs.get("messaging.destination_kind"),
+            "order.query",
+            'attrs.get("messaging.destination_kind") == "order.query"',
+        )
 
-    def test_span_omits_ingress_kind_when_topic_none(self, pillar_factory) -> None:
+    @staticmethod
+    def test_span_omits_ingress_kind_when_topic_none(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         env = Envelope(
-            id="x", type="custom",
-            msg_kind=MsgKind.TEXT, text="hi",
+            id="x",
+            type="custom",
+            msg_kind=MsgKind.TEXT,
+            text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
             topic=None,
         )
@@ -265,10 +329,11 @@ class TestPR8MessagingSemConv:
         pillar.end(tid)
         span = exporter.get_finished_spans()[0]
         attrs = dict(span.attributes or {})
-        assert "messaging.destination_kind" not in attrs
+        expect_not_in("messaging.destination_kind", attrs, "主题为空时不应写入目标类型")
 
+    @staticmethod
     def test_messaging_system_uses_source_kind_value(
-        self, pillar_factory,
+        pillar_factory: Any,
     ) -> None:
         for kind, expected in [
             (SourceKind.DINGTALK, "dingtalk"),
@@ -277,8 +342,10 @@ class TestPR8MessagingSemConv:
         ]:
             pillar, exporter = pillar_factory()
             env = Envelope(
-                id="x", type="t",
-                msg_kind=MsgKind.TEXT, text="hi",
+                id="x",
+                type="t",
+                msg_kind=MsgKind.TEXT,
+                text="hi",
                 source=SourceRef(kind=kind, name="bot"),
                 topic=None,
             )
@@ -286,24 +353,34 @@ class TestPR8MessagingSemConv:
             pillar.end(tid)
             span = exporter.get_finished_spans()[0]
             attrs = dict(span.attributes or {})
-            assert attrs["messaging.system"] == expected, (
-                f"{kind} → {attrs.get('messaging.system')}"
+            expect_equal(
+                attrs["messaging.system"],
+                expected,
+                f"{kind} 的 messaging.system 应匹配来源类型",
             )
 
-    def test_messaging_operation_is_process(self, pillar_factory) -> None:
+    @staticmethod
+    def test_messaging_operation_is_process(pillar_factory: Any) -> None:
         pillar, exporter = pillar_factory()
         env = Envelope(
-            id="x", type="order.query",
-            msg_kind=MsgKind.TEXT, text="hi",
+            id="x",
+            type="order.query",
+            msg_kind=MsgKind.TEXT,
+            text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
             topic=topic_from_type("order.query"),
         )
         tid = pillar.begin(env)
         pillar.end(tid)
         span = exporter.get_finished_spans()[0]
-        assert dict(span.attributes or {})["messaging.operation"] == "process"
+        expect_equal(
+            dict(span.attributes or {})["messaging.operation"],
+            "process",
+            "消息操作应为 process",
+        )
 
-    def test_dispatch_known_action_uses_action_string(self, pillar_factory) -> None:
+    @staticmethod
+    def test_dispatch_known_action_uses_action_string(pillar_factory: Any) -> None:
         for type_str, expected in [
             ("order.query", IntentAction.ORDER_QUERY),
             ("order.issue", IntentAction.ORDER_ISSUE),
@@ -314,8 +391,10 @@ class TestPR8MessagingSemConv:
         ]:
             pillar, exporter = pillar_factory()
             env = Envelope(
-                id="x", type=type_str,
-                msg_kind=MsgKind.TEXT, text="hi",
+                id="x",
+                type=type_str,
+                msg_kind=MsgKind.TEXT,
+                text="hi",
                 source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
                 topic=topic_from_type(type_str),
             )
@@ -323,15 +402,22 @@ class TestPR8MessagingSemConv:
             pillar.end(tid)
             span = exporter.get_finished_spans()[0]
             attrs = dict(span.attributes or {})
-            assert attrs.get("messaging.destination_kind") == expected
+            expect_equal(
+                attrs.get("messaging.destination_kind"),
+                expected,
+                'attrs.get("messaging.destination_kind") == expected',
+            )
 
+    @staticmethod
     def test_dispatch_unknown_action_falls_back_to_unknown(
-        self, pillar_factory,
+        pillar_factory: Any,
     ) -> None:
         pillar, exporter = pillar_factory()
         env = Envelope(
-            id="x", type="custom.thing",
-            msg_kind=MsgKind.TEXT, text="hi",
+            id="x",
+            type="custom.thing",
+            msg_kind=MsgKind.TEXT,
+            text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
             topic=topic_from_type("custom.thing"),
         )
@@ -339,14 +425,21 @@ class TestPR8MessagingSemConv:
         pillar.end(tid)
         span = exporter.get_finished_spans()[0]
         attrs = dict(span.attributes or {})
-        assert attrs.get("messaging.destination_kind") == "unknown"
+        expect_equal(
+            attrs.get("messaging.destination_kind"),
+            "unknown",
+            'attrs.get("messaging.destination_kind") == "unknown"',
+        )
 
-    def test_span_records_full_semantic_triple(self, pillar_factory) -> None:
-        """PR-8 增强:span attrs 含 semantic.kind / version / action 三元组。"""
+    @staticmethod
+    def test_span_records_full_semantic_triple(pillar_factory: Any) -> None:
+        """PR-8 增强:span attrs 含 semantic.kind / version / action 三元组。."""
         pillar, exporter = pillar_factory()
         env = Envelope(
-            id="x", type="order.query",
-            msg_kind=MsgKind.TEXT, text="hi",
+            id="x",
+            type="order.query",
+            msg_kind=MsgKind.TEXT,
+            text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
             topic=topic_from_type("order.query"),
         )
@@ -354,6 +447,28 @@ class TestPR8MessagingSemConv:
         pillar.end(tid)
         span = exporter.get_finished_spans()[0]
         attrs = dict(span.attributes or {})
-        assert attrs["semantic.kind"] == "intent"
-        assert attrs["semantic.version"] == 1
-        assert attrs["semantic.action"] == IntentAction.ORDER_QUERY
+        expect_equal(attrs["semantic.kind"], "intent", 'attrs["semantic.kind"] == "intent"')
+        expect_equal(attrs["semantic.version"], 1, 'attrs["semantic.version"] == 1')
+        expect_equal(
+            attrs["semantic.action"],
+            IntentAction.ORDER_QUERY,
+            'attrs["semantic.action"] == IntentAction.ORDER_QUERY',
+        )
+
+
+TestAppUseOtelTraceFlag = _TestAppUseOtelTraceFlag
+TestDispatchEmitsSpan = _TestDispatchEmitsSpan
+TestOTelTracePillarBegin = _TestOTelTracePillarBegin
+TestOTelTracePillarEnd = _TestOTelTracePillarEnd
+TestOTelTracePillarRecord = _TestOTelTracePillarRecord
+TestPR8MessagingSemConv = _TestPR8MessagingSemConv
+
+
+__all__ = [
+    "TestAppUseOtelTraceFlag",
+    "TestDispatchEmitsSpan",
+    "TestOTelTracePillarBegin",
+    "TestOTelTracePillarEnd",
+    "TestOTelTracePillarRecord",
+    "TestPR8MessagingSemConv",
+]

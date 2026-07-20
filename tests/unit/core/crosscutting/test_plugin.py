@@ -1,15 +1,21 @@
-"""Plugin manifest 测试(PR-17)。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""Plugin manifest 测试(PR-17)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from app.schemas import AppConfig
 from corepkg.crosscutting.plugin import PluginManifest, install_plugin, load_plugin
+from tests.unit.app.test_plugin_demo import handlers as demo_handlers
+from tests.unit.core.asserts import expect_equal, expect_false, expect_in, expect_true
 
 
 def _write_manifest(tmp: Path, data: dict) -> Path:
@@ -18,17 +24,19 @@ def _write_manifest(tmp: Path, data: dict) -> Path:
     return p
 
 
-class TestLoadPlugin:
-    def test_load_minimal_manifest(self) -> None:
+class _TestLoadPlugin:
+    @staticmethod
+    def test_load_minimal_manifest() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = _write_manifest(Path(tmp), {"name": "p"})
             m = load_plugin(p)
-            assert m.name == "p"
-            assert m.version == "0.0.0"
-            assert m.trusted is False
-            assert m.handler_modules == ()
+            expect_equal(m.name, "p", 'm.name == "p"')
+            expect_equal(m.version, "0.0.0", 'm.version == "0.0.0"')
+            expect_false(m.trusted, "最小清单默认不受信任")
+            expect_equal(m.handler_modules, (), "m.handler_modules == ()")
 
-    def test_load_full_manifest(self) -> None:
+    @staticmethod
+    def test_load_full_manifest() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             data = {
                 "name": "demo",
@@ -40,25 +48,36 @@ class TestLoadPlugin:
             }
             p = _write_manifest(Path(tmp), data)
             m = load_plugin(p)
-            assert m.name == "demo"
-            assert m.version == "1.0.0"
-            assert m.trusted is True
-            assert m.entry == "tests.unit.app.test_plugin_demo.handlers:register"
-            assert m.handler_modules == ("tests.unit.app.test_plugin_demo.handlers",)
+            expect_equal(m.name, "demo", 'm.name == "demo"')
+            expect_equal(m.version, "1.0.0", 'm.version == "1.0.0"')
+            expect_true(m.trusted, "完整清单应保留受信任标志")
+            expect_equal(
+                m.entry,
+                "tests.unit.app.test_plugin_demo.handlers:register",
+                'm.entry == "tests.unit.app.test_plugin_demo.handlers:register"',
+            )
+            expect_equal(
+                m.handler_modules,
+                ("tests.unit.app.test_plugin_demo.handlers",),
+                'm.handler_modules == ("tests.unit.app.test_plugin_demo.handlers",)',
+            )
 
-    def test_load_missing_file(self) -> None:
+    @staticmethod
+    def test_load_missing_file() -> None:
         with pytest.raises(FileNotFoundError):
             load_plugin("/nonexistent/path/manifest.json")
 
-    def test_load_missing_name_raises(self) -> None:
+    @staticmethod
+    def test_load_missing_name_raises() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = _write_manifest(Path(tmp), {})
             with pytest.raises(ValueError, match="name"):
                 load_plugin(p)
 
 
-class TestInstallPlugin:
-    def test_install_plugin_with_cold_module(self) -> None:
+class _TestInstallPlugin:
+    @staticmethod
+    def test_install_plugin_with_cold_module() -> None:
         # 用磁盘上的临时 .py 文件验证 import_module 真触发了顶层代码。
         with tempfile.TemporaryDirectory() as tmp:
             plugin_dir = Path(tmp)
@@ -73,32 +92,32 @@ class TestInstallPlugin:
                 sys_path_added = True
             try:
                 # 重置 demo handler 模块副作用列表(冷启动可观察)
-                from tests.unit.app.test_plugin_demo import handlers as _demo
-                _demo.side_effects.clear()
+                demo_handlers.side_effects.clear()
                 m = PluginManifest(
                     name="cold",
                     version="0.1.0",
                     trusted=False,
                     handler_modules=("_cold_mod",),
                 )
-                fake_app = type("FakeApp", (), {
-                    "register_dep": lambda self, **kw: None,
-                })()
-                install_plugin(fake_app, m)
-                assert "cold_loaded" in _demo.side_effects
+                install_plugin(object(), m)
+                expect_in(
+                    "cold_loaded",
+                    demo_handlers.side_effects,
+                    '"cold_loaded" in demo_handlers.side_effects',
+                )
             finally:
                 sys.modules.pop("_cold_mod", None)
                 if sys_path_added:
-                    try:
+                    with contextlib.suppress(ValueError):
                         sys.path.remove(str(plugin_dir))
-                    except ValueError:
-                        pass
 
-    def test_trusted_executes_entry(self) -> None:
+    @staticmethod
+    def test_trusted_executes_entry() -> None:
         deps: dict = {}
 
         class FakeApp:
-            def register_dep(self, **kw) -> None:
+            @staticmethod
+            def register_dep(**kw: object) -> None:
                 deps.update(kw)
 
         m = PluginManifest(
@@ -109,12 +128,18 @@ class TestInstallPlugin:
             entry="tests.unit.app.test_plugin_demo.handlers:register",
         )
         install_plugin(FakeApp(), m)
-        assert deps.get("plugin_demo_marker") == "installed"
+        expect_equal(
+            deps.get("plugin_demo_marker"),
+            "installed",
+            'deps.get("plugin_demo_marker") == "installed"',
+        )
 
-    def test_untrusted_skips_entry(self) -> None:
+    @staticmethod
+    def test_untrusted_skips_entry() -> None:
         called = {"flag": False}
 
-        def fake_register(app):
+        def fake_register(app: Any) -> None:
+            del app
             called["flag"] = True
 
         # 即使 entry 指向真实函数,因为 trusted=False,不应被调用
@@ -126,24 +151,29 @@ class TestInstallPlugin:
             entry="tests.unit.app.test_plugin_demo.handlers:register",
         )
         install_plugin(object(), m)
-        assert called["flag"] is False
+        expect_false(called["flag"], "不受信任的插件不得执行入口")
 
-    def test_invalid_handler_module_raises(self) -> None:
-        from corepkg.runtime.logging import get_logger
+    @staticmethod
+    def test_invalid_handler_module_raises() -> None:
         m = PluginManifest(
             name="bad",
             version="0.1.0",
             trusted=False,
             handler_modules=("nonexistent.module.path",),
         )
-        with pytest.raises(Exception):
+        with pytest.raises(ModuleNotFoundError, match="nonexistent"):
             install_plugin(object(), m)
 
 
-class TestYamlPluginField:
-    def test_app_config_has_plugins_field(self) -> None:
-        from app.schemas import AppConfig
+class _TestYamlPluginField:
+    @staticmethod
+    def test_app_config_has_plugins_field() -> None:
         cfg = AppConfig()
-        assert cfg.plugins == []
+        expect_equal(cfg.plugins, [], "cfg.plugins == []")
         cfg2 = AppConfig(plugins=["a.json", "b.json"])
-        assert cfg2.plugins == ["a.json", "b.json"]
+        expect_equal(cfg2.plugins, ["a.json", "b.json"], 'cfg2.plugins == ["a.json", "b.json"]')
+
+
+TestInstallPlugin = _TestInstallPlugin
+TestLoadPlugin = _TestLoadPlugin
+TestYamlPluginField = _TestYamlPluginField

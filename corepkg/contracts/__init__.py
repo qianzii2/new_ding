@@ -1,4 +1,5 @@
-"""Platform contracts — 数据契约(msgspec.Struct + 不可变协议)。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""Platform contracts — 数据契约(msgspec.Struct + 不可变协议)。.
 
 仅承载:
 - envelope / rule / intent / semantic / commands 这类 ``msgspec.Struct`` 结构
@@ -6,6 +7,7 @@
 
 不持有副作用、不引用 SDK、不依赖 platform/runtime/。
 """
+
 from .envelope import (
     Envelope,
     MsgKind,
@@ -43,12 +45,31 @@ from .semantic import (
 )
 
 __all__ = [
+    "AllRule",
+    "AnyRule",
+    "AuditLog",
     "Envelope",
-    "SourceKind", "SourceRef", "MsgKind", "Target",
-    "Rule", "SourceRule", "MsgKindRule", "TypeRule", "RegexRule", "KeywordRule",
-    "AllRule", "AnyRule",
-    "Intent", "IntentKind",
-    "SendText", "SendImage", "SendFile", "AuditLog", "Remember", "RaiseCommand",
-    "SemanticTopic", "IntentAction", "EventAction", "TopicRegistry",
-    "topic_from_type", "topic_from_event",
+    "EventAction",
+    "Intent",
+    "IntentAction",
+    "IntentKind",
+    "KeywordRule",
+    "MsgKind",
+    "MsgKindRule",
+    "RaiseCommand",
+    "RegexRule",
+    "Remember",
+    "Rule",
+    "SemanticTopic",
+    "SendFile",
+    "SendImage",
+    "SendText",
+    "SourceKind",
+    "SourceRef",
+    "SourceRule",
+    "Target",
+    "TopicRegistry",
+    "TypeRule",
+    "topic_from_event",
+    "topic_from_type",
 ]

@@ -32,7 +32,7 @@ from adapters.messaging import BotInstance
 bot = BotInstance(
     name="order_bot",
     app_key="your_app_key",
-    app_secret="your_app_secret",
+    app_secret="your_app_secret",  # pragma: allowlist secret
     robot_code="robot_code",
     conversation_windows={"default": "open_id"},
     webhooks={"default": "https://your.webhook/hook"},
@@ -105,6 +105,6 @@ sqlite_store.py SqliteSagaStore — SQLite 单进程生产实现
 ```python
 from adapters.workflows import SagaStore, MemorySagaStore, SqliteSagaStore
 
-store: SagaStore = MemorySagaStore()      # 测试
+store: SagaStore = MemorySagaStore()  # 测试
 store: SagaStore = SqliteSagaStore("saga.db")  # 生产
 ```

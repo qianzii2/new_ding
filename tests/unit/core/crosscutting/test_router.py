@@ -1,107 +1,139 @@
-"""Agentic Router hook 测试(PR-16)。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""Agentic Router hook 测试(PR-16)."""
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 import pytest
 
-from corepkg.contracts.envelope import Envelope, SourceRef, SourceKind
-from corepkg.crosscutting.router import IntentClassifier, RegexClassifier
+from app import App
+from corepkg.contracts.envelope import Envelope
+from corepkg.contracts.intent import SendText
+from corepkg.contracts.rule import RegexRule
 from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_type
+from corepkg.crosscutting import router as router_module
+from corepkg.crosscutting.router import IntentClassifier, RegexClassifier
+from corepkg.runtime.handler import handler
+from tests.unit.core.asserts import (
+    expect_equal,
+    expect_false,
+    expect_is,
+    expect_none,
+    expect_not_none,
+    expect_true,
+)
 
 
-class TestProtocolConformance:
-    def test_regex_classifier_satisfies_protocol(self) -> None:
-        assert isinstance(RegexClassifier(), IntentClassifier)
+class _TestProtocolConformance:
+    @staticmethod
+    def test_regex_classifier_satisfies_protocol() -> None:
+        expect_true(
+            isinstance(RegexClassifier(), IntentClassifier),
+            "isinstance(RegexClassifier(), IntentClassifier)",
+        )
 
 
-class TestRegexClassifier:
+class _TestRegexClassifier:
     @pytest.mark.asyncio
-    async def test_returns_topic_when_keyword_matches(self) -> None:
+    @staticmethod
+    async def test_returns_topic_when_keyword_matches() -> None:
         c = RegexClassifier()
         env = Envelope(text="我的订单查询")
         topic, conf = await c.classify(env)
-        assert topic is not None
-        assert topic.action == IntentAction.ORDER_QUERY
-        assert conf == 1.0
+        expect_not_none(topic, "分类器应返回语义主题")
+        expect_equal(
+            topic.action, IntentAction.ORDER_QUERY, "topic.action == IntentAction.ORDER_QUERY"
+        )
+        expect_equal(conf, 1.0, "conf == 1.0")
 
     @pytest.mark.asyncio
-    async def test_returns_none_when_no_match(self) -> None:
+    @staticmethod
+    async def test_returns_none_when_no_match() -> None:
         c = RegexClassifier()
         env = Envelope(text="今天天气不错")
         topic, conf = await c.classify(env)
-        assert topic is None
-        assert conf == 0.0
+        expect_none(topic, "topic is None")
+        expect_equal(conf, 0.0, "conf == 0.0")
 
     @pytest.mark.asyncio
-    async def test_urgent_keyword(self) -> None:
+    @staticmethod
+    async def test_urgent_keyword() -> None:
         c = RegexClassifier()
         env = Envelope(text="紧急!系统挂了")
         topic, conf = await c.classify(env)
-        assert topic is not None
-        assert topic.action == IntentAction.URGENT
-        assert conf == 1.0
+        expect_not_none(topic, "分类器应返回语义主题")
+        expect_equal(topic.action, IntentAction.URGENT, "topic.action == IntentAction.URGENT")
+        expect_equal(conf, 1.0, "conf == 1.0")
 
     @pytest.mark.asyncio
-    async def test_custom_keywords_override(self) -> None:
+    @staticmethod
+    async def test_custom_keywords_override() -> None:
         c = RegexClassifier(
             keywords={
                 IntentAction.ORDER_QUERY: ("foo", "bar"),
             },
         )
         env = Envelope(text="帮我看看 foo 这个")
-        topic, conf = await c.classify(env)
-        assert topic is not None
-        assert topic.action == IntentAction.ORDER_QUERY
+        topic, _conf = await c.classify(env)
+        expect_not_none(topic, "分类器应返回语义主题")
+        expect_equal(
+            topic.action, IntentAction.ORDER_QUERY, "topic.action == IntentAction.ORDER_QUERY"
+        )
 
-    def test_threshold_default(self) -> None:
+    @staticmethod
+    def test_threshold_default() -> None:
         c = RegexClassifier()
-        assert c.threshold == 0.7
+        expect_equal(c.threshold, 0.7, "c.threshold == 0.7")
 
-    def test_threshold_custom(self) -> None:
+    @staticmethod
+    def test_threshold_custom() -> None:
         c = RegexClassifier(threshold=0.5)
-        assert c.threshold == 0.5
+        expect_equal(c.threshold, 0.5, "c.threshold == 0.5")
 
 
-class TestLLMRouterStub:
-    """PR-18:LLMRouterStub 已删除(无意义占位,业务方应直接实现 IntentClassifier)。
+class _TestLLMRouterStub:
+    """PR-18:LLMRouterStub 已删除,业务方应直接实现 IntentClassifier.
 
-    保留这个空 test class 是为了明确告知历史行为已迁移。
-    如果将来重新提供 LLM stub,放在这里。
+    保留这个空测试类是为了明确告知历史行为已迁移。
+    如果将来重新提供 LLM stub,则放在这里。
     """
-    def test_llm_stub_removed(self) -> None:
-        from corepkg.crosscutting import router as r
-        assert not hasattr(r, "LLMRouterStub"), (
-            "LLMRouterStub 已被 PR-18 删除;"
-            "如需接入 LLM 路由,直接实现 IntentClassifier 协议。"
+
+    @staticmethod
+    def test_llm_stub_removed() -> None:
+        expect_false(
+            hasattr(router_module, "LLMRouterStub"),
+            "LLMRouterStub 已被 PR-18 删除;如需接入 LLM 路由,直接实现 IntentClassifier 协议。",
         )
 
 
-class TestAppIntegration:
-    def test_app_use_router_hook_off_by_default(self) -> None:
-        from app import App
-
+class _TestAppIntegration:
+    @staticmethod
+    def test_app_use_router_hook_off_by_default() -> None:
         app = App()
-        assert app.container.classifier is None
+        expect_none(app.container.classifier, "app.container.classifier is None")
 
-    def test_app_use_router_hook_on_installs_regex(self) -> None:
-        from app import App
-
+    @staticmethod
+    def test_app_use_router_hook_on_installs_regex() -> None:
         app = App(use_router_hook=True, router_threshold=0.5)
-        assert isinstance(app.container.classifier, RegexClassifier)
-        assert app.container.classifier.threshold == 0.5
+        expect_true(
+            isinstance(app.container.classifier, RegexClassifier),
+            "isinstance(app.container.classifier, RegexClassifier)",
+        )
+        expect_equal(
+            app.container.classifier.threshold, 0.5, "app.container.classifier.threshold == 0.5"
+        )
 
     @pytest.mark.asyncio
-    async def test_classifier_hook_fills_env_topic_when_none(self) -> None:
-        from app import App
+    @staticmethod
+    async def test_classifier_hook_fills_env_topic_when_none() -> None:
+        captured: dict[str, SemanticTopic | None] = {}
 
-        captured = {}
-
-        from corepkg.contracts.rule import RegexRule
-        from corepkg.runtime.handler import handler as _handler
-        from corepkg.contracts.intent import SendText
-
-        @_handler(rules=[RegexRule(r".*")], block=True)
-        async def h(env, send):
+        @handler(rules=[RegexRule(r".*")], block=True)
+        async def h(env: Envelope, send: Any) -> list[SendText]:
+            del send
+            await asyncio.sleep(0)
             captured["topic"] = env.topic
             return [SendText("ok")]
 
@@ -109,21 +141,22 @@ class TestAppIntegration:
         app.register_handler(h)
         env = Envelope(text="订单状态查询")  # 无显式 topic,classifier 应补
         await app.dispatch(env)
-        assert captured["topic"] is not None
-        assert captured["topic"].action == IntentAction.ORDER_QUERY
+        expect_not_none(captured["topic"], "分类器钩子应补充语义主题")
+        expect_equal(
+            captured["topic"].action,
+            IntentAction.ORDER_QUERY,
+            'captured["topic"].action == IntentAction.ORDER_QUERY',
+        )
 
     @pytest.mark.asyncio
-    async def test_classifier_does_not_overwrite_existing_topic(self) -> None:
-        from app import App
+    @staticmethod
+    async def test_classifier_does_not_overwrite_existing_topic() -> None:
+        captured: dict[str, SemanticTopic | None] = {}
 
-        captured = {}
-
-        from corepkg.contracts.rule import RegexRule
-        from corepkg.runtime.handler import handler as _handler
-        from corepkg.contracts.intent import SendText
-
-        @_handler(rules=[RegexRule(r".*")], block=True)
-        async def h(env, send):
+        @handler(rules=[RegexRule(r".*")], block=True)
+        async def h(env: Envelope, send: Any) -> list[SendText]:
+            del send
+            await asyncio.sleep(0)
             captured["topic"] = env.topic
             return [SendText("ok")]
 
@@ -132,28 +165,27 @@ class TestAppIntegration:
         existing = topic_from_type("swap")
         env = Envelope(text="订单查询", topic=existing)
         await app.dispatch(env)
-        assert captured["topic"] is existing  # 已被 env.topic 显式设,不被覆盖
+        expect_is(captured["topic"], existing, "显式语义主题不应被分类器覆盖")
 
     @pytest.mark.asyncio
-    async def test_classifier_below_threshold_falls_back(self) -> None:
-        from app import App
-        from corepkg.crosscutting.router import IntentClassifier
-
-        captured = {}
+    @staticmethod
+    async def test_classifier_below_threshold_falls_back() -> None:
+        captured: dict[str, SemanticTopic | None] = {}
 
         class StrictClassifier:
             threshold = 0.95
 
-            async def classify(self, env):
-                # 故意返回 conf=0.5(低于 0.95)
+            @staticmethod
+            async def classify(env: Envelope) -> tuple[SemanticTopic | None, float]:
+                del env
+                await asyncio.sleep(0)
+                # 故意返回低于阈值的置信度。
                 return topic_from_type("order.query"), 0.5
 
-        from corepkg.contracts.rule import RegexRule
-        from corepkg.runtime.handler import handler as _handler
-        from corepkg.contracts.intent import SendText
-
-        @_handler(rules=[RegexRule(r".*")], block=True)
-        async def h(env, send):
+        @handler(rules=[RegexRule(r".*")], block=True)
+        async def h(env: Envelope, send: Any) -> list[SendText]:
+            del send
+            await asyncio.sleep(0)
             captured["topic"] = env.topic
             return [SendText("ok")]
 
@@ -163,4 +195,10 @@ class TestAppIntegration:
         env = Envelope(text="订单查询")  # env.topic 为 None
         await app.dispatch(env)
         # conf=0.5 < threshold=0.95,不应注入 topic
-        assert captured["topic"] is None
+        expect_none(captured["topic"], 'captured["topic"] is None')
+
+
+TestAppIntegration = _TestAppIntegration
+TestLLMRouterStub = _TestLLMRouterStub
+TestProtocolConformance = _TestProtocolConformance
+TestRegexClassifier = _TestRegexClassifier

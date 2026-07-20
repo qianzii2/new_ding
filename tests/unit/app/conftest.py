@@ -1,4 +1,6 @@
-"""tests/unit/app/conftest - 同上。"""
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""tests/unit/app/conftest - 同上。."""
+
 from __future__ import annotations
 
 import sys

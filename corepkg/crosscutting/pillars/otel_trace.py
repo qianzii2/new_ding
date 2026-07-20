@@ -1,4 +1,5 @@
-"""OTel TracePillar - 实现 TracePillar Protocol(begin/record/end)。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""OTel TracePillar - 实现 TracePillar Protocol(begin/record/end).
 
 PR-6 引入:
 - 默认装到 App;``App(use_otel_trace=False)`` 时不装,走老 TraceStore 路径。
@@ -18,7 +19,7 @@ PR-18 重设计:
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
@@ -30,8 +31,10 @@ from opentelemetry.sdk.trace.export import (
 )
 from opentelemetry.semconv.trace import SpanAttributes
 
-from ...contracts.envelope import Envelope
-from ...runtime.logging import get_logger
+from corepkg.runtime.logging import get_logger
+
+if TYPE_CHECKING:
+    from corepkg.contracts.envelope import Envelope
 
 logger = get_logger(__name__)
 
@@ -42,11 +45,24 @@ def bootstrap_telemetry(
     otlp_endpoint: str | None = None,
     use_console_exporter: bool = False,
 ) -> TracerProvider:
-    """一次性设置全局 TracerProvider。生产入口应在 App 启动前调用一次。
+    """一次性设置全局 TracerProvider.
 
-    返回 TracerProvider 实例,便于测试断言。重复调用是幂等的:已有 provider 时直接返回,
-    不重新创建(避免 exporter 重复 + spans 重复)。
+    生产入口应在 App 启动前调用一次.
+
+    Args:
+        service_name: 服务名称.
+        otlp_endpoint: OTLP 导出端点.
+        use_console_exporter: 是否启用控制台导出器.
+
+    Returns:
+        TracerProvider: TracerProvider 实例,便于测试断言.
+        重复调用是幂等的:已有 provider 时直接返回,
+        不重新创建(避免 exporter 重复 + spans 重复).
     """
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (  # ruff:ignore[import-outside-top-level]
+        OTLPSpanExporter,
+    )
+
     existing = trace.get_tracer_provider()
     if isinstance(existing, TracerProvider):
         # 已有 SDK provider,不再覆盖。
@@ -58,11 +74,9 @@ def bootstrap_telemetry(
     resource = Resource.create({"service.name": service_name})
     provider = TracerProvider(resource=resource)
     if otlp_endpoint is not None:
-        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-            OTLPSpanExporter,
-        )
         exporter = OTLPSpanExporter(
-            endpoint=otlp_endpoint, insecure=True,
+            endpoint=otlp_endpoint,
+            insecure=True,
         )
         provider.add_span_processor(BatchSpanProcessor(exporter))
     elif use_console_exporter or os.environ.get("OTEL_CONSOLE_EXPORTER") == "1":
@@ -70,16 +84,17 @@ def bootstrap_telemetry(
     trace.set_tracer_provider(provider)
     logger.info(
         "bootstrap_telemetry: 设置全局 TracerProvider | service_name=%s | otlp=%s",
-        service_name, otlp_endpoint,
+        service_name,
+        otlp_endpoint,
     )
     return provider
 
 
-class OTelTracePillar:
-    """实现 platform.runtime.ports.TracePillar。
+class _OTelTracePillar:
+    """实现 platform.runtime.ports.TracePillar.
 
-    - tracer_provider=None 时使用当前全局 TracerProvider(no-op 也兼容)。
-    - 不再负责初始化全局 provider;调用方应主动 bootstrap。
+    - tracer_provider=None 时使用当前全局 TracerProvider(no-op 也兼容).
+    - 不再负责初始化全局 provider;调用方应主动 bootstrap.
     """
 
     def __init__(
@@ -112,6 +127,14 @@ class OTelTracePillar:
         self._active: dict[str, Any] = {}
 
     def begin(self, env: Envelope) -> str:
+        """开始 trace.
+
+        Args:
+            env: Envelope.
+
+        Returns:
+            str: trace_id_hex[:12].
+        """
         attrs: dict[str, Any] = {}
         if env.source is not None:
             attrs[SpanAttributes.MESSAGING_SYSTEM] = env.source.kind.value
@@ -136,6 +159,12 @@ class OTelTracePillar:
         return trace_id_hex
 
     def record(self, trace_id: str, **kw: Any) -> None:
+        """记录 span event.
+
+        Args:
+            trace_id: trace ID.
+            **kw: 事件属性.
+        """
         span = self._active.get(trace_id)
         if span is None:
             return
@@ -144,6 +173,11 @@ class OTelTracePillar:
         span.add_event(name=kind, attributes=attrs)
 
     def end(self, trace_id: str) -> None:
+        """结束 trace.
+
+        Args:
+            trace_id: trace ID.
+        """
         span = self._active.pop(trace_id, None)
         if span is not None:
             span.end()
@@ -153,6 +187,9 @@ def _to_otel_value(v: Any) -> str | int | bool | float:
     if isinstance(v, (str, int, bool, float)):
         return v
     return str(v)
+
+
+OTelTracePillar = _OTelTracePillar
 
 
 __all__ = ["OTelTracePillar", "bootstrap_telemetry"]

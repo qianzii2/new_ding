@@ -1,4 +1,5 @@
-"""钉钉 Access Token 管理 - SDK 边界。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""钉钉 Access Token 管理 - SDK 边界。.
 
 PR-3:从 core/peer.py 搬出。所有 alibabacloud_dingtalk / alibabacloud_tea_* import 限定在本包。
 """
@@ -16,11 +17,10 @@ from alibabacloud_tea_openapi import models as open_api_models
 __message_channel__: bool = False  # Token 不是 MessageChannel
 
 
-class DingtalkToken:
-    """Access Token 管理,带线程安全与指数退避。"""
+class _DingtalkToken:
+    """Access Token 管理,带线程安全与指数退避."""
 
-    def __init__(self, *, app_key: str, app_secret: str,
-                 early_expire_s: int = 200) -> None:
+    def __init__(self, *, app_key: str, app_secret: str, early_expire_s: int = 200) -> None:
         self._app_key = app_key
         self._app_secret = app_secret
         self._early_expire_s = early_expire_s
@@ -34,6 +34,11 @@ class DingtalkToken:
 
     @property
     def access_token(self) -> str:
+        """获取当前的 Access Token,必要时自动刷新.
+
+        Returns:
+            str: 有效的 Access Token.
+        """
         now = int(time.time())
         if self._expire_at <= now:
             with self._lock:
@@ -51,15 +56,19 @@ class DingtalkToken:
                     app_secret=self._app_secret,
                 )
                 resp = self._oauth_client.get_access_token(req)
-                expire_s = int(resp.body.expires_in)
-                self._token = resp.body.access_token
-                self._expire_at = now + expire_s - self._early_expire_s
-                return
-            except Exception as exc:
+            except Exception:
                 if attempt < max_retries:
                     time.sleep(base_delay * (2 ** (attempt - 1)))
                 else:
                     raise
+            else:
+                expire_s = int(resp.body.expire_in)
+                self._token = resp.body.access_token
+                self._expire_at = now + expire_s - self._early_expire_s
+                return
+
+
+DingtalkToken = _DingtalkToken
 
 
 __all__ = ["DingtalkToken"]

@@ -1,4 +1,5 @@
-"""features - 业务能力模块。
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""features - 业务能力模块。.
 
 原则:
 - 每个 feature 自包含:model + repository + services + usecase + handlers(,可选 _common.py)。
@@ -10,6 +11,7 @@
 - schedule: 值班/换班/紧急排程
 - shared:   跨 feature 共享工具(若未来出现)
 """
+
 from features.order.handlers import help as order_help
 from features.order.handlers import issue as order_issue
 from features.order.handlers import query as order_query
@@ -26,14 +28,25 @@ from features.schedule.services import ScheduleService
 from features.schedule.usecase import ScheduleUseCase
 
 __all__ = [
-    # order
-    "Order", "OrderStatus", "OrderRepository",
     "InMemoryOrderRepository",
-    "OrderService", "OrderUseCase", "OrderResult",
-    "order_query", "order_help", "order_issue",
-    # schedule
-    "Schedule", "ScheduleType", "ScheduleRepository",
     "InMemoryScheduleRepository",
-    "ScheduleService", "ScheduleUseCase",
-    "schedule_urgent", "schedule_oncall", "schedule_swap",
+    # order
+    "Order",
+    "OrderRepository",
+    "OrderResult",
+    "OrderService",
+    "OrderStatus",
+    "OrderUseCase",
+    # schedule
+    "Schedule",
+    "ScheduleRepository",
+    "ScheduleService",
+    "ScheduleType",
+    "ScheduleUseCase",
+    "order_help",
+    "order_issue",
+    "order_query",
+    "schedule_oncall",
+    "schedule_swap",
+    "schedule_urgent",
 ]
