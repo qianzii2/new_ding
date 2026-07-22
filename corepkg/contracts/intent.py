@@ -4,13 +4,10 @@
 设计要点:
 - Intent 是声明式的, App 层 fan-out 时才真正执行.
 - Intent 与 handler 返回值兼容: handler 可返回 Intent 列表, 也可继续用 send.*.
-- Event 是 bus 在组件之间流转的, 与 Intent 不同 (EmitIntentRaised 等会另行实现).
+- Event 是 bus 在组件之间流转的, 与 Intent 不同.
 
-PR-11: Intent 改 msgspec.Struct(frozen=True, kw_only=True). 工厂函数
-SendText/Image/File/AuditLog/Remember 行为不变 (只是内部 msgspec 构造).
-PR-12: Intent.kind 收紧为 Literal[IntentKind] (开发期构造非法 kind 会被
-msgspec.ValidationError 拦截). 同时新增 RaiseCommand 工厂函数 (本 PR 仅
-声明, payload 结构 {"command": cmd}, 真实落地由 PR-15 CommandBus 完成).
+Intent 改用 msgspec.Struct (frozen=True, kw_only=True).
+Intent.kind 收紧为 Literal[IntentKind].
 """
 
 from __future__ import annotations
@@ -130,9 +127,7 @@ def remember(key: str, value: Any, *, ttl: int | None = None) -> Intent:
 
 
 def raise_command(cmd: Any) -> Intent:
-    """PR-12 占位 / PR-15 落地.
-
-    返回一个 Intent(kind="raise_command", payload={"command": cmd}).
+    """构造 raise_command 意图.
     App.dispatch 阶段会识别这种 Intent, 把它转给 CommandBus.dispatch(cmd).
 
     Args:
@@ -144,25 +139,9 @@ def raise_command(cmd: Any) -> Intent:
     return Intent(kind="raise_command", payload={"command": cmd})
 
 
-# 兼容旧 API: 大写工厂函数名 (历史被 handler/测试大量使用).
-# 这些 wrapper 复用小写实现, 避免代码重复.
-SendText = send_text
-SendImage = send_image
-SendFile = send_file
-AuditLog = audit_log
-Remember = remember
-RaiseCommand = raise_command
-
-
 __all__ = [
-    "AuditLog",
     "Intent",
     "IntentKind",
-    "RaiseCommand",
-    "Remember",
-    "SendFile",
-    "SendImage",
-    "SendText",
     "audit_log",
     "raise_command",
     "remember",

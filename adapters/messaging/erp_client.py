@@ -25,7 +25,6 @@ class _ErpClientSource(Source):
 
     本地 name 注册时声明,作为受信任 source.name。.
 
-    PR-9b:
     - ``use_anyio=True`` 时把重连循环迁到 ReconnectFSM(支持指数退避 + jitter,
       sleep 用 anyio.sleep,可在 taskgroup 内被 cancel)。
     - ``use_anyio=False``(默认)保持原 asyncio 行为。

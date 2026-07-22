@@ -8,7 +8,7 @@
 
 **核心特性**：
 - 统一消息模型（Envelope / msgspec.Struct）
-- 声明式 Intent 体系（SendText / SendImage / AuditLog / RaiseCommand）
+- 声明式 Intent 体系（send_text / send_image / audit_log / raise_command）
 - 可插拔横切关注点（Pillar：限流、追踪、鉴权、语义路由）
 - Saga 流程编排（多步事务 + 失败补偿）
 - CommandBus 命令总线（跨组件命令式触发）
@@ -126,7 +126,7 @@ Handler 是核心业务逻辑单元：
 
 ```python
 from corepkg.contracts.envelope import Target
-from corepkg.contracts.intent import SendText
+from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime.handler import handler
 
@@ -139,7 +139,7 @@ from corepkg.runtime.handler import handler
 async def order_query(env, send, *, order_usecase):
     order_id = env.match.group(1)
     result = await order_usecase.query(order_id, env.sender_name or "同学")
-    return [SendText(result.content)]
+    return [send_text(result.content)]
 ```
 
 **Handler 签名要求**：
@@ -152,16 +152,16 @@ async def order_query(env, send, *, order_usecase):
 Handler 返回 Intent 声明"想做什么"，实际发送由 App 统一处理：
 
 ```python
-from corepkg.contracts.intent import SendText, SendImage, AuditLog, RaiseCommand
+from corepkg.contracts.intent import send_text, send_image, audit_log, raise_command
 
 # 发送文本
-SendText("hello", target=Target(kind="bot", name="default"))
+send_text("hello", target=Target(kind="bot", name="default"))
 
 # 发送图片
-SendImage("https://example.com/image.png")
+send_image("https://example.com/image.png")
 
 # 审计日志
-AuditLog("order.queried", order_id="12345")
+audit_log("order.queried", order_id="12345")
 ```
 
 ### 4. App - 应用容器
@@ -274,7 +274,7 @@ Pytest 缓存写入 `.cache/pytest/`，覆盖率数据与 HTML 报告写入 `.ca
 ```python
 # features/order/handlers/notify.py
 from corepkg.contracts.envelope import Target
-from corepkg.contracts.intent import SendText
+from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime.handler import handler
 
@@ -289,7 +289,7 @@ async def order_notify(env, send, *, order_usecase):
     # env.match 包含正则匹配结果
     order_id = env.match.group(1)
     result = await order_usecase.notify(order_id)
-    return [SendText(result.content)]
+    return [send_text(result.content)]
 ```
 
 2. 在配置文件中注册：
@@ -400,7 +400,7 @@ health_monitor:
 
 A: msgspec 比 dataclasses 快约 5-10x，且原生支持 frozen、kw_only。
 
-**Q: Handler 应该用 `await send.text()` 还是 `return [SendText(...)]`？**
+**Q: Handler 应该用 `await send.text()` 还是 `return [send_text(...)]`？**
 
 A: 两种都支持。Intent 风格更声明式，便于审计；旧风格写起来更顺。新 handler 建议 Intent 风格。
 
@@ -434,12 +434,12 @@ from app import (
     HandlerFailed,  # handler 异常事件
     CommandRaised,  # 命令触发事件
     PeerDied,  # 对端死亡事件
-    SendText,
-    SendImage,
-    SendFile,  # Intent 工厂
-    AuditLog,
-    Remember,
-    RaiseCommand,
+    send_text,
+    send_image,
+    send_file,  # Intent 工厂
+    audit_log,
+    remember,
+    raise_command,
 )
 
 from corepkg.runtime import (

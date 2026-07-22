@@ -1,12 +1,11 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""@handler decorator, HandlerSpec, and HandlerGroup.
+"""@handler 装饰器、HandlerSpec 与 HandlerGroup。
 
-handler supports two signatures:
-1. Class form: ``class H: async def handle(self, env, send, *, dep1, dep2)``.
-2. Function form: ``async def fn(env, send, *, dep1, dep2)``.
+handler 支持两种签名形式：
+1. 类形式：``class H: async def handle(self, env, send, *, dep1, dep2)``。
+2. 函数形式：``async def fn(env, send, *, dep1, dep2)``。
 
-``env`` and ``send`` are positional; ``deps`` are injected via keyword-only.
-"""
+``env`` 和 ``send`` 为位置参数；``deps`` 通过关键字专用参数注入。"""
 
 from __future__ import annotations
 
@@ -29,7 +28,7 @@ logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class HandlerSpec:
-    """Static description of a registered handler."""
+    """已注册 handler 的静态描述。"""
 
     name: str
     fn: Callable[..., Awaitable[Any]]
@@ -41,14 +40,14 @@ class HandlerSpec:
     priority: int
     block: bool
     allow_echo: bool = False
-    # Marks whether this handler triggers a Workflow execution.
+    # 标记该 handler 是否触发 Workflow 执行。
     is_workflow: bool = False
     workflow_name: str | None = None
 
 
 @dataclass(frozen=True)
 class HandlerOutcome:
-    """Result of attempting to dispatch a single envelope to a handler."""
+    """将单个 envelope 投递给 handler 的尝试结果。"""
 
     handler_name: str
     matched: bool
@@ -57,12 +56,11 @@ class HandlerOutcome:
 
 
 class HandlerConfigError(ValueError):
-    """Raised when an ``@handler`` configuration is invalid.
+    """``@handler`` 配置无效时抛出。
 
-    The ``code`` attribute carries a machine-readable reason (e.g. ``rules_empty``)
-    while the message is human-friendly, keeping the runtime error surface
-    informative without embedding f-strings into the raise statement.
-    """
+    ``code`` 属性承载机器可读的原因（如 ``rules_empty``），
+    而 message 为人类可读的说明，使运行时错误信息直观，
+    无需在 raise 语句中嵌入 f-string。"""
 
     def __init__(self, code: str) -> None:
         super().__init__(self._messages[code])
@@ -78,14 +76,13 @@ class HandlerConfigError(ValueError):
 
 
 class HandlerSignatureError(TypeError):
-    """Raised when a handler function does not satisfy the decorator contract."""
+    """handler 函数不符合装饰器契约时抛出。"""
 
     code: str
     context: dict[str, Any]
 
     def __new__(cls, code: str, **context: Any) -> Self:
-        # Build without __init__ so we can attach ``code``/``context`` before
-        # the message string is materialised in __init__.
+        # 绕过 __init__，先挂载 code/context，再在 __init__ 里生成 message。
         instance = super().__new__(cls)
         instance.code = code
         instance.context = context
@@ -104,6 +101,10 @@ class HandlerSignatureError(TypeError):
         "deps_not_kwonly": (
             "handler {fn!r} declares deps {missing!r} but kw-only parameters are: {kw_only!r}"
         ),
+        "deps_mismatch": (
+            "handler {fn!r} 的 deps={declared!r} 与签名推导依赖 {inferred!r} 不一致；"
+            "请删除 deps 参数，以关键字专用参数作为唯一声明"
+        ),
     }
 
     def _format(self, code: str, context: dict[str, Any]) -> str:
@@ -115,7 +116,7 @@ class HandlerSignatureError(TypeError):
 
 
 class HandlerDependencyError(KeyError):
-    """Raised when the dispatcher is missing a dependency the handler declared."""
+    """dispatcher 缺少 handler 声明的依赖时抛出。"""
 
     def __init__(self, *, declared: list[str], available: list[str]) -> None:
         super().__init__(self._format(declared, available))
@@ -143,7 +144,7 @@ def handler(
     is_workflow: bool = False,
     workflow_name: str | None = None,
 ) -> Callable[[Any], Any]:
-    """Handler decorator used to register handlers.
+    """注册 handler 的装饰器。
 
     Args:
         name: handler 名称,None 时自动推导。
@@ -159,13 +160,11 @@ def handler(
         workflow_name: 工作流 handler 的 workflow 名称。
 
     Returns:
-        Callable[[Any], Any]: A decorator that attaches ``__handler_spec__`` to
-        the target class or function. The target itself is returned unchanged
-        for ergonomics.
+        装饰器将 ``__handler_spec__`` 附加到目标类或函数并原样返回。
 
     Raises:
-        HandlerConfigError: ``rules`` is empty, or ``is_workflow=True`` violates
-            the invariants (block must be True, workflow_name must be provided).
+        HandlerConfigError: ``rules`` 为空，或 ``is_workflow=True`` 违反约束
+            （block 必须为 True，workflow_name 必须提供）。
     """
     if not rules:
         rules_empty_code = "rules_empty"
@@ -181,7 +180,14 @@ def handler(
     def decorator(target: Any) -> Any:
         resolved_name = name or _infer_name(target)
         fn, _, sig = _resolve_callable(target)
-        validate_signature(fn, sig, deps=deps)
+        inferred_deps = infer_dependencies(fn, sig)
+        if deps and tuple(deps) != inferred_deps:
+            raise HandlerSignatureError(
+                "deps_mismatch",
+                fn=fn,
+                declared=tuple(deps),
+                inferred=inferred_deps,
+            )
         spec = HandlerSpec(
             name=resolved_name,
             fn=fn,
@@ -189,7 +195,7 @@ def handler(
             sources=frozenset(sources) if sources is not None else None,
             source_names=frozenset(source_names) if source_names is not None else None,
             send_to=tuple(send_to),
-            deps=tuple(deps),
+            deps=inferred_deps,
             priority=priority,
             block=block,
             allow_echo=allow_echo,
@@ -217,8 +223,8 @@ def _resolve_callable(
     target: Any,
 ) -> tuple[Callable[..., Awaitable[Any]], bool, inspect.Signature]:
     if inspect.isclass(target):
-        # Class form: ``handle`` is the entry point.  Use the original method's
-        # signature (not the wrapper) so deps validation sees the real kwargs.
+        # 类形式：入口为 ``handle``。使用原始方法签名（而非包装器签名），
+        # 这样 deps 校验能看到真实的 kwargs。
         cls = target
         missing_handle_code = "missing_handle"
         if not hasattr(cls, "handle"):
@@ -226,27 +232,27 @@ def _resolve_callable(
         method = cls.handle
         if inspect.iscoroutinefunction(method):
             return _build_class_handler(cls, method)
-        # Synchronous handle is also supported: wrap it into an awaitable.
+        # 同步 handle 也支持：包装为 awaitable。
         return _build_class_handler(cls, method, sync=True)
     if inspect.iscoroutinefunction(target):
         return target, False, inspect.signature(target)
-    # Synchronous function form: wrap into an awaitable too.
+    # 同步函数形式：同样包装为 awaitable。
     return _build_function_handler(target)
 
 
 def _build_function_handler(
     target: Callable[..., Any],
 ) -> tuple[Callable[..., Awaitable[Any]], bool, inspect.Signature]:
-    """Wrap a sync ``target`` into an awaitable so ``call_handler`` can ``await`` it.
+    """将同步 ``target`` 包装为 awaitable，使 ``call_handler`` 能 ``await`` 它。
 
     Returns:
-        Tuple of (awaitable wrapper, is-class-form flag, original signature).
+        (awaitable 包装器, 是否类形式标志, 原始签名)。
     """
 
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
         result = target(*args, **kwargs)
-        # Yield once so callers can still treat this as a coroutine, even when the
-        # underlying sync target returns immediately.
+        # 让出一次控制权，使调用方仍能将其作为协程处理，
+        # 即使底层同步 target 立即返回。
         await asyncio.sleep(0)
         return result
 
@@ -261,15 +267,14 @@ def _build_class_handler(
     *,
     sync: bool = False,
 ) -> tuple[Callable[..., Awaitable[Any]], bool, inspect.Signature]:
-    """Resolve the class-form ``handle`` into an awaitable bound callable.
+    """将类形式的 ``handle`` 解析为可绑定的 awaitable。
 
-    Supports both ``@staticmethod`` and instance methods, and both sync and
-    async ``handle`` bodies.
+    支持 ``@staticmethod`` 和实例方法，同时支持同步和异步的 ``handle`` 方法体。
 
     Returns:
-        Tuple of (bound awaitable, class-form flag, signature without self).
+        (绑定的 awaitable, 是否类形式标志, 去掉 self 的签名)。
     """
-    # ``getattr_static`` distinguishes staticmethods from instance methods.
+    # ``getattr_static`` 区分 staticmethod 和实例方法。
     raw_attr = inspect.getattr_static(cls, "handle")
     actually_static = isinstance(raw_attr, staticmethod)
     underlying = raw_attr.__func__ if actually_static else method
@@ -286,8 +291,7 @@ def _build_class_handler(
                 **kwargs: Any,
             ) -> Any:
                 result = underlying(env, send, **kwargs)
-                # Force this to behave like an awaitable even when the underlying
-                # method is synchronous, so dispatchers can uniformly ``await``.
+                # 强制为 awaitable，使 dispatcher 能统一 await 同步方法。
                 await asyncio.sleep(0)
                 return result
 
@@ -312,8 +316,7 @@ def _build_class_handler(
             **kwargs: Any,
         ) -> Any:
             result = underlying(self, env, send, **kwargs)
-            # Force this to behave like an awaitable even when the underlying
-            # method is synchronous, so dispatchers can uniformly ``await``.
+            # 强制为 awaitable，使 dispatcher 能统一 await 同步方法。
             await asyncio.sleep(0)
             return result
 
@@ -340,32 +343,37 @@ def _build_class_handler(
     return bound, True, method_sig_no_self
 
 
+def infer_dependencies(
+    fn: Callable[..., Any],
+    sig: inspect.Signature,
+) -> tuple[str, ...]:
+    """校验 handler 基础签名并从关键字专用参数推导依赖。"""
+    validate_signature(fn, sig, deps=())
+    return tuple(
+        p.name for p in sig.parameters.values() if p.kind == inspect.Parameter.KEYWORD_ONLY
+    )
+
+
 def validate_signature(
     fn: Callable[..., Any],
     sig: inspect.Signature,
     *,
     deps: Sequence[str],
 ) -> None:
-    """Validate that ``fn`` matches the handler contract.
+    """校验 ``fn`` 是否符合 handler 契约。
 
-    Args:
-        fn: 待校验的 handler 可调用对象。
-        sig: ``fn`` 的 inspect.Signature。
-        deps: 期望的依赖注入名称序列。
-
-    The first parameter must be named ``env`` or ``_env``; the second must be
-    ``send`` or ``_send``.  Every entry in ``deps`` must appear as a
-    keyword-only parameter so the dispatcher can inject them at call time.
+    第一个参数必须命名为 ``env`` 或 ``_env``；第二个必须为 ``send`` 或 ``_send``。
+    ``deps`` 中的每个名称必须以关键字专用参数形式出现，以便 dispatcher 在调用时注入。
 
     Raises:
-        HandlerSignatureError: signature violates the contract.
+        HandlerSignatureError: 签名不符合契约。
     """
     missing_env_send_code = "missing_env_send"
     first_param_env_code = "first_param_env"
     second_param_send_code = "second_param_send"
     deps_not_kwonly_code = "deps_not_kwonly"
     params = list(sig.parameters.values())
-    # A handler must declare at least (env, send) before any kw-only deps.
+    # handler 必须至少声明 (env, send) 在任何 kw-only deps 之前。
     min_params = 2
     if len(params) < min_params:
         raise HandlerSignatureError(missing_env_send_code, fn=fn)
@@ -386,16 +394,16 @@ def validate_signature(
 
 
 def spec_from(obj: Any) -> HandlerSpec:
-    """Return the ``HandlerSpec`` previously attached via the ``@handler`` decorator.
+    """返回通过 ``@handler`` 装饰器附加的 ``HandlerSpec``。
 
     Args:
         obj: 期望带 ``__handler_spec__`` 属性的对象。
 
     Returns:
-        HandlerSpec: 注册时附加的 HandlerSpec。
+        注册时附加的 HandlerSpec。
 
     Raises:
-        HandlerNotRegisteredError: ``obj`` was not registered with ``@handler``.
+        HandlerNotRegisteredError: ``obj`` 未通过 ``@handler`` 注册。
     """
     spec = getattr(obj, "__handler_spec__", None)
     if spec is None:
@@ -405,7 +413,7 @@ def spec_from(obj: Any) -> HandlerSpec:
 
 
 class HandlerNotRegisteredError(TypeError):
-    """Raised by ``spec_from`` when the input object is not a registered handler."""
+    """``spec_from`` 输入对象不是已注册的 handler 时抛出。"""
 
 
 async def call_handler(
@@ -416,7 +424,7 @@ async def call_handler(
     deps: Mapping[str, Any],
     declared_deps: Sequence[str],
 ) -> Any:
-    """Invoke ``fn`` injecting only the keys it declared from ``deps``.
+    """调用 ``fn``，仅注入其声明的依赖键。
 
     Args:
         fn: handler 可调用对象。
@@ -426,10 +434,10 @@ async def call_handler(
         declared_deps: ``fn`` 声明的依赖名称序列。
 
     Returns:
-        Any: Whatever the handler ``fn`` returns (typically ``None`` or an Intent).
+        ``fn`` 的返回值（通常为 ``None`` 或 Intent）。
 
     Raises:
-        HandlerDependencyError: any declared dep is missing from ``deps``.
+        HandlerDependencyError: 任何声明的 dep 在 ``deps`` 中缺失。
     """
     missing = [d for d in declared_deps if d not in deps]
     if missing:
@@ -443,6 +451,7 @@ __all__ = [
     "HandlerSpec",
     "call_handler",
     "handler",
+    "infer_dependencies",
     "spec_from",
     "validate_signature",
 ]

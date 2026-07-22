@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""D1 事件类型 —— HandlerFailed / IntentRaised / MessageDelivered。.
+"""事件类型 —— HandlerFailed / IntentRaised / MessageDelivered。.
 
 放在 runtime 层而非 app 层:
 - matching.py / HandlerGroup 需要发布 HandlerFailed
@@ -33,7 +33,9 @@ class MessageDelivered(msgspec.Struct, frozen=True, kw_only=True):
     target_kind: str
     target_name: str
     intent_kind: str
+    intent_id: str
     success: bool
+    error: str | None = None
     trace_id: str = ""
 
 

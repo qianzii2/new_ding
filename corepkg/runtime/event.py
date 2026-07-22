@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""EventBus - 进程内事件总线(D1).
+"""EventBus - 进程内事件总线.
 
 - subscribe(event_type, handler) 注册订阅。
 - publish(event) 同步等待所有订阅者完成。

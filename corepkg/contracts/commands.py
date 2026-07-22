@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""CommandBus - 进程内命令总线 (PR-15).
+"""CommandBus - 进程内命令总线.
 
 设计:
 - Command 是冻结 msgspec.Struct 子类的基类, handler 注册到 bus.
@@ -8,7 +8,7 @@
 - 与 Intent 关系: Intent.payload["command"] = cmd 是转换点,
   handler return RaiseCommand(cmd) -> App 阶段 7 后转 bus.dispatch(cmd).
 
-PR-15 仅搭框架. CancelOrder / SwapOnCall 是骨架示例 (handler 由业务方注册);
+CancelOrder / SwapOnCall 是骨架示例 (handler 由业务方注册);
 handler 返回的 Intent 由调用方 apply_intents 落地发送.
 """
 

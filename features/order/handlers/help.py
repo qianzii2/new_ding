@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from features.shared import RegexRule, SendText, Target, handler, sender
+from features.shared import RegexRule, send_text, Target, handler, sender
 
 if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
@@ -30,7 +30,7 @@ def order_help(env: Envelope, send: Sender) -> list[Intent]:  # ruff:ignore[unus
         list[Intent]: 帮助消息.
     """
     msg = f"@{sender(env)} 用法:/订单 <订单号>,例如 /订单 12345"
-    return [SendText(msg)]
+    return [send_text(msg)]
 
 
 __all__ = ["order_help"]

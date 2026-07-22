@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """钉钉 Access Token 管理 - SDK 边界。.
 
-PR-3:从 core/peer.py 搬出。所有 alibabacloud_dingtalk / alibabacloud_tea_* import 限定在本包。
+所有 alibabacloud_dingtalk / alibabacloud_tea_* import 限定在本包。
 """
 
 from __future__ import annotations

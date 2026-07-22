@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""compensation 补偿图(PR-14).
+"""compensation 补偿图.
 
 Saga 失败时,对所有已完成(DONE)的 step 逆序执行 compensate()。本模块只导出
 ``compensation_order`` 工具,Saga 自己用 inline 的 ``msgspec.structs.replace``

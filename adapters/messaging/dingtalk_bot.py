@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """钉钉 Bot - SDK 边界。.
 
-PR-3:从 platform.runtime.peer 搬出。BotInstance 实现 core.ports.MessageChannel Protocol。
+BotInstance 实现 core.ports.MessageChannel Protocol。
 """
 
 from __future__ import annotations

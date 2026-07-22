@@ -1,21 +1,21 @@
-# DingTalk bot development and quality dependencies
+# DingTalk bot 开发与质量检查依赖
 -r requirements.txt
 
-# Static analysis: Ruff owns style, imports, security, complexity and docs.
+# 静态分析：Ruff 统一负责代码风格、import、安全、复杂度与文档
 ruff~=0.15.22
 pyrefly~=1.1.1
 pydoclint~=0.9.1
 codespell~=2.4.3
 
-# Architecture and dependency hygiene
+# 架构与依赖卫生
 import-linter~=2.13
 deptry~=0.25.1
 
-# Security and supply-chain checks
+# 安全与供应链审计
 pip-audit~=2.10.1
 detect-secrets~=1.5.0
 
-# Dynamic tests and test effectiveness
+# 动态测试与测试有效性
 pytest~=9.1
 pytest-asyncio~=1.4
 pytest-cov~=7.1

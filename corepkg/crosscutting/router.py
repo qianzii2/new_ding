@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Agentic Router hook (PR-16).
+"""Agentic Router hook.
 
 只搭 Protocol + 默认 regex 实现. 不实装 LLM (原 LLMRouterStub 已删除,
 如需接入 LLM, 直接实现 IntentClassifier Protocol 即可).
@@ -44,7 +44,7 @@ ClassifierFn = Callable[
 
 
 class _RegexClassifier:
-    """PR-16: 基于 env.text 的关键词分类器.
+    """基于 env.text 的关键词分类器.
 
     - 命中 topic 的 keywords 子串 -> 返回 (topic, 1.0)
     - 未命中 -> 返回 (None, 0.0), 调用方退回 Rule 链

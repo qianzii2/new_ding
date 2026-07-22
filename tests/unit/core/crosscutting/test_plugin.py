@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Plugin manifest 测试(PR-17)."""
+"""Plugin manifest 测试."""
 
 from __future__ import annotations
 

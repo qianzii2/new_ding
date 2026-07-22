@@ -51,8 +51,8 @@ app:
         - id: ticker
           at: "00:00"
           env_type: tick.test
-  handler_modules:
-    - features.schedule.handlers.urgent
+  handlers:
+    - features.schedule.handlers.urgent:urgent
   deps:
     - name: order_usecase
       factory: app.factories.make_order_usecase
@@ -65,11 +65,11 @@ app:
 
 
 class TestYamlLoad:
-    """YAML 加载测试。."""
+    """YAML 加载测试."""
 
     @staticmethod
     def test_load_minimal(minimal_yaml: Path) -> None:
-        """验证最小化 YAML 配置能正常加载。."""
+        """验证最小化 YAML 配置能正常加载."""
         from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         app = App.from_yaml(str(minimal_yaml))
@@ -79,7 +79,7 @@ class TestYamlLoad:
 
     @staticmethod
     def test_missing_yaml_raises(tmp_path: Path) -> None:
-        """验证不存在的 YAML 文件会抛出 FileNotFoundError。."""
+        """验证不存在的 YAML 文件会抛出 FileNotFoundError."""
         from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         with pytest.raises(FileNotFoundError):
@@ -87,7 +87,7 @@ class TestYamlLoad:
 
     @staticmethod
     def test_yaml_is_parsable(minimal_yaml: Path) -> None:
-        """验证 YAML 文件可被正确解析。."""
+        """验证 YAML 文件可被正确解析."""
         data = yaml.safe_load(minimal_yaml.read_text(encoding="utf-8"))
         expect_in("app", data, '"app" in data')
         expect_in("peers", data["app"], '"peers" in data["app"]')
@@ -98,11 +98,11 @@ class TestYamlLoad:
 
 
 class TestLoadedAppDispatch:
-    """YAML 加载后 App 分发测试。."""
+    """YAML 加载后 App 分发测试."""
 
     @staticmethod
     async def test_yaml_loaded_app_dispatch(minimal_yaml: Path) -> None:
-        """最小闭环:只 import handlers.urgent,先确认 YAML OK。.
+        """最小闭环:只 import handlers.urgent,先确认 YAML OK.
 
         不重复测试业务 handler,Step 7 已经覆盖全链路。
         """

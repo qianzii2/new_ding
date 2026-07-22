@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import Intent, send_text
 from features.shared import RegexRule, Target, handler, text
 
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ async def order_issue(env: Envelope, send: Sender) -> list[Intent]:  # ruff:igno
     # 装饰器 regex 已保证匹配,直接处理
     text(env)
     result = "您的订单问题已转接客服处理, 请稍候."
-    return [SendText(result)]
+    return [send_text(result)]
 
 
 __all__ = ["order_issue"]

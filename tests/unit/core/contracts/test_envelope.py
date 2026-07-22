@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Envelope 测试。."""
+"""Envelope 测试."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ class _TestEnvelopeReplace:
 
 
 class _TestEnvelopeTraceId:
-    """P0-4 验证:trace_id 永远本地生成,upstream_trace_id 字段独立保留上游值。."""
+    """验证 trace_id 永远本地生成,upstream_trace_id 字段独立保留上游值."""
 
     @staticmethod
     def test_default_trace_id_empty() -> None:

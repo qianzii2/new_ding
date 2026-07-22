@@ -11,7 +11,7 @@ import pytest
 
 from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
-from corepkg.contracts.intent import SendText
+from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.contracts.semantic import (
     IntentAction,
@@ -126,16 +126,16 @@ class _TestCollectIntentsWithRouter:
     @staticmethod
     async def test_filters_by_topic_when_router_set() -> None:
         @handler(rules=[KeywordRule("hi")], block=False)
-        async def h_match(env: Envelope, send: Any) -> SendText:
+        async def h_match(env: Envelope, send: Any) -> send_text:
             del env, send
             await asyncio.sleep(0)
-            return SendText("matched")
+            return send_text("matched")
 
         @handler(rules=[KeywordRule("hi")], block=False)
-        async def h_skip(env: Envelope, send: Any) -> SendText:
+        async def h_skip(env: Envelope, send: Any) -> send_text:
             del env, send
             await asyncio.sleep(0)
-            return SendText("skipped")
+            return send_text("skipped")
 
         group = HandlerGroup()
         group.add(h_match)
@@ -159,16 +159,16 @@ class _TestCollectIntentsWithRouter:
     @staticmethod
     async def test_full_match_when_router_is_none() -> None:
         @handler(rules=[KeywordRule("hi")], block=False)
-        async def h1(env: Envelope, send: Any) -> SendText:
+        async def h1(env: Envelope, send: Any) -> send_text:
             del env, send
             await asyncio.sleep(0)
-            return SendText("h1")
+            return send_text("h1")
 
         @handler(rules=[KeywordRule("hi")], block=False)
-        async def h2(env: Envelope, send: Any) -> SendText:
+        async def h2(env: Envelope, send: Any) -> send_text:
             del env, send
             await asyncio.sleep(0)
-            return SendText("h2")
+            return send_text("h2")
 
         group = HandlerGroup()
         group.add(h1)
@@ -187,10 +187,10 @@ class _TestCollectIntentsWithRouter:
     @staticmethod
     async def test_full_match_when_resolve_returns_none() -> None:
         @handler(rules=[KeywordRule("hi")])
-        async def h1(env: Envelope, send: Any) -> SendText:
+        async def h1(env: Envelope, send: Any) -> send_text:
             del env, send
             await asyncio.sleep(0)
-            return SendText("h1")
+            return send_text("h1")
 
         group = HandlerGroup()
         group.add(h1)

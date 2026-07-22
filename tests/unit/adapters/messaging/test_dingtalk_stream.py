@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""DingtalkStreamSource 测试 - 用 Stub Client 注入。."""
+"""DingtalkStreamSource 测试 - 用 Stub Client 注入."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from tests.unit.adapters.asserts import expect_equal, expect_true
 
 
 def _build_source() -> DingtalkStreamSource:
-    """创建 DingtalkStreamSource 测试实例。.
+    """创建 DingtalkStreamSource 测试实例.
 
     Returns:
         DingtalkStreamSource 实例.
@@ -28,17 +28,17 @@ def _build_source() -> DingtalkStreamSource:
 
 @dataclass
 class _FakePayload:
-    """轻量级 payload 桩。."""
+    """轻量级 payload 桩."""
 
     data: dict[str, Any]
 
 
 class _TestEnvelopeBuilding:
-    """Envelope 构建测试。."""
+    """Envelope 构建测试."""
 
     @staticmethod
     def test_build_text_envelope() -> None:
-        """验证文本消息 Envelope 构建正确。."""
+        """验证文本消息 Envelope 构建正确."""
         src = _build_source()
         # 直接调 _build_envelope,绕过真实 client 启动
         env = vars(type(src))["_build_envelope"].__get__(src, type(src))({
@@ -57,7 +57,7 @@ class _TestEnvelopeBuilding:
 
     @staticmethod
     def test_build_empty_text() -> None:
-        """验证空文本消息处理正确。."""
+        """验证空文本消息处理正确."""
         src = _build_source()
         build_envelope = vars(type(src))["_build_envelope"].__get__(src, type(src))
         env = build_envelope({"msgtype": "text", "text": None})
@@ -65,7 +65,7 @@ class _TestEnvelopeBuilding:
 
     @staticmethod
     def test_unknown_msgtype() -> None:
-        """验证未知消息类型降级处理。."""
+        """验证未知消息类型降级处理."""
         src = _build_source()
         env = vars(type(src))["_build_envelope"].__get__(src, type(src))({"msgtype": "weird"})
         # 不抛,降级到 UNKNOWN
@@ -73,11 +73,11 @@ class _TestEnvelopeBuilding:
 
 
 class _TestCallbackAdapter:
-    """CallbackAdapter 测试。."""
+    """CallbackAdapter 测试."""
 
     @staticmethod
     def test_payload_dispatch() -> None:
-        """验证 payload 分发功能。."""
+        """验证 payload 分发功能."""
         src = DingtalkStreamSource(
             name="bot1",
             app_key="k",
@@ -97,7 +97,7 @@ class _TestCallbackAdapter:
 
     @staticmethod
     def test_stop_event_short_circuit() -> None:
-        """验证 stop 事件短路逻辑。."""
+        """验证 stop 事件短路逻辑."""
         stop = threading.Event()
         stop.set()
         adapter = CallbackAdapter("bot1", None, None, stop)

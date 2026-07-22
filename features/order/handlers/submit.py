@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from corepkg.contracts.envelope import Envelope, Target
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import Intent, send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.runtime.handler import handler
 from features.shared import parse_args
@@ -23,7 +23,6 @@ _SUBMIT_MIN_ARGS = 4
     name="order_submit",
     rules=[KeywordRule("提交订单")],
     send_to=[Target(kind="bot", name="default", window="default")],
-    deps=["order_usecase"],
     priority=15,
 )
 async def order_submit_handler(
@@ -44,12 +43,12 @@ async def order_submit_handler(
     """
     args = parse_args(env)
     if len(args) < _SUBMIT_MIN_ARGS:
-        return [SendText("用法:提交订单 <订单号> <产品> <数量>")]
+        return [send_text("用法:提交订单 <订单号> <产品> <数量>")]
     order_id, product, qty_raw = args[1], args[2], args[3]
     try:
         qty = int(qty_raw)
     except ValueError:
-        return [SendText(f"数量必须是整数: {qty_raw}")]
+        return [send_text(f"数量必须是整数: {qty_raw}")]
     return await order_usecase.handle_submit(
         order_id=order_id,
         product=product,

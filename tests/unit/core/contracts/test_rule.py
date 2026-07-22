@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Rule 测试。."""
+"""Rule 测试."""
 
 from __future__ import annotations
 

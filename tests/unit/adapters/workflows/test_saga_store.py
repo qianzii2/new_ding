@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""SagaStore 持久化测试(PR-14)。."""
+"""SagaStore 持久化测试."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from tests.unit.adapters.asserts import expect_equal, expect_is_none, expect_tru
 
 
 class _TestStoreProtocolConformance:
-    """SagaStore Protocol 一致性测试。."""
+    """SagaStore Protocol 一致性测试."""
 
     @staticmethod
     def test_memory_implements_protocol() -> None:
@@ -33,7 +33,7 @@ class _TestStoreProtocolConformance:
 
 
 class _TestMemorySagaStore:
-    """MemorySagaStore 测试。."""
+    """MemorySagaStore 测试."""
 
     @staticmethod
     @pytest.mark.asyncio
@@ -71,7 +71,7 @@ class _TestMemorySagaStore:
 
 
 class _TestSqliteSagaStore:
-    """SqliteSagaStore 测试。."""
+    """SqliteSagaStore 测试."""
 
     @staticmethod
     @pytest.mark.asyncio

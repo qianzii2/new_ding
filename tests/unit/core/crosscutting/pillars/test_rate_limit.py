@@ -24,7 +24,7 @@ pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not i
 
 from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
-from corepkg.contracts.intent import SendText
+from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
 from corepkg.runtime.handler import handler
@@ -212,7 +212,7 @@ class _TestYamlRateLimit:
                     }
                 ],
                 "sources": [{"kind": "tick", "name": "t", "ticks": [{"id": "x", "at": "00:00"}]}],
-                "handler_modules": [],
+                "handlers": [],
                 "deps": [],
             },
         }
@@ -251,11 +251,11 @@ class _TestDispatchRateLimit:
         call_count = [0]
 
         @handler(rules=[KeywordRule("hi")], block=False)
-        async def h(env: Envelope, send: Any) -> SendText:
+        async def h(env: Envelope, send: Any) -> send_text:
             del env, send
             await asyncio.sleep(0)
             call_count[0] += 1
-            return SendText("hello")
+            return send_text("hello")
 
         app = App(use_rate_limit=True, rate_limit_max_per_minute=1)
         app.register_handler(h)

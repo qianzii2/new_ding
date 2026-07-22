@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""msgspec roundtrip 测试(PR-11)。.
+"""msgspec roundtrip 测试.
 
 覆盖:
 - Envelope / SourceRef / Target 的 msgspec.json encode + decode 一致性
@@ -25,14 +25,14 @@ from corepkg.contracts.envelope import (
     replace,
 )
 from corepkg.contracts.intent import (
-    AuditLog,
     Intent,
     IntentKind,
-    RaiseCommand,
-    Remember,
-    SendFile,
-    SendImage,
-    SendText,
+    audit_log,
+    raise_command,
+    remember,
+    send_file,
+    send_image,
+    send_text,
 )
 from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_type
 from corepkg.crosscutting.trace_store import DispatchTrace
@@ -47,7 +47,7 @@ from tests.unit.core.asserts import (
 
 # PR-12 marker,保留语义以分隔历史 case(可忽略)
 class PR12:
-    """PR-12:Intent Literal 收紧。."""
+    """Intent Literal 收紧."""
 
 
 class _TestEnvelopeRoundtrip:
@@ -107,7 +107,7 @@ class _TestEnvelopeRoundtrip:
 class _TestIntentRoundtrip:
     @staticmethod
     def test_send_text_roundtrip() -> None:
-        i = SendText("hi", target=Target(kind="bot", name="x"))
+        i = send_text("hi", target=Target(kind="bot", name="x"))
         raw = msgspec.json.encode(i)
         i2 = msgspec.json.decode(raw, type=Intent)
         expect_equal(i2.kind, "send_text", 'i2.kind == "send_text"')
@@ -117,7 +117,7 @@ class _TestIntentRoundtrip:
 
     @staticmethod
     def test_audit_log_roundtrip() -> None:
-        i = AuditLog("order.cancel", order_id="O1", reason="user")
+        i = audit_log("order.cancel", order_id="O1", reason="user")
         raw = msgspec.json.encode(i)
         i2 = msgspec.json.decode(raw, type=Intent)
         expect_equal(i2.kind, "audit_log", 'i2.kind == "audit_log"')
@@ -126,7 +126,7 @@ class _TestIntentRoundtrip:
 
     @staticmethod
     def test_remember_roundtrip() -> None:
-        i = Remember("k", [1, 2, 3], ttl=60)
+        i = remember("k", [1, 2, 3], ttl=60)
         raw = msgspec.json.encode(i)
         i2 = msgspec.json.decode(raw, type=Intent)
         expect_equal(i2.kind, "remember", 'i2.kind == "remember"')
@@ -184,7 +184,7 @@ class _TestDispatchTraceRoundtrip:
 
 
 class _TestReplaceAPIUnchanged:
-    """INV-5:Envelope.with_match / with_hop / replace 行为不变。."""
+    """Envelope.with_match / with_hop / replace 行为不变."""
 
     @staticmethod
     def test_with_match_preserves_other_fields() -> None:
@@ -228,7 +228,7 @@ class _TestFingerprint:
 
 
 class _TestIntentLiteral(PR12):
-    """PR-12:Intent.kind 收紧为 Literal[IntentKind]。.
+    """Intent.kind 收紧为 Literal[IntentKind].
 
     注意:msgspec.Struct 不在构造期严格校验 Literal(运行时类型注解是提示性)。
     Literal 的价值在 IDE/pyright/mypy 静态检查与文档化。这里用运行时断言验证
@@ -237,12 +237,12 @@ class _TestIntentLiteral(PR12):
 
     @staticmethod
     def test_six_legal_kinds_constructable() -> None:
-        SendText("x")
-        SendImage("a")
-        SendFile("b")
-        AuditLog("e")
-        Remember("k", 1)
-        RaiseCommand(cmd={"k": "v"})
+        send_text("x")
+        send_image("a")
+        send_file("b")
+        audit_log("e")
+        remember("k", 1)
+        raise_command(cmd={"k": "v"})
 
     @staticmethod
     def test_intent_kind_literal_set_complete() -> None:
@@ -269,15 +269,15 @@ class _TestIntentLiteral(PR12):
         # 每个工厂函数返回的 kind 必须在 IntentKind 字面量集合中。
         allowed = set(typing.get_args(IntentKind))
         for i in [
-            SendText("x"),
-            AuditLog("e"),
-            Remember("k", 1),
+            send_text("x"),
+            audit_log("e"),
+            remember("k", 1),
         ]:
             expect_in(i.kind, allowed, f"{i.kind} in {allowed}")
 
     @staticmethod
     def test_raise_command_payload_shape() -> None:
-        i = RaiseCommand(cmd={"foo": 1})
+        i = raise_command(cmd={"foo": 1})
         expect_equal(i.kind, "raise_command", 'i.kind == "raise_command"')
         expect_equal(i.payload["command"], {"foo": 1}, 'i.payload["command"] == {"foo": 1}')
 

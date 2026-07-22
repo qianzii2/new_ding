@@ -1,112 +1,108 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Idempotency cache - 去重已派发过的 envelope.id.
-
-设计:
-- Protocol 让 App 能替换成 Redis / DB 实现, 默认 InMemoryIdempotencyCache.
-- TTL 控制 long-tail 不爆内存; max_size 控制硬上限.
-- is_seen 不抛异常, mark / forget 幂等.
-"""
+"""原子幂等 claim 状态机。"""
 
 from __future__ import annotations
 
+import threading
 import time
+from enum import StrEnum
 from typing import Protocol
 
 
+class ClaimState(StrEnum):
+    """幂等键状态。"""
+
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+
+
 class IdempotencyCache(Protocol):
-    """幂等去重接口."""
+    """并发安全的幂等状态存储端口。"""
 
-    def is_seen(self, key: str) -> bool:
-        """查询 key 是否已被标记.
-
-        Args:
-            key: 去重 key (通常为 envelope.id).
-
-        Returns:
-            bool: 是否已存在.
-        """
+    def claim(self, key: str) -> bool:
+        """原子占用 key；已在处理或已完成时返回 False。"""
         ...
 
-    def mark(self, key: str) -> None:
-        """标记 key 已处理.
-
-        Args:
-            key: 去重 key.
-        """
+    def complete(self, key: str) -> None:
+        """将已占用 key 标记为成功完成。"""
         ...
 
-    def forget(self, key: str) -> None:
-        """移除 key 的去重标记.
-
-        Args:
-            key: 去重 key.
-        """
+    def release(self, key: str) -> None:
+        """释放失败处理的 key，使消息可以重试。"""
         ...
 
 
-class _InMemoryIdempotencyCache:
-    """简单 TTL + size 上限的内存去重.
-
-    Args:
-        max_size: 硬上限条目数.
-        ttl_s: 条目过期时间 (秒).
-    """
+class InMemoryIdempotencyCache:
+    """带 TTL 和容量上限的进程内原子幂等存储。"""
 
     def __init__(self, *, max_size: int = 10_000, ttl_s: int = 3600) -> None:
-        self._seen: dict[str, float] = {}
+        self._entries: dict[str, tuple[ClaimState, float]] = {}
         self._max = max_size
         self._ttl = ttl_s
+        self._lock = threading.Lock()
+
+    def claim(self, key: str) -> bool:
+        """原子检查并占用 key。"""
+        with self._lock:
+            self._gc_locked()
+            if key in self._entries:
+                return False
+            self._entries[key] = (ClaimState.PROCESSING, time.monotonic())
+            self._enforce_size_locked()
+            return True
+
+    def complete(self, key: str) -> None:
+        """仅完成当前存在的 claim。"""
+        with self._lock:
+            if key in self._entries:
+                self._entries[key] = (ClaimState.COMPLETED, time.monotonic())
+
+    def release(self, key: str) -> None:
+        """幂等释放 claim。"""
+        with self._lock:
+            self._entries.pop(key, None)
 
     def is_seen(self, key: str) -> bool:
-        """查询 key 是否已被标记, 顺带 GC.
-
-        Args:
-            key: 去重 key.
-
-        Returns:
-            bool: 是否已存在.
-        """
-        self._gc()
-        return key in self._seen
+        """兼容只读查询；新代码应使用原子 ``claim``。"""
+        with self._lock:
+            self._gc_locked()
+            return key in self._entries
 
     def mark(self, key: str) -> None:
-        """标记 key 已处理.
-
-        Args:
-            key: 去重 key.
-        """
-        self._seen[key] = time.time()
+        """兼容旧测试，将 key 直接标记为完成。"""
+        with self._lock:
+            self._entries[key] = (ClaimState.COMPLETED, time.monotonic())
+            self._enforce_size_locked()
 
     def forget(self, key: str) -> None:
-        """移除 key 的去重标记.
-
-        Args:
-            key: 去重 key.
-        """
-        self._seen.pop(key, None)
+        """兼容旧名称，等价于 ``release``。"""
+        self.release(key)
 
     def __len__(self) -> int:
-        """返回当前缓存条目数.
+        with self._lock:
+            self._gc_locked()
+            return len(self._entries)
 
-        Returns:
-            int: 缓存条目数.
-        """
-        return len(self._seen)
+    def _gc_locked(self) -> None:
+        now = time.monotonic()
+        expired = [key for key, (_, timestamp) in self._entries.items() if now - timestamp > self._ttl]
+        for key in expired:
+            del self._entries[key]
 
-    def _gc(self) -> None:
-        """清理过期条目, 超过上限时 FIFO 丢弃最旧条目."""
-        now = time.time()
-        expired = [k for k, t in self._seen.items() if now - t > self._ttl]
-        for k in expired:
-            del self._seen[k]
-        if len(self._seen) > self._max:
-            over = len(self._seen) - self._max
-            # FIFO drop
-            for k in list(self._seen.keys())[:over]:
-                del self._seen[k]
+    def _enforce_size_locked(self) -> None:
+        over = len(self._entries) - self._max
+        if over <= 0:
+            return
+        completed = [
+            (key, timestamp)
+            for key, (state, timestamp) in self._entries.items()
+            if state == ClaimState.COMPLETED
+        ]
+        candidates = completed or [
+            (key, timestamp) for key, (_, timestamp) in self._entries.items()
+        ]
+        for key, _ in sorted(candidates, key=lambda item: item[1])[:over]:
+            self._entries.pop(key, None)
 
 
-InMemoryIdempotencyCache = _InMemoryIdempotencyCache
-
-
-__all__ = ["IdempotencyCache", "InMemoryIdempotencyCache"]
+__all__ = ["ClaimState", "IdempotencyCache", "InMemoryIdempotencyCache"]

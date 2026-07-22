@@ -94,9 +94,9 @@ class _OrderUseCase:
         Returns:
             list[Intent]: Intent 列表.
         """
-        from corepkg.contracts.intent import SendText  # ruff:ignore[import-outside-top-level]
+        from corepkg.contracts.intent import send_text  # ruff:ignore[import-outside-top-level]
 
-        return [SendText(f"订单 {order_id} 提交成功: {product} x{qty}")]
+        return [send_text(f"订单 {order_id} 提交成功: {product} x{qty}")]
 
 
 OrderUseCase = _OrderUseCase

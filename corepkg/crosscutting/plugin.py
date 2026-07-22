@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Plugin manifest (PR-17).
+"""Plugin manifest.
 
 设计:
 - PluginManifest: frozen dataclass, 描述一个 plugin (模块名、可信、entry 函数)

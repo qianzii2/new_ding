@@ -1,9 +1,9 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""tests/unit/features explicit assertion helpers.
+"""tests/unit/features 显式断言辅助函数。
 
-Centralized S101-compatible assertion functions, so test cases avoid the
-``if not X: raise`` boilerplate. Each ``expect_*`` raises ``AssertionError``
-when the predicate is not satisfied.
+集中提供兼容 S101 风格的断言函数，避免测试用例重复书写
+``if not X: raise`` 这种样板代码。每个 ``expect_*`` 在断言不成立时
+抛出 ``AssertionError``。
 """
 
 from __future__ import annotations
@@ -20,25 +20,25 @@ else:
 
 
 def _equal_message(actual: Any, expected: Any, message: str) -> str:
-    """Build the failure message for ``expect_equal`` and ``expect_not_equal``.
+    """为 ``expect_equal`` 与 ``expect_not_equal`` 构造失败信息。
 
-    Returns:
-        A formatted string suitable for ``AssertionError``.
+    返回值:
+        适合传入 ``AssertionError`` 的格式化字符串。
     """
     detail = f" | {message}" if message else ""
     return f"expect_equal failed | expected={expected!r}, actual={actual!r}{detail}"
 
 
 def expect_equal(actual: Any, expected: Any, message: str = "") -> None:
-    """Assert ``actual == expected``.
+    """断言 ``actual == expected``。
 
-    Args:
-        actual: Value under test.
-        expected: Expected value.
-        message: Optional diagnostic hint appended to the failure message.
+    参数:
+        actual: 待测的实际值。
+        expected: 期望值。
+        message: 追加到失败信息末尾的可选诊断提示。
 
-    Raises:
-        AssertionError: When ``actual != expected``.
+    抛出:
+        AssertionError: 当 ``actual != expected`` 时。
     """
     if actual != expected:
         text = _equal_message(actual, expected, message)
@@ -46,15 +46,15 @@ def expect_equal(actual: Any, expected: Any, message: str = "") -> None:
 
 
 def expect_not_equal(actual: Any, expected: Any, message: str = "") -> None:
-    """Assert ``actual != expected``.
+    """断言 ``actual != expected``。
 
-    Args:
-        actual: Value under test.
-        expected: Value that must not match.
-        message: Optional diagnostic hint appended to the failure message.
+    参数:
+        actual: 待测的实际值。
+        expected: 不允许匹配的值。
+        message: 追加到失败信息末尾的可选诊断提示。
 
-    Raises:
-        AssertionError: When ``actual == expected``.
+    抛出:
+        AssertionError: 当 ``actual == expected`` 时。
     """
     if actual == expected:
         detail = f" | {message}" if message else ""
@@ -63,42 +63,42 @@ def expect_not_equal(actual: Any, expected: Any, message: str = "") -> None:
 
 
 def expect_true(value: Any, message: str = "") -> None:
-    """Assert the given value is truthy.
+    """断言给定值为真值（truthy）。
 
-    Args:
-        value: Value under test.
-        message: Optional diagnostic hint replacing the default error.
+    参数:
+        value: 待测的值。
+        message: 用作失败信息的可选诊断提示，会覆盖默认错误文本。
 
-    Raises:
-        AssertionError: When ``not value`` is true.
+    抛出:
+        AssertionError: 当 ``not value`` 为真时。
     """
     if not value:
         raise AssertionError(message or "expect_true failed | value was falsy")
 
 
 def expect_false(value: Any, message: str = "") -> None:
-    """Assert the given value is falsy.
+    """断言给定值为假值（falsy）。
 
-    Args:
-        value: Value under test.
-        message: Optional diagnostic hint replacing the default error.
+    参数:
+        value: 待测的值。
+        message: 用作失败信息的可选诊断提示，会覆盖默认错误文本。
 
-    Raises:
-        AssertionError: When ``value`` is truthy.
+    抛出:
+        AssertionError: 当 ``value`` 为真值时。
     """
     if value:
         raise AssertionError(message or "expect_false failed | value was truthy")
 
 
 def expect_none(value: Any, message: str = "") -> None:
-    """Assert ``value is None``.
+    """断言 ``value is None``。
 
-    Args:
-        value: Value under test.
-        message: Optional diagnostic hint replacing the default error.
+    参数:
+        value: 待测的值。
+        message: 用作失败信息的可选诊断提示，会覆盖默认错误文本。
 
-    Raises:
-        AssertionError: When ``value is not None``.
+    抛出:
+        AssertionError: 当 ``value is not None`` 时。
     """
     if value is not None:
         text = message or f"expect_none failed | got {value!r}"
@@ -106,29 +106,29 @@ def expect_none(value: Any, message: str = "") -> None:
 
 
 def expect_not_none(value: Any, message: str = "") -> None:
-    """Assert ``value is not None``.
+    """断言 ``value is not None``。
 
-    Args:
-        value: Value under test.
-        message: Optional diagnostic hint replacing the default error.
+    参数:
+        value: 待测的值。
+        message: 用作失败信息的可选诊断提示，会覆盖默认错误文本。
 
-    Raises:
-        AssertionError: When ``value is None``.
+    抛出:
+        AssertionError: 当 ``value is None`` 时。
     """
     if value is None:
         raise AssertionError(message or "expect_not_none failed | value was None")
 
 
 def expect_in(needle: Any, haystack: Any, message: str = "") -> None:
-    """Assert ``needle in haystack``.
+    """断言 ``needle in haystack``。
 
-    Args:
-        needle: Element expected to be found.
-        haystack: Container (iterable or string).
-        message: Optional diagnostic hint appended to the failure message.
+    参数:
+        needle: 期望在容器中出现的元素。
+        haystack: 被搜索的容器（可迭代对象或字符串）。
+        message: 追加到失败信息末尾的可选诊断提示。
 
-    Raises:
-        AssertionError: When ``needle not in haystack``.
+    抛出:
+        AssertionError: 当 ``needle not in haystack`` 时。
     """
     if needle not in haystack:
         detail = f" | {message}" if message else ""
@@ -137,15 +137,15 @@ def expect_in(needle: Any, haystack: Any, message: str = "") -> None:
 
 
 def expect_not_in(needle: Any, haystack: Any, message: str = "") -> None:
-    """Assert ``needle not in haystack``.
+    """断言 ``needle not in haystack``。
 
-    Args:
-        needle: Element that must be absent.
-        haystack: Container (iterable or string).
-        message: Optional diagnostic hint appended to the failure message.
+    参数:
+        needle: 必须不存在的元素。
+        haystack: 被搜索的容器（可迭代对象或字符串）。
+        message: 追加到失败信息末尾的可选诊断提示。
 
-    Raises:
-        AssertionError: When ``needle in haystack``.
+    抛出:
+        AssertionError: 当 ``needle in haystack`` 时。
     """
     if needle in haystack:
         detail = f" | {message}" if message else ""
@@ -154,14 +154,14 @@ def expect_not_in(needle: Any, haystack: Any, message: str = "") -> None:
 
 
 def expect_hasattr(obj: Any, attr: str) -> None:
-    """Assert ``hasattr(obj, attr)``.
+    """断言 ``hasattr(obj, attr)``。
 
-    Args:
-        obj: Object under test.
-        attr: Attribute name expected to exist.
+    参数:
+        obj: 待测对象。
+        attr: 期望存在的属性名。
 
-    Raises:
-        AssertionError: When ``not hasattr(obj, attr)``.
+    抛出:
+        AssertionError: 当 ``not hasattr(obj, attr)`` 时。
     """
     if not hasattr(obj, attr):
         text = f"expect_hasattr failed | {obj!r} missing attribute {attr!r}"
@@ -169,14 +169,14 @@ def expect_hasattr(obj: Any, attr: str) -> None:
 
 
 def expect_len_at_least(value: _Iterable[Any] | str, minimum: int) -> None:
-    """Assert ``len(value) >= minimum``.
+    """断言 ``len(value) >= minimum``。
 
-    Args:
-        value: Sized object (container or string).
-        minimum: Lower bound on length.
+    参数:
+        value: 支持 ``len()`` 的对象（容器或字符串）。
+        minimum: 长度的下限。
 
-    Raises:
-        AssertionError: When ``len(value) < minimum``.
+    抛出:
+        AssertionError: 当 ``len(value) < minimum`` 时。
     """
     actual_len = len(value)
     if actual_len < minimum:
@@ -185,14 +185,14 @@ def expect_len_at_least(value: _Iterable[Any] | str, minimum: int) -> None:
 
 
 def expect_truthy_text(text: str, fragment: str) -> None:
-    """Assert ``fragment in text`` and append ``text`` to the failure message.
+    """断言 ``fragment in text``，并在失败信息中附带上原文。
 
-    Args:
-        text: String under test.
-        fragment: Substring expected to occur in ``text``.
+    参数:
+        text: 待测的字符串。
+        fragment: 期望在 ``text`` 中出现的子串。
 
-    Raises:
-        AssertionError: When ``fragment not in text``.
+    抛出:
+        AssertionError: 当 ``fragment not in text`` 时。
     """
     if fragment not in text:
         message = f"expect_truthy_text failed | missing {fragment!r} in {text!r}"

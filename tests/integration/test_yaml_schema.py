@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""YAML pydantic schema 验证测试。."""
+"""YAML pydantic schema 验证测试."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _minimal_app_yaml() -> dict:
                     "ticks": [{"id": "t1", "at": "00:00"}],
                 }
             ],
-            "handler_modules": [],
+            "handlers": [],
             "deps": [],
         },
     }
@@ -61,11 +61,11 @@ def _minimal_app_yaml() -> dict:
 
 
 class TestValidationErrors:
-    """验证错误测试。."""
+    """验证错误测试."""
 
     @staticmethod
     def test_missing_app_key_reports_field_path(tmp_path: Path) -> None:
-        """验证缺少 app_key 时报错包含字段路径。."""
+        """验证缺少 app_key 时报错包含字段路径."""
         from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         body = _minimal_app_yaml()
@@ -80,7 +80,7 @@ class TestValidationErrors:
 
     @staticmethod
     def test_missing_source_ws_url_reports_field_path(tmp_path: Path) -> None:
-        """验证缺少 ws_url 时报错包含字段路径。."""
+        """验证缺少 ws_url 时报错包含字段路径."""
         from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         body = _minimal_app_yaml()
@@ -93,7 +93,7 @@ class TestValidationErrors:
 
     @staticmethod
     def test_wrong_kind_rejected(tmp_path: Path) -> None:
-        """验证错误的 kind 被拒绝。."""
+        """验证错误的 kind 被拒绝."""
         from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         body = _minimal_app_yaml()
@@ -106,7 +106,7 @@ class TestValidationErrors:
 
     @staticmethod
     def test_extra_field_rejected(tmp_path: Path) -> None:
-        """验证额外字段被拒绝。."""
+        """验证额外字段被拒绝."""
         from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         body = _minimal_app_yaml()
@@ -118,7 +118,7 @@ class TestValidationErrors:
 
     @staticmethod
     def test_int_port_string_rejected(tmp_path: Path) -> None:
-        """验证端口类型错误被拒绝。."""
+        """验证端口类型错误被拒绝."""
         from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         body = _minimal_app_yaml()
@@ -142,11 +142,11 @@ class TestValidationErrors:
 
 
 class TestValidLoading:
-    """合法配置加载测试。."""
+    """合法配置加载测试."""
 
     @staticmethod
     def test_minimal_yaml_loads(tmp_path: Path) -> None:
-        """验证最小配置能成功加载。."""
+        """验证最小配置能成功加载."""
         from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         p = _write_yaml(tmp_path, _minimal_app_yaml())
@@ -156,7 +156,7 @@ class TestValidLoading:
 
     @staticmethod
     def test_pillars_topic_router_enabled_default(tmp_path: Path) -> None:
-        """验证 topic_router 启用时正确安装。.
+        """验证 topic_router 启用时正确安装.
 
         Raises:
             AssertionError: topic_router 未安装.
@@ -174,7 +174,7 @@ class TestValidLoading:
 
     @staticmethod
     def test_pillars_topic_router_disabled_uninstalls(tmp_path: Path) -> None:
-        """验证 topic_router 禁用时被卸载。."""
+        """验证 topic_router 禁用时被卸载."""
         from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
 
         body = _minimal_app_yaml()
@@ -186,7 +186,7 @@ class TestValidLoading:
 
     @staticmethod
     def test_pillars_omitted_keeps_default(tmp_path: Path) -> None:
-        """验证省略 pillars 时保留默认实现。.
+        """验证省略 pillars 时保留默认实现.
 
         Raises:
             AssertionError: topic_router 未保留.
@@ -206,11 +206,11 @@ class TestValidLoading:
 
 
 class TestConfigLoadError:
-    """ConfigLoadError 测试。."""
+    """ConfigLoadError 测试."""
 
     @staticmethod
     def test_error_message_has_header() -> None:
-        """验证错误消息包含配置路径。."""
+        """验证错误消息包含配置路径."""
         from pydantic import (  # ruff:ignore[import-outside-top-level] - 测试隔离需要
             ValidationError,
         )

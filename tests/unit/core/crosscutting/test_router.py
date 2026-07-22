@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Agentic Router hook 测试(PR-16)."""
+"""Agentic Router hook 测试."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 from app import App
 from corepkg.contracts.envelope import Envelope
-from corepkg.contracts.intent import SendText
+from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import RegexRule
 from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_type
 from corepkg.crosscutting import router as router_module
@@ -131,11 +131,11 @@ class _TestAppIntegration:
         captured: dict[str, SemanticTopic | None] = {}
 
         @handler(rules=[RegexRule(r".*")], block=True)
-        async def h(env: Envelope, send: Any) -> list[SendText]:
+        async def h(env: Envelope, send: Any) -> list[send_text]:
             del send
             await asyncio.sleep(0)
             captured["topic"] = env.topic
-            return [SendText("ok")]
+            return [send_text("ok")]
 
         app = App(use_router_hook=True)
         app.register_handler(h)
@@ -154,11 +154,11 @@ class _TestAppIntegration:
         captured: dict[str, SemanticTopic | None] = {}
 
         @handler(rules=[RegexRule(r".*")], block=True)
-        async def h(env: Envelope, send: Any) -> list[SendText]:
+        async def h(env: Envelope, send: Any) -> list[send_text]:
             del send
             await asyncio.sleep(0)
             captured["topic"] = env.topic
-            return [SendText("ok")]
+            return [send_text("ok")]
 
         app = App(use_router_hook=True)
         app.register_handler(h)
@@ -183,11 +183,11 @@ class _TestAppIntegration:
                 return topic_from_type("order.query"), 0.5
 
         @handler(rules=[RegexRule(r".*")], block=True)
-        async def h(env: Envelope, send: Any) -> list[SendText]:
+        async def h(env: Envelope, send: Any) -> list[send_text]:
             del send
             await asyncio.sleep(0)
             captured["topic"] = env.topic
-            return [SendText("ok")]
+            return [send_text("ok")]
 
         app = App(use_router_hook=True)
         app.container.classifier = StrictClassifier()

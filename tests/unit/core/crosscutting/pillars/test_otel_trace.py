@@ -226,7 +226,7 @@ class _TestAppUseOtelTraceFlag:
 class _TestDispatchEmitsSpan:
     @staticmethod
     async def test_dispatch_emits_span(pillar_factory: Any) -> None:
-        """PR-18: OTel 不再偷偷装全局 provider,所以可以直接用 App() 默认构造.
+        """OTel 不再偷偷装全局 provider,所以可以直接用 App() 默认构造.
 
         然后用 install_pillar 替换 trace 实现为测试专用 TracerProvider.
         """
@@ -433,7 +433,7 @@ class _TestPR8MessagingSemConv:
 
     @staticmethod
     def test_span_records_full_semantic_triple(pillar_factory: Any) -> None:
-        """PR-8 增强:span attrs 含 semantic.kind / version / action 三元组。."""
+        """增强:span attrs 含 semantic.kind / version / action 三元组."""
         pillar, exporter = pillar_factory()
         env = Envelope(
             id="x",

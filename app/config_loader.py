@@ -1,15 +1,17 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""config_loader:从 YAML 装配 App(PR-4 起带 pydantic schema 校验)。.
+"""config_loader:从 YAML 装配 App,带 pydantic schema 校验。
 
 Schema-first 设计:
 - 默认走 ``AppConfig.model_validate(raw)``,启动期精确报错(字段路径)。
-- ``App(use_yaml_schema_validation=False)`` 时退回 dict 解析,等价 PR-3 行为。
 """
 
 from __future__ import annotations
 
 import importlib
+import os
+import re
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import yaml
@@ -24,7 +26,6 @@ from adapters.messaging.tick import TickSource, TickSpec
 from app import App
 from app.errors import ConfigLoadError
 from app.schemas import (
-    AppConfig,
     BotPeerSpec,
     DependencySpec,
     DingtalkSourceSpec,
@@ -32,6 +33,7 @@ from app.schemas import (
     ErpPeerSpec,
     ErpServerSourceSpec,
     PeerSpec,
+    RootConfig,
     SourceSpec,
     TickSourceSpec,
 )
@@ -243,24 +245,67 @@ def _install_yaml_pillars(app: App, cfg: AppConfig) -> None:
     )
 
 
+_ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_env(value: Any, *, field_path: str = "") -> Any:
+    """递归展开配置字符串中的环境变量，缺失时报告准确字段路径。"""
+    if isinstance(value, dict):
+        return {
+            key: _expand_env(item, field_path=f"{field_path}.{key}" if field_path else str(key))
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            _expand_env(item, field_path=f"{field_path}.{index}")
+            for index, item in enumerate(value)
+        ]
+    if not isinstance(value, str):
+        return value
+
+    def replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name not in os.environ:
+            msg = f"配置字段 {field_path or '<root>'} 引用了缺失的环境变量 {name}"
+            raise ValueError(msg)
+        return os.environ[name]
+
+    return _ENV_PATTERN.sub(replace, value)
+
+
 def load_yaml_text(path: str) -> dict[str, Any]:
-    """从文件加载 YAML 并解析为字典。.
-
-    Args:
-        path: YAML 文件路径.
-
-    Returns:
-        dict[str, Any]: 解析后的字典.
-
-    Raises:
-        FileNotFoundError: 如果配置文件不存在.
-    """
+    """读取 YAML 并递归展开 ``${ENV_VAR}``。"""
     p = Path(path)
     if not p.exists():
         example = p.with_suffix(".yaml.example")
         msg = f"配置文件不存在: {p}\n请参考 {example}"
         raise FileNotFoundError(msg)
-    return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        msg = f"配置根节点必须是映射: {p}"
+        raise ValueError(msg)
+    return _expand_env(raw)
+
+
+def _handlers_from_reference(reference: str) -> tuple[Any, ...]:
+    """解析 ``module:object``，或读取模块显式导出的 ``HANDLERS``。"""
+    module_name, separator, object_name = reference.partition(":")
+    module = importlib.import_module(module_name)
+    if separator:
+        try:
+            return (getattr(module, object_name),)
+        except AttributeError as exc:
+            msg = f"handler 引用不存在: {reference}"
+            raise ValueError(msg) from exc
+    return _handlers_from_module(module, reference)
+
+
+def _handlers_from_module(module: ModuleType, reference: str) -> tuple[Any, ...]:
+    exported = getattr(module, "HANDLERS", None)
+    if not isinstance(exported, (list, tuple)) or not exported:
+        msg = f"handler 模块 {reference!r} 必须显式导出非空 HANDLERS，或使用 module:object"
+        raise ValueError(msg)
+    return tuple(exported)
 
 
 def load_app_from_yaml(path: str) -> App:
@@ -276,30 +321,27 @@ def load_app_from_yaml(path: str) -> App:
         ConfigLoadError: YAML 验证失败时抛出.
     """
     raw = load_yaml_text(path)
-    app_section = raw.get("app", {})
-
-    app = App()
-
     try:
-        cfg = AppConfig.model_validate(app_section)
+        cfg = RootConfig.model_validate(raw).app
     except ValidationError as e:
         raise ConfigLoadError(path, e) from e
 
-    # peers
+    app = App()
+
     for peer_spec in cfg.peers:
         app.register_peer(_peer_from_schema(peer_spec))
 
-    # sources
     for src_spec in cfg.sources:
         app.register_source(_source_from_schema(src_spec))
 
-    # handler modules:动态 import 触发 @handler 副作用
-    for mod_name in cfg.handler_modules:
-        importlib.import_module(mod_name)
-
-    # deps
     for dep_spec in cfg.deps:
         _register_dep(app, dep_spec)
+
+    for reference in cfg.handlers:
+        for handler_obj in _handlers_from_reference(reference):
+            app.register_handler(handler_obj)
+
+    app.validate_configuration()
 
     # pillars
     _install_yaml_pillars(app, cfg)

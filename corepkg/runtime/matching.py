@@ -74,6 +74,10 @@ class _HandlerGroup:
         spec = spec_from(obj)
         bisect.insort(self._specs, spec, key=lambda s: s.priority)
 
+    def specs(self) -> tuple[HandlerSpec, ...]:
+        """返回已注册 handler 规范的只读快照。"""
+        return tuple(self._specs)
+
     def add_specs(self, objs: Sequence[Any]) -> None:
         """批量注册 handler.
 
@@ -166,7 +170,7 @@ class _HandlerGroup:
                 first_m = m
         return first_m
 
-    # ----- D2 版本: 返回 Intent 而非立刻 fan-out ---------------------------
+    # ----- collect_intents: 返回 Intent 列表 ---------------------------
 
     async def collect_intents(
         self,
@@ -179,14 +183,11 @@ class _HandlerGroup:
         classifier: Any = None,
         hop_limit: int | None = None,
     ) -> list[Intent]:
-        """D2 风格: 执行所有命中 spec, 收集 Intent (返回值 + send.* 都汇总).
+        """执行所有命中 spec, 收集 Intent (返回值 + send.* 都汇总).
 
-        PR-2 新增 topic_router kw-only 参数: 当传入时, 先 resolve(env.topic)
-        拿到允许的 handler 集合; 只跑该子集; 返回 None 表示全匹配.
-        PR-14 新增 workflow kw-only 参数: 遇到 ``is_workflow=True`` 的 spec 时,
-        转给 ``workflow.dispatch_workflow(env, spec.workflow_name)``, 跳过原 handler 路径.
-        PR-16 新增 classifier kw-only 参数: env.topic 为 None 时调一次 classify,
-        命中且 confidence >= 阈值则把返回的 topic 注入 env.topic (否则不动).
+        topic_router: 当传入时, 先 resolve(env.topic) 拿到允许的 handler 集合.
+        workflow: 遇到 ``is_workflow=True`` 的 spec 时, 转给 workflow.dispatch_workflow.
+        classifier: env.topic 为 None 时调一次 classify, 命中则注入 topic.
         hop_limit: 可显式覆盖模块级 HOP_LIMIT 默认值.
 
         Args:
@@ -395,11 +396,7 @@ class _HandlerGroup:
 
     @staticmethod
     def _stamp(intent: Intent, env: Envelope, spec: HandlerSpec | None = None) -> Intent:
-        """把 envelope.id 注入 Intent.env_id.
-
-        若 spec.send_to 存在且 intent.target=None,则用 spec.send_to[0] 注入 target -
-        避免 App.dispatch 的 default_targets 把消息发到任意注册顺序的 handler 的 target
-        (历史 bug, 见 PR-18).
+        """把 envelope.id 注入 Intent.env_id, 并在 target 缺省时按 spec.send_to 兜底.
 
         Args:
             intent: Intent.
@@ -408,10 +405,6 @@ class _HandlerGroup:
 
         Returns:
             Intent: 更新后的 Intent.
-
-        PR-7: envelope.id 注入 Intent.env_id, 供下游 idempotency 去重.
-        PR-11: Intent 改 msgspec.Struct, 改用 msgspec.structs.replace.
-        PR-18: target 缺省时按当前命中的 spec.send_to 兜底, 而不是所有 spec 的并集.
         """
         updates: dict[str, Any] = {}
         if not intent.env_id:

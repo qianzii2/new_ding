@@ -124,11 +124,11 @@ class NewUseCase:
 
     async def handle_create(self, id: str, name: str) -> list[Intent]:
         """返回 Intent list，由 App 层统一 fan-out。"""
-        from corepkg.contracts.intent import SendText
+        from corepkg.contracts.intent import send_text
 
         item = NewItem(id=id, status=NewStatus.PENDING, name=name)
         await self._repo.put(item)
-        return [SendText(f"已创建 {id}")]
+        return [send_text(f"已创建 {id}")]
 ```
 
 ### 6. 实现 handler
@@ -138,7 +138,7 @@ class NewUseCase:
 from __future__ import annotations
 
 from corepkg.contracts.envelope import Envelope, Target
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import Intent, send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.runtime.handler import handler
 
@@ -163,7 +163,7 @@ async def new_create_handler(
     # 用法: 创建订单 <id> <名称>，至少需要命令+id+名称
     # args[0]=命令, args[1]=id, args[2]=名称
     if len(args) < 3:
-        return [SendText("用法: 创建订单 <id> <名称>")]
+        return [send_text("用法: 创建订单 <id> <名称>")]
     id_, name = args[1], args[2]
     result = await new_uc.handle_create(id_, name)
     return result
@@ -254,28 +254,28 @@ Handler 返回 `list[Intent]`，App 统一处理：
 
 | Intent | 用途 | 关键参数 |
 | --- | --- | --- |
-| `SendText(content)` | 发送文本 | `target`, `at` |
-| `SendImage(path_or_url)` | 发送图片 | `target` |
-| `SendFile(path)` | 发送文件 | `target` |
-| `AuditLog(action, **fields)` | 审计日志 | — |
-| `Remember(key, value, ttl=...)` | 记忆上下文 | — |
-| `RaiseCommand(cmd)` | 触发 Command | — |
+| `send_text(content)` | 发送文本 | `target`, `at` |
+| `send_image(path_or_url)` | 发送图片 | `target` |
+| `send_file(path)` | 发送文件 | `target` |
+| `audit_log(action, **fields)` | 审计日志 | — |
+| `remember(key, value, ttl=...)` | 记忆上下文 | — |
+| `raise_command(cmd)` | 触发 Command | — |
 
 ```python
 from corepkg.contracts.intent import (
-    SendText,
-    SendImage,
-    SendFile,
-    AuditLog,
-    Remember,
-    RaiseCommand,
+    send_text,
+    send_image,
+    send_file,
+    audit_log,
+    remember,
+    raise_command,
 )
 
 # 同时返回多个 Intent
 return [
-    SendText("处理完成"),
-    AuditLog("order_created", order_id=id),
-    Remember("last_order_id", id, ttl=3600),
+    send_text("处理完成"),
+    audit_log("order_created", order_id=id),
+    remember("last_order_id", id, ttl=3600),
 ]
 ```
 

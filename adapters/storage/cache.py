@@ -1,0 +1,41 @@
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""MemoryCache — 进程内内存缓存实现."""
+
+from __future__ import annotations
+
+from typing import Any, override
+
+from corepkg.runtime.ports import Cache
+
+
+class MemoryCache(Cache):
+    """基于 dict 的内存缓存实现."""
+
+    def __init__(self) -> None:
+        self._cache: dict[str, object] = {}
+
+    @override
+    async def get(self, key: str) -> Any | None:
+        """获取缓存值."""
+        return self._cache.get(key)
+
+    @override
+    async def set(self, key: str, value: Any) -> None:
+        """设置缓存值."""
+        self._cache[key] = value
+
+    @override
+    async def delete(self, key: str) -> None:
+        """删除缓存值."""
+        self._cache.pop(key, None)
+
+    async def clear(self) -> None:
+        """清空所有缓存."""
+        self._cache.clear()
+
+    def __len__(self) -> int:
+        """Return cache entry count."""
+        return len(self._cache)
+
+
+__all__ = ["MemoryCache"]

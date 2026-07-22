@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Saga - 编排器 (PR-14).
+"""Saga - 编排器.
 
 驱动 Workflow 中的 step 顺序执行:
 - 任意 step.run() 抛异常 -> 标记 FAILED, 触发补偿 (逆序补偿已完成 step).

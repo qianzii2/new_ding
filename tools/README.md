@@ -18,7 +18,8 @@ tools/
     ├── .coveragerc              # Coverage 配置
     ├── pyrefly.toml             # Pyrefly strict 配置
     ├── pydoclint-baseline.txt   # Pydoclint 现有问题基线
-    └── codespell-ignore.txt     # Codespell 忽略词
+    ├── codespell-ignore.txt     # Codespell 忽略词
+    └── mutmut_pytest.ini        # 变异测试使用的 Pytest 配置
 ```
 
 ## 环境要求

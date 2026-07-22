@@ -1,7 +1,6 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """ReconnectFSM - WebSocket / 长连接重连状态机.
 
-PR-9b 引入:
 - 4 个状态: CONNECTING -> CONNECTED -> BACKOFF -> CONNECTING | STOPPED
 - 指数退避 + jitter, 默认 base=3s, max=60s, jitter=30%
 - run(connect_fn, on_connected) 自动循环, 直到 stop()

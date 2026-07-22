@@ -30,12 +30,19 @@ opentelemetry-api>=1.20
 opentelemetry-sdk>=1.20
 
 # ============================================================
-# 可选依赖
-# ============================================================
 # 网页爬虫
-# beautifulsoup4>=4.12
-# playwright>=1.40
-# playwright install chromium
+# ============================================================
+# Crawlee - 统一爬虫管理框架
+crawlee-python[playwright]>=0.3
 
-# 高级定时调度
-# APScheduler>=3.10
+# Playwright 核心（由 crawlee 管理，但显式声明确保版本）
+playwright>=1.40
+
+beautifulsoup4>=4.12
+lxml>=4.9
+rapidocr_onnxruntime>=1.2
+
+# 数据存储
+duckdb>=0.9
+pandas>=2.0
+openpyxl>=3.1

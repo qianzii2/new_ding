@@ -7,7 +7,7 @@ import pytest
 
 import app as app_module
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import Intent, send_text
 from tests.unit.app.asserts import expect_equal, expect_in, expect_true
 
 _dump = vars(app_module)["_dump"]
@@ -17,7 +17,7 @@ _depth_counter = vars(app_module)["_depth_counter"]
 
 def test_enc_hook_accepts_msgspec_struct() -> None:
     """msgspec.Struct 实例应被 to_builtins 处理为 dict。."""
-    intent = SendText("hi")
+    intent = send_text("hi")
     result = _enc_hook(intent)
     expect_true(isinstance(result, dict), "isinstance(result, dict)")
     expect_equal(result["kind"], "send_text", 'result["kind"] == "send_text"')
@@ -41,7 +41,7 @@ def test_enc_hook_detects_circular_reference() -> None:
     msgspec.Struct 本身不支持循环引用字段,但我们可以通过构造 payload
     中包含的嵌套对象模拟 msgspec.to_builtins 的递归路径。
     """
-    inner = SendText("inner")
+    inner = send_text("inner")
     result = _enc_hook(inner)
     expect_true(isinstance(result, dict), "内部 Intent 应转换为字典")
     expect_equal(result["kind"], "send_text", "转换结果应保留 Intent 类型")
@@ -49,7 +49,7 @@ def test_enc_hook_detects_circular_reference() -> None:
 
 def test_dump_normal_intents_works() -> None:
     """_dump 应能正常序列化常规 Intent 列表。."""
-    intents = [SendText("a"), SendText("b")]
+    intents = [send_text("a"), send_text("b")]
     result = _dump(intents)
     expect_true(isinstance(result, list), "isinstance(result, list)")
     expect_equal(len(result), 2, "len(result) == 2")

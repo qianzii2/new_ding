@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""integration test 共用 fixture。."""
+"""integration test 共用 fixture."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def sample_yaml(tmp_yaml_dir: Path) -> Path:
     """
     p = tmp_yaml_dir / "app.yaml"
     p.write_text(
-        "app:\n  peers: []\n  sources: []\n  handler_modules: []\n  deps: []\n",
+        "app:\n  peers: []\n  sources: []\n  handlers: []\n  deps: []\n",
         encoding="utf-8",
     )
     return p

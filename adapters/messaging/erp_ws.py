@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """ERP WS Peer - 主动连接外部 ERP 发送消息。.
 
-PR-3:从 platform.runtime.peer 搬出。ErpInstance 实现 core.ports.MessageChannel Protocol。
+从 platform.runtime.peer 搬出。ErpInstance 实现 core.ports.MessageChannel Protocol。
 """
 
 from __future__ import annotations

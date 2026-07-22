@@ -1,10 +1,10 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Envelope - 统一事件消息模型.
 
-PR-11: Envelope / SourceRef / Target 由 @dataclass(frozen=True) 改为
+Envelope / SourceRef / Target 由 @dataclass(frozen=True) 改为
 ``msgspec.Struct(frozen=True, kw_only=True)``.
 - frozen: 继续禁止字段赋值, 语义与旧 dataclass 一致.
-- kw_only: 显式 keyword 构造, 杜绝位置顺序隐式依赖, 也对 PR-1 末尾追加的
+- kw_only: 显式 keyword 构造, 杜绝位置顺序隐式依赖, 也对末尾追加的
   ``topic`` 字段构造安全 (测试 ``test_topic_field_at_end`` 仍守住).
 - ``with_match`` / ``with_hop`` 改用 ``msgspec.structs.replace``, 行为等价
   ``dataclasses.replace``, API 名称不变 (INV-5 守护).

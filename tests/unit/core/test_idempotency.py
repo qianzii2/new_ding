@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Idempotency 幂等去重测试。."""
+"""Idempotency 幂等去重测试."""
 
 from __future__ import annotations
 
@@ -141,7 +141,7 @@ class MockRegistry:
 
 
 class _TestApplyIntentsIdempotency:
-    """PR-18:apply_intents 不再接受 idempotency_cache 参数。.
+    """apply_intents 不再接受 idempotency_cache 参数.
 
     Idempotency 去重统一上移到 App.dispatch 层。
     apply_intents 保持 fan-out 纯逻辑:返回 N 个 Intent = 实际发 N 次,
@@ -150,7 +150,7 @@ class _TestApplyIntentsIdempotency:
 
     @staticmethod
     async def test_same_env_id_intents_all_send() -> None:
-        """同 env_id 的多个 Intent,apply_intents 全部发出(去重属于上层)。."""
+        """同 env_id 的多个 Intent,apply_intents 全部发出(去重属于上层)."""
         peer = MockPeer("bot")
         registry = MockRegistry(peer)
         intents = [

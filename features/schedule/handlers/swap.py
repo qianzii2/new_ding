@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import Intent, send_text
 from features.shared import RegexRule, Target, handler, sender
 
 if TYPE_CHECKING:
@@ -37,10 +37,10 @@ async def swap(
         list[Intent]: 换班结果消息.
     """
     if env.match is None:
-        return [SendText("换班失败, 请稍后重试")]
+        return [send_text("换班失败, 请稍后重试")]
     old, new = env.match.group(1), env.match.group(2)
     _, msg = await schedule_usecase.swap(old, new, sender(env))
-    return [SendText(msg)]
+    return [send_text(msg)]
 
 
 __all__ = ["swap"]

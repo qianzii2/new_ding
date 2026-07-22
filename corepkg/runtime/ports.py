@@ -1,15 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Ports - 平台无关抽象层接口定义.
 
-PR-3 引入: platform 层只依赖 Protocol, 不依赖任何 SDK.
-
 注意: Pillar Protocol 定义在 corepkg.crosscutting.pillar, 这里是真正的端口抽象.
-
-此模块在 PR-3 重构后精简为:
-- MessageChannel: 消息发送抽象 (BotInstance/ErpInstance 实现)
-- EventStream: 事件流抽象 (Source 实现)
-- Storage/Cache: 持久化抽象
-- CrawlerClient: 爬虫抽象
 """
 
 from __future__ import annotations
@@ -23,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class MessageChannel(Protocol):
-    """PR-3: 消息发送抽象. BotInstance / ErpInstance 必须满足此 Protocol."""
+    """消息发送抽象. BotInstance / ErpInstance 必须满足此 Protocol."""
 
     name: str
 
@@ -52,7 +44,7 @@ class MessageChannel(Protocol):
 
 
 class EventStream(Protocol):
-    """PR-3: 事件流抽象. Source / Stream 类必须满足此 Protocol."""
+    """事件流抽象. Source / Stream 类必须满足此 Protocol."""
 
     name: str
 
@@ -74,7 +66,7 @@ class EventStream(Protocol):
 class CrawlerClient(Protocol):
     """网页抓取抽象. playwright/requests/其它实现任选."""
 
-    async def fetch(self, url: str) -> str:
+    async def fetch(self, url: str, **kw: Any) -> str:
         """抓取 url 对应的 HTML 文本."""
         ...
 
@@ -82,12 +74,16 @@ class CrawlerClient(Protocol):
         """从 HTML 中按 selector 抽取元素列表."""
         ...
 
-    async def screenshot(self, url: str) -> bytes:
+    async def screenshot(self, url: str, **kw: Any) -> bytes:
         """截取 url 对应页面截图."""
         ...
 
-    async def evaluate(self, url: str, script: str) -> Any:
+    async def evaluate(self, url: str, script: str, **kw: Any) -> Any:
         """在 url 页面上下文中执行脚本并返回值."""
+        ...
+
+    async def close(self) -> None:
+        """关闭/释放爬虫资源."""
         ...
 
 

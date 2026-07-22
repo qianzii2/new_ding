@@ -1,17 +1,21 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Adapters workflows — Saga 持久化实现。.
+"""Workflows — Saga 持久化适配器.
 
-子模块:
-- protocol.py    SagaStore Protocol(契约;由 platform.crosscutting 引用,这里仅 re-export)
-- memory_store.py 进程内存版(测试用)
-- sqlite_store.py 单进程生产用
+Protocol:
+    - SagaStore (本模块 base.py)
+
+实现:
+    - base.py          : SagaStore Protocol
+    - memory_store.py  : 进程内 dict 实现（测试用）
+    - sqlite_store.py  : SQLite 单进程生产实现
 """
 
 from adapters.workflows.memory_store import MemorySagaStore
-from adapters.workflows.protocol import SagaStore as SagaStore
 from adapters.workflows.sqlite_store import SqliteSagaStore
 
-# SagaStore 是 SagaStoreProtocol 的别名,方便用户导入
+# re-export protocol
+from .base import SagaStore
+
 __all__ = [
     "MemorySagaStore",
     "SagaStore",

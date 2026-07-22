@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""App 容器 + dispatch + Stub 集成测试。."""
+"""App 容器 + dispatch + Stub 集成测试."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not i
 
 from app import App, IntentRaised, StubSource
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
-from corepkg.contracts.intent import SendText
+from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import KeywordRule, RegexRule
 from corepkg.crosscutting.trace_store import TraceStore
 from corepkg.runtime.handler import handler
@@ -40,7 +40,7 @@ def _bot(name: str = "test_bot") -> BotInstance:
 
 
 class TestAppRegister:
-    """App 注册测试。."""
+    """App 注册测试."""
 
     @staticmethod
     def test_register_peer_dep_handler() -> None:
@@ -77,7 +77,7 @@ class TestAppRegister:
 
 
 class TestAppDispatch:
-    """App dispatch 测试。."""
+    """App dispatch 测试."""
 
     @staticmethod
     async def test_dispatch_simple() -> None:
@@ -128,7 +128,7 @@ class TestAppDispatch:
 
 
 class TestAppStartStop:
-    """App 启动停止测试。."""
+    """App 启动停止测试."""
 
     @staticmethod
     async def test_start_stop_with_stub_source() -> None:
@@ -191,7 +191,7 @@ class TestAppStartStop:
 
 
 class TestAppFullLoop:
-    """App 完整闭环测试。."""
+    """App 完整闭环测试."""
 
     @staticmethod
     async def test_end_to_end_with_stub() -> None:
@@ -256,7 +256,7 @@ class TestAppFullLoop:
 
 
 class TestIntentDispatch:
-    """D2 Intent 风格 handler 测试。."""
+    """D2 Intent 风格 handler 测试."""
 
     @staticmethod
     async def test_handler_returns_intents() -> None:
@@ -268,14 +268,14 @@ class TestIntentDispatch:
             send_to=[Target(kind="bot", name="test_bot")],
             name="hello_intent",
         )
-        async def fn(env: Envelope, send: Any) -> list[SendText]:
+        async def fn(env: Envelope, send: Any) -> list[send_text]:
             del send
             await asyncio.sleep(0)
             m = env.match
             if m is None:
-                return [SendText("no match", target=Target(kind="bot", name="test_bot"))]
+                return [send_text("no match", target=Target(kind="bot", name="test_bot"))]
             sent.append(m.group(1))
-            return [SendText(f"hi {m.group(1)}", target=Target(kind="bot", name="test_bot"))]
+            return [send_text(f"hi {m.group(1)}", target=Target(kind="bot", name="test_bot"))]
 
         app = App()
         src = StubSource("test_bot")
@@ -318,7 +318,7 @@ class TestIntentDispatch:
 
 
 class TestEventBusAndTrace:
-    """D1 EventBus + D5 TraceStore 集成测试。."""
+    """D1 EventBus + D5 TraceStore 集成测试."""
 
     @staticmethod
     async def test_intent_raised_event_published() -> None:
@@ -338,13 +338,13 @@ class TestEventBusAndTrace:
             send_to=[Target(kind="bot", name="test_bot")],
             name="evt",
         )
-        async def fn(env: Envelope, send: Any) -> list[SendText]:
+        async def fn(env: Envelope, send: Any) -> list[send_text]:
             del send
             await asyncio.sleep(0)
             m = env.match
             if m is None:
-                return [SendText("no match", target=Target(kind="bot", name="test_bot"))]
-            return [SendText(m.group(1), target=Target(kind="bot", name="test_bot"))]
+                return [send_text("no match", target=Target(kind="bot", name="test_bot"))]
+            return [send_text(m.group(1), target=Target(kind="bot", name="test_bot"))]
 
         app = App()
         src = StubSource("test_bot")
@@ -409,14 +409,14 @@ class TestEventBusAndTrace:
             send_to=[Target(kind="bot", name="test_bot")],
             name="trace_test",
         )
-        async def fn(env: Envelope, send: Any) -> list[SendText]:
+        async def fn(env: Envelope, send: Any) -> list[send_text]:
             del send
             await asyncio.sleep(0)
             m = env.match
             if m is None:
-                return [SendText("no match", target=Target(kind="bot", name="test_bot"))]
+                return [send_text("no match", target=Target(kind="bot", name="test_bot"))]
             sent.append(m.group(1))
-            return [SendText(m.group(1), target=Target(kind="bot", name="test_bot"))]
+            return [send_text(m.group(1), target=Target(kind="bot", name="test_bot"))]
 
         app = App(use_otel_trace=False)
         # 改 trace root 到 tmp_path

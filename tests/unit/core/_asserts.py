@@ -1,9 +1,8 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Assertion helpers shared by ``tests/unit/core`` test modules.
+"""``tests/unit/core`` 测试模块共用的断言辅助函数。
 
-These helpers replace bare ``assert`` statements so tests satisfy Ruff's
-``S101`` rule while still providing richer failure diagnostics than the
-built-in ``assert`` keyword.
+这些辅助函数取代裸露的 ``assert`` 语句，让测试既能满足 Ruff 的
+``S101`` 规则，又能提供比内置 ``assert`` 更丰富的失败诊断信息。
 """
 
 from __future__ import annotations
@@ -16,210 +15,210 @@ if TYPE_CHECKING:
 
 
 def _fail(message: str) -> NoReturn:
-    """Format and raise the assertion failure.
+    """格式化并抛出断言失败。
 
-    Args:
-        message: Diagnostic surfaced to the test runner.
+    参数:
+        message: 暴露给测试运行器的诊断信息。
 
-    Raises:
-        AssertionError: Always raised with ``message``.
+    抛出:
+        AssertionError: 始终以 ``message`` 作为内容抛出。
     """
     raise AssertionError(message)
 
 
 def expect_equal(actual: object, expected: object, label: str = "") -> None:
-    """Check that ``actual == expected``.
+    """检查 ``actual == expected``。
 
-    Args:
-        actual: Value produced by the unit under test.
-        expected: Reference value the test asserts.
-        label: Optional human-readable label for the assertion.
+    参数:
+        actual: 被测单元产生的值。
+        expected: 测试断言所使用的参考值。
+        label: 可读性更好的人类可读标签。
     """
     if actual != expected:
-        prefix = label or "values differ"
+        prefix = label or "值不相等"
         _fail(f"{prefix}: actual={actual!r} expected={expected!r}")
 
 
 def expect_not_equal(actual: object, unexpected: object, label: str = "") -> None:
-    """Check that ``actual != unexpected``.
+    """检查 ``actual != unexpected``。
 
-    Args:
-        actual: Value produced by the unit under test.
-        unexpected: Value the result must not equal.
-        label: Optional human-readable label for the assertion.
+    参数:
+        actual: 被测单元产生的值。
+        unexpected: 结果不允许等于的值。
+        label: 可读性更好的人类可读标签。
     """
     if actual == unexpected:
-        prefix = label or "values unexpectedly equal"
+        prefix = label or "意外地相等"
         _fail(f"{prefix}: actual={actual!r}")
 
 
 def expect_true(condition: object, label: str) -> None:
-    """Check that ``condition`` is truthy.
+    """检查 ``condition`` 为真值（truthy）。
 
-    Args:
-        condition: Predicate that must hold for the test to pass.
-        label: Diagnostic surfaced when ``condition`` is falsy.
+    参数:
+        condition: 测试通过所必须成立的谓词。
+        label: ``condition`` 为假值时暴露的诊断信息。
     """
     if not condition:
         _fail(label)
 
 
 def expect_false(condition: object, label: str) -> None:
-    """Check that ``condition`` is falsy.
+    """检查 ``condition`` 为假值（falsy）。
 
-    Args:
-        condition: Predicate that must be falsy.
-        label: Diagnostic surfaced when ``condition`` is truthy.
+    参数:
+        condition: 必须为假值的谓词。
+        label: ``condition`` 为真值时暴露的诊断信息。
     """
     if condition:
         _fail(label)
 
 
 def expect_is(actual: object, expected: object, label: str = "") -> None:
-    """Check identity equality (``actual is expected``).
+    """检查身份相等（``actual is expected``）。
 
-    Args:
-        actual: Value produced by the unit under test.
-        expected: Reference object the result must point to.
-        label: Optional human-readable label for the assertion.
+    参数:
+        actual: 被测单元产生的值。
+        expected: 结果必须指向的参考对象。
+        label: 可读性更好的人类可读标签。
     """
     if actual is not expected:
-        prefix = label or "identity mismatch"
+        prefix = label or "身份不匹配"
         _fail(f"{prefix}: actual={actual!r} expected={expected!r}")
 
 
 def expect_is_not(actual: object, other: object, label: str = "") -> None:
-    """Check that ``actual is not other``.
+    """检查 ``actual is not other``。
 
-    Args:
-        actual: Value produced by the unit under test.
-        other: Object the result must not be identical to.
-        label: Optional human-readable label for the assertion.
+    参数:
+        actual: 被测单元产生的值。
+        other: 结果不允许与之恒等的对象。
+        label: 可读性更好的人类可读标签。
     """
     if actual is other:
-        prefix = label or "identity unexpectedly equal"
+        prefix = label or "意外地身份相等"
         _fail(f"{prefix}: actual={actual!r}")
 
 
 def expect_none(value: object, label: str = "") -> None:
-    """Check that ``value`` is ``None``.
+    """检查 ``value`` 为 ``None``。
 
-    Args:
-        value: Value to test.
-        label: Optional human-readable label for the assertion.
+    参数:
+        value: 待测的值。
+        label: 可读性更好的人类可读标签。
     """
     if value is not None:
-        prefix = label or "expected None"
+        prefix = label or "期望为 None"
         _fail(f"{prefix}: actual={value!r}")
 
 
 def expect_not_none(value: object, label: str = "") -> None:
-    """Check that ``value`` is not ``None``.
+    """检查 ``value`` 不为 ``None``。
 
-    Args:
-        value: Value to test.
-        label: Optional human-readable label for the assertion.
+    参数:
+        value: 待测的值。
+        label: 可读性更好的人类可读标签。
     """
     if value is None:
-        prefix = label or "expected non-None value"
+        prefix = label or "期望为非 None 的值"
         _fail(prefix)
 
 
 def expect_in(needle: object, haystack: Iterable[object], label: str = "") -> None:
-    """Check that ``needle`` is a member of ``haystack``.
+    """检查 ``needle`` 是 ``haystack`` 的成员。
 
-    Args:
-        needle: Element the test expects to find.
-        haystack: Iterable that should contain ``needle``.
-        label: Optional human-readable label for the assertion.
+    参数:
+        needle: 测试期望找到的元素。
+        haystack: 应该包含 ``needle`` 的可迭代对象。
+        label: 可读性更好的人类可读标签。
     """
     if needle not in haystack:
-        prefix = label or "value not in haystack"
+        prefix = label or "值不在容器中"
         _fail(f"{prefix}: needle={needle!r}")
 
 
 def expect_not_in(needle: object, haystack: Iterable[object], label: str = "") -> None:
-    """Check that ``needle`` is **not** a member of ``haystack``.
+    """检查 ``needle`` **不是** ``haystack`` 的成员。
 
-    Args:
-        needle: Element the test expects to be absent.
-        haystack: Iterable that should not contain ``needle``.
-        label: Optional human-readable label for the assertion.
+    参数:
+        needle: 测试期望不存在的元素。
+        haystack: 不应该包含 ``needle`` 的可迭代对象。
+        label: 可读性更好的人类可读标签。
     """
     if needle in haystack:
-        prefix = label or "value unexpectedly in haystack"
+        prefix = label or "值意外地出现在容器中"
         _fail(f"{prefix}: needle={needle!r}")
 
 
 def expect_len(container: object, expected: int, label: str = "") -> None:
-    """Check that ``len(container) == expected``.
+    """检查 ``len(container) == expected``。
 
-    Args:
-        container: Sized object to measure.
-        expected: Expected size.
-        label: Optional human-readable label for the assertion.
+    参数:
+        container: 支持 ``len()`` 的对象。
+        expected: 期望的长度。
+        label: 可读性更好的人类可读标签。
     """
-    expect_equal(len(container), expected, label or "length mismatch")  # type: ignore[arg-type]
+    expect_equal(len(container), expected, label or "长度不匹配")  # type: ignore[arg-type]
 
 
 def expect_gt(actual: float, threshold: float, label: str) -> None:
-    """Check that ``actual > threshold``.
+    """检查 ``actual > threshold``。
 
-    Args:
-        actual: Numeric value to test.
-        threshold: Lower bound (exclusive).
-        label: Diagnostic surfaced when the predicate fails.
+    参数:
+        actual: 待测的数值。
+        threshold: 下界（不含）。
+        label: 谓词失败时暴露的诊断信息。
     """
     if not actual > threshold:
         _fail(label)
 
 
 def expect_lt(actual: float, threshold: float, label: str) -> None:
-    """Check that ``actual < threshold``.
+    """检查 ``actual < threshold``。
 
-    Args:
-        actual: Numeric value to test.
-        threshold: Upper bound (exclusive).
-        label: Diagnostic surfaced when the predicate fails.
+    参数:
+        actual: 待测的数值。
+        threshold: 上界（不含）。
+        label: 谓词失败时暴露的诊断信息。
     """
     if not actual < threshold:
         _fail(label)
 
 
 def expect_ge(actual: float, threshold: float, label: str) -> None:
-    """Check that ``actual >= threshold``.
+    """检查 ``actual >= threshold``。
 
-    Args:
-        actual: Numeric value to test.
-        threshold: Lower bound (inclusive).
-        label: Diagnostic surfaced when the predicate fails.
+    参数:
+        actual: 待测的数值。
+        threshold: 下界（含）。
+        label: 谓词失败时暴露的诊断信息。
     """
     if not actual >= threshold:
         _fail(label)
 
 
 def expect_le(actual: float, threshold: float, label: str) -> None:
-    """Check that ``actual <= threshold``.
+    """检查 ``actual <= threshold``。
 
-    Args:
-        actual: Numeric value to test.
-        threshold: Upper bound (inclusive).
-        label: Diagnostic surfaced when the predicate fails.
+    参数:
+        actual: 待测的数值。
+        threshold: 上界（含）。
+        label: 谓词失败时暴露的诊断信息。
     """
     if not actual <= threshold:
         _fail(label)
 
 
 def expect_contains(haystack: str, needle: str, label: str = "") -> None:
-    """Check that ``needle`` is a substring of ``haystack``.
+    """检查 ``needle`` 是 ``haystack`` 的子串。
 
-    Args:
-        haystack: String to inspect.
-        needle: Substring that must appear in ``haystack``.
-        label: Optional human-readable label for the assertion.
+    参数:
+        haystack: 待检查的字符串。
+        needle: 必须出现在 ``haystack`` 中的子串。
+        label: 可读性更好的人类可读标签。
     """
     if needle not in haystack:
-        prefix = label or "substring missing"
+        prefix = label or "缺少子串"
         _fail(f"{prefix}: needle={needle!r}")
 
 
@@ -229,76 +228,76 @@ def expect_raises(
     *args: Any,
     label: str = "",
 ) -> None:
-    """Check that invoking ``func(*args)`` raises ``exc_type``.
+    """检查调用 ``func(*args)`` 会抛出 ``exc_type``。
 
-    Args:
-        exc_type: Exception class that must be raised.
-        func: Callable or context manager to exercise.
-        *args: Positional arguments forwarded to ``func``.
-        label: Optional human-readable label for the assertion.
+    参数:
+        exc_type: 必须被抛出的异常类型。
+        func: 可调用对象或上下文管理器。
+        *args: 转发给 ``func`` 的位置参数。
+        label: 可读性更好的人类可读标签。
     """
-    label_prefix = label or "wrong exception raised"
+    label_prefix = label or "抛出了错误的异常"
     try:
         result = func(*args)
     except exc_type:
         return
     if isinstance(result, BaseException):
-        _fail(f"{label_prefix}: got {type(result).__name__}")
+        _fail(f"{label_prefix}: 实际抛出 {type(result).__name__}")
     _fail(label_prefix)
 
 
 def expect_subset(superset: Mapping[Any, object], subset: Mapping[Any, object]) -> None:
-    """Check that ``subset`` is a subset of ``superset`` (key/value match).
+    """检查 ``subset`` 是 ``superset`` 的子集（键与值都匹配）。
 
-    Args:
-        superset: Mapping that should contain all ``subset`` items.
-        subset: Items that must be present in ``superset`` with equal values.
+    参数:
+        superset: 应该包含 ``subset`` 中全部条目的映射。
+        subset: 必须以相同的值出现在 ``superset`` 中的条目。
     """
     for key, expected in subset.items():
         if key not in superset:
-            _fail(f"missing key {key!r}")
-        expect_equal(superset[key], expected, f"value for key {key!r}")
+            _fail(f"缺少键 {key!r}")
+        expect_equal(superset[key], expected, f"键 {key!r} 对应的值")
 
 
 def expect_isinstance(value: object, types: type | tuple[type, ...], label: str = "") -> None:
-    """Check that ``value`` is an instance of ``types``.
+    """检查 ``value`` 是 ``types`` 的实例。
 
-    Args:
-        value: Object to type-check.
-        types: Type or tuple of acceptable types.
-        label: Optional human-readable label for the assertion.
+    参数:
+        value: 待检查类型的对象。
+        types: 允许的类型或类型元组。
+        label: 可读性更好的人类可读标签。
     """
     if not isinstance(value, types):
-        prefix = label or "type mismatch"
-        _fail(f"{prefix}: actual type={type(value).__name__}")
+        prefix = label or "类型不匹配"
+        _fail(f"{prefix}: 实际类型={type(value).__name__}")
 
 
 def expect_approx(actual: float, expected: float, abs_tol: float = 1e-9, label: str = "") -> None:
-    """Check that ``actual`` is within ``abs_tol`` of ``expected``.
+    """检查 ``actual`` 与 ``expected`` 的差值不超过 ``abs_tol``。
 
-    Args:
-        actual: Numeric value to test.
-        expected: Reference value.
-        abs_tol: Absolute tolerance for the comparison.
-        label: Optional human-readable label for the assertion.
+    参数:
+        actual: 待测的数值。
+        expected: 参考值。
+        abs_tol: 比较所用的绝对容差。
+        label: 可读性更好的人类可读标签。
     """
     if abs(actual - expected) > abs_tol:
-        prefix = label or "values not approximately equal"
+        prefix = label or "值未近似相等"
         _fail(f"{prefix}: actual={actual!r} expected={expected!r} abs_tol={abs_tol}")
 
 
 def expect_all_in(items: Iterable[object], container: Iterable[object], label: str = "") -> None:
-    """Check that every element of ``items`` is a member of ``container``.
+    """检查 ``items`` 中的每个元素都属于 ``container``。
 
-    Args:
-        items: Elements that must all appear in ``container``.
-        container: Iterable that should hold every element.
-        label: Optional human-readable label for the assertion.
+    参数:
+        items: 必须全部出现在 ``container`` 中的元素。
+        container: 应该包含每一个元素的可迭代对象。
+        label: 可读性更好的人类可读标签。
     """
     members = list(container)
     for item in items:
         if item not in members:
-            prefix = label or "missing element"
+            prefix = label or "缺少元素"
             _fail(f"{prefix}: item={item!r}")
 
 
@@ -307,11 +306,11 @@ def expect_seq_equal(
     expected: Sequence[object],
     label: str = "",
 ) -> None:
-    """Check that two sequences have equal length and equal elements.
+    """检查两个序列长度相等且对应元素相等。
 
-    Args:
-        actual: Sequence produced by the unit under test.
-        expected: Reference sequence.
-        label: Optional human-readable label for the assertion.
+    参数:
+        actual: 被测单元产生的序列。
+        expected: 参考序列。
+        label: 可读性更好的人类可读标签。
     """
-    expect_equal(list(actual), list(expected), label or "sequence mismatch")
+    expect_equal(list(actual), list(expected), label or "序列不匹配")

@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""TickSource - 本地定时触发,产 Envelope 走 Router。.
+"""TickSource - 本地定时触发,产 Envelope 走 Router。
 
 每个 tick 触发一次,构造指定 type/text 的 Envelope(source.kind=TICK)。
 """
@@ -26,7 +26,7 @@ logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class TickSpec:
-    """单个 tick 声明。."""
+    """单个 tick 声明。"""
 
     id: str
     at: str  # "HH:MM"
@@ -35,10 +35,9 @@ class TickSpec:
     content: dict[str, Any] = field(default_factory=dict)
 
 
-class _TickSource(Source):
+class TickSource(Source):
     """按本地时间每日 HH:MM 触发一次。.
 
-    PR-9a:
     - ``use_anyio=True`` 时,sleep 用 anyio.sleep(可在 taskgroup 内被取消),
       同时精确"睡到下个 HH:MM"取代 20s 轮询。
     - ``use_anyio=False``(默认)保持原 20s 轮询,行为不变。
@@ -63,11 +62,7 @@ class _TickSource(Source):
         self._last_reset_date: str | None = None
 
     def add_tick(self, tick: TickSpec) -> None:
-        """添加一个 tick。.
-
-        Args:
-            tick: Tick 规范.
-        """
+        """添加一个 tick。"""
         self._ticks.append(tick)
 
     @override
@@ -77,7 +72,7 @@ class _TickSource(Source):
         self._task = asyncio.create_task(self._loop())
 
     async def _loop(self) -> None:
-        """主循环。."""
+        """主循环。"""
         while self._running:
             try:
                 await self._tick_once()
@@ -95,11 +90,7 @@ class _TickSource(Source):
                 await asyncio.sleep(self._DEFAULT_POLL_INTERVAL)
 
     def _seconds_until_next_tick(self) -> float:
-        """计算距离下一个 tick 的秒数。.
-
-        Returns:
-            距离下一个 tick.at(HH:MM) 的秒数,无 tick 时返回 60.0.
-        """
+        """计算距离下一个 tick 的秒数。"""
         if not self._ticks:
             return 60.0
         now = datetime.now(tz=UTC)
@@ -155,16 +146,8 @@ class _TickSource(Source):
             topic=topic_from_type(tick.env_type),
         )
 
-    # 测试用
     async def fire_now(self, tick: TickSpec) -> None:
-        """立即触发某个 tick(测试用)。.
-
-        Args:
-            tick: 要触发的 Tick.
-
-        Raises:
-            RuntimeError: 如果 TickSource 未启动.
-        """
+        """立即触发某个 tick(测试用)。"""
         if self._dispatch is None:
             msg = "TickSource not started"
             raise RuntimeError(msg)
@@ -181,9 +164,6 @@ class _TickSource(Source):
                 await self._task
             self._task = None
         self._dispatch = None
-
-
-TickSource = _TickSource
 
 
 __all__ = ["TickSource", "TickSpec"]

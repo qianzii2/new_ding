@@ -1,0 +1,332 @@
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""调度系统爬虫 — 10.238.1.245 运营平台数据抓取.
+
+使用 @CrawlerRegistry.register 注册到爬虫中心。
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.parse
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+import pandas as pd
+import requests
+
+from adapters.crawlers.base import (
+    BaseCrawler,
+    CrawlerRegistry,
+    IdentityConfig,
+)
+
+BASE_URL = "http://10.238.1.245"
+QUEUE_API = f"{BASE_URL}/yy/cmos-sdp/callInSkill/getSkillGroup"
+LOGIN_SKILL_API = f"{BASE_URL}/yy/cmos-sdp/agentOpera/getLoginSkillIds"
+TOUCH_API = f"{BASE_URL}/yy/cmos-sdp/reportForm/getDailyTouch"
+TOUCH_RECORD_API = f"{BASE_URL}/yy/cmos-sdp/reportForm/getTouchRecord"
+
+
+@dataclass
+class DispatchSession:
+    """调度系统会话信息."""
+
+    permission_sec_cert_session: str
+    agent_code: str
+    guid: str
+    sharding_id: str
+    tenant_id: str
+    user_id: str
+    login_skill_ids: str
+    fetched_at: str
+
+
+def _extract_session(page: Any) -> DispatchSession | None:
+    try:
+        session_storage = page.evaluate("() => sessionStorage")
+        local_storage = page.evaluate("() => localStorage")
+
+        soft_phone_info = json.loads(local_storage.get("softPhoneAuthInfo", "{}"))
+        session = session_storage.get("permissionSecCertSession", "")
+
+        if not session:
+            return None
+
+        return DispatchSession(
+            permission_sec_cert_session=session,
+            agent_code=soft_phone_info.get("agentCode", ""),
+            guid=soft_phone_info.get("guid", ""),
+            sharding_id=local_storage.get("shardingId", ""),
+            tenant_id=local_storage.get("tenantId", ""),
+            user_id=local_storage.get("userId", ""),
+            login_skill_ids="",
+            fetched_at=datetime.now().isoformat(),
+        )
+    except Exception:
+        return None
+
+
+def _build_headers(session: DispatchSession) -> dict[str, str]:
+    return {
+        "Host": "10.238.1.245",
+        "Connection": "keep-alive",
+        "Accept": "*/*",
+        "X-Requested-With": "XMLHttpRequest",
+        "Authorization": f"Bearer {session.permission_sec_cert_session}",
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"
+        ),
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "Origin": BASE_URL,
+        "Referer": (
+            f"{BASE_URL}/yy/qvsdp/html/cmos/scenedispatch/qydispatch/"
+            "controller/skilltargetmonitor/hotmonitor.html"
+        ),
+        "Accept-Encoding": "gzip, deflate",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6",
+    }
+
+
+def _form_encode(data: dict[str, Any]) -> str:
+    return "&".join(f"{k}={v}" for k, v in data.items())
+
+
+def fetch_queue_status(
+    session: DispatchSession,
+    skill_group_ids: list[str],
+) -> pd.DataFrame:
+    form = {
+        "jsessionId": session.permission_sec_cert_session,
+        "agentId": session.agent_code,
+        "guid": session.guid,
+        "tenantId": session.tenant_id,
+        "shardingId": session.sharding_id,
+        "vdnId": "7",
+        "userId": session.user_id,
+        "showSkillGroupz": urllib.parse.quote(
+            "[" + ",".join(skill_group_ids) + "]"
+        ),
+    }
+
+    resp = requests.post(
+        QUEUE_API,
+        headers=_build_headers(session),
+        data=_form_encode(form),
+        timeout=30,
+    )
+    resp.raise_for_status()
+
+    rsp_data = resp.json()
+    attch_list = rsp_data.get("RSP", {}).get("ATTCH", [])
+
+    rows = []
+    for wl in attch_list:
+        sq = wl.get("skillQueue", {})
+        rows.append(
+            {
+                "group_name": wl.get("groupName", ""),
+                "queue_size": sq.get("queueSize", 0),
+                "logged_on_agents": sq.get("loggedOnAgents", 0),
+                "talking": sq.get("talking", 0),
+                "answering": sq.get("answering", 0),
+                "avail_agents": sq.get("availAgents", 0),
+                "setbusy": sq.get("setbusy", 0),
+                "fetched_at": session.fetched_at,
+            }
+        )
+
+    return pd.DataFrame(rows)
+
+
+def fetch_daily_touch(
+    session: DispatchSession,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    rows: int = 200,
+) -> pd.DataFrame:
+    if start_time is None:
+        yesterday = datetime.now() - timedelta(days=1)
+        start_time = yesterday.replace(hour=22, minute=0, second=0, microsecond=0)
+
+    if end_time is None:
+        today = datetime.now()
+        end_time = today.replace(hour=8, minute=0, second=0, microsecond=0)
+        if today.hour < 8:
+            end_time = (today - timedelta(days=1)).replace(hour=8)
+
+    params = {
+        "startTime": start_time.strftime("%Y-%m-%d %H:%M:%S"),
+        "endTime": end_time.strftime("%Y-%m-%d %H:%M:%S"),
+        "rows": rows,
+        "page": 1,
+    }
+
+    resp = requests.get(
+        TOUCH_API,
+        headers=_build_headers(session),
+        params=params,
+        timeout=30,
+    )
+    resp.raise_for_status()
+
+    data = resp.json()
+    records = data.get("data", {}).get("records", [])
+
+    df = pd.DataFrame(records)
+    if not df.empty:
+        df["fetched_at"] = session.fetched_at
+    return df
+
+
+def fetch_touch_records(
+    session: DispatchSession,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    org_id_map: dict[str, str] | None = None,
+    pattern: str = "",
+    page: int = 1,
+    rows: int = 200,
+) -> pd.DataFrame:
+    form: dict[str, Any] = {
+        "page": page,
+        "rows": rows,
+    }
+    if start_time:
+        form["startTime"] = start_time.strftime("%Y-%m-%d %H:%M:%S")
+    if end_time:
+        form["endTime"] = end_time.strftime("%Y-%m-%d %H:%M:%S")
+    if org_id_map:
+        form["orgIdMap"] = json.dumps(org_id_map)
+    if pattern:
+        form["pattern"] = pattern
+
+    resp = requests.post(
+        TOUCH_RECORD_API,
+        headers=_build_headers(session),
+        data=_form_encode(form),
+        timeout=30,
+    )
+    resp.raise_for_status()
+
+    data = resp.json()
+    records = data.get("data", {}).get("records", [])
+
+    df = pd.DataFrame(records)
+    if not df.empty:
+        df["fetched_at"] = session.fetched_at
+    return df
+
+
+def fetch_login_skill_ids(session: DispatchSession) -> list[str]:
+    form = {
+        "agentId": session.agent_code,
+        "guid": session.guid,
+        "jsessionId": session.permission_sec_cert_session,
+    }
+
+    resp = requests.post(
+        LOGIN_SKILL_API,
+        headers=_build_headers(session),
+        data=_form_encode(form),
+        timeout=15,
+    )
+    resp.raise_for_status()
+
+    data = resp.json()
+    skill_ids = data.get("data", [])
+    return [str(sid) for sid in skill_ids]
+
+
+@CrawlerRegistry.register(
+    name="dispatch",
+    display_name="调度系统爬虫",
+    description="10.238.1.245 运营平台数据抓取",
+    tags=["erp", "内部系统", "排队监控"],
+)
+class DispatchCrawler(BaseCrawler):
+    """调度系统爬虫.
+
+    用法::
+
+        crawler = CrawlerRegistry.create("dispatch", identities=[...])
+        session = await crawler.ensure_session()
+        df = crawler.fetch_queue_status(["2410161517348874", ...])
+    """
+
+    name: str = "dispatch"
+
+    def __init__(
+        self,
+        identities: list[IdentityConfig] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(identities=identities, **kwargs)
+        self._sessions: dict[str, DispatchSession] = {}
+
+    async def ensure_session(self, identity: str | None = None) -> DispatchSession:
+        inst = await super().ensure_session(identity)
+        session = _extract_session(inst.page)
+        if session is None:
+            ident = identity or next(iter(self.identities))
+            raise RuntimeError(f"无法从 {ident} 提取会话信息，请确认已成功登录")
+        self._sessions[identity or ""] = session
+        return session
+
+    def get_session(self, identity: str | None = None) -> DispatchSession | None:
+        return self._sessions.get(identity or "")
+
+    def fetch_queue_status(
+        self, skill_group_ids: list[str], identity: str | None = None
+    ) -> pd.DataFrame:
+        session = self._sessions.get(identity or "")
+        if session is None:
+            raise RuntimeError("请先调用 ensure_session()")
+        return fetch_queue_status(session, skill_group_ids)
+
+    def fetch_daily_touch(
+        self,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        rows: int = 200,
+        identity: str | None = None,
+    ) -> pd.DataFrame:
+        session = self._sessions.get(identity or "")
+        if session is None:
+            raise RuntimeError("请先调用 ensure_session()")
+        return fetch_daily_touch(session, start_time, end_time, rows)
+
+    def fetch_touch_records(
+        self,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        org_id_map: dict[str, str] | None = None,
+        pattern: str = "",
+        page: int = 1,
+        rows: int = 200,
+        identity: str | None = None,
+    ) -> pd.DataFrame:
+        session = self._sessions.get(identity or "")
+        if session is None:
+            raise RuntimeError("请先调用 ensure_session()")
+        return fetch_touch_records(
+            session, start_time, end_time, org_id_map, pattern, page, rows
+        )
+
+    def fetch_login_skill_ids(self, identity: str | None = None) -> list[str]:
+        session = self._sessions.get(identity or "")
+        if session is None:
+            raise RuntimeError("请先调用 ensure_session()")
+        return fetch_login_skill_ids(session)
+
+
+__all__ = [
+    "DispatchCrawler",
+    "DispatchSession",
+    "fetch_daily_touch",
+    "fetch_login_skill_ids",
+    "fetch_queue_status",
+    "fetch_touch_records",
+]

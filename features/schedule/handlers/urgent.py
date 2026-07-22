@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from corepkg.contracts.envelope import Envelope, Target
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import Intent, send_text
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime.handler import handler
 
@@ -40,10 +40,10 @@ async def urgent(
         list[Intent]: 紧急广播消息.
     """
     if env.match is None:
-        return [SendText("紧急广播失败, 请稍后重试")]
+        return [send_text("紧急广播失败, 请稍后重试")]
     desc = env.match.group(1).strip()
     text = await schedule_usecase.urgent_broadcast(desc)
-    return [SendText(text)]
+    return [send_text(text)]
 
 
 __all__ = ["urgent"]

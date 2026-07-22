@@ -1,8 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""App 容器实现 - 由 ``app.__init__`` 重新导出。.
-
-被独立成一个模块以避免 ``__init__.py`` 含有非 re-export 语句(RUF067)。
-"""
+"""App 容器实现 - 由 ``app.__init__`` 重新导出。"""
 
 from __future__ import annotations
 
@@ -64,10 +61,7 @@ logger = get_logger(__name__)
 
 
 class _App:
-    """应用容器 - 编排 source + peer + handler + deps。.
-
-    阶段4:Container + EventBus + TraceStore 全部接入 dispatch 流程。
-    """
+    """应用容器 - 编排 source + peer + handler + deps。"""
 
     def __init__(
         self,
@@ -147,7 +141,7 @@ class _App:
                 guard=_DefaultRateLimiter(max_per_minute=rate_limit_max_per_minute),
             )
         if use_otel_trace:
-            # PR-18:显式在 App 构造期 bootstrap(传入 otlp_endpoint 时),
+            # 显式在 App 构造期 bootstrap(传入 otlp_endpoint 时),
             # 替代旧 OTelTracePillar 在 __init__ 里偷偷设全局 provider 的副作用。
             if otlp_endpoint is not None or os.environ.get("OTEL_CONSOLE_EXPORTER") == "1":
                 bootstrap_telemetry(
@@ -207,6 +201,21 @@ class _App:
         self.handlers.add(obj)
         return spec
 
+    def validate_configuration(self) -> None:
+        """在启动前验证所有 handler 依赖均已注册。"""
+        missing_by_handler = {
+            spec.name: [name for name in spec.deps if name not in self.deps]
+            for spec in self.handlers.specs()
+            if any(name not in self.deps for name in spec.deps)
+        }
+        if missing_by_handler:
+            details = "; ".join(
+                f"{handler_name}: {', '.join(names)}"
+                for handler_name, names in missing_by_handler.items()
+            )
+            msg = f"handler 依赖未注册: {details}"
+            raise ValueError(msg)
+
     def install_pillar(self, **kw: Any) -> None:
         """装入自定义 pillar(trace / guard / audit 等)。."""
         self.container.install(**kw)
@@ -215,7 +224,7 @@ class _App:
         """便捷 API — 注册 command handler。.
 
         调用:
-            app.install_command(CancelOrder, async def h(cmd): return [SendText("ok")])
+            app.install_command(CancelOrder, async def h(cmd): return [send_text("ok")])
         """
         if self._command_bus is None:
             self._command_bus = CommandBus()
@@ -266,19 +275,29 @@ class _App:
         )
 
     async def start(self) -> None:
-        # 启动健康监控
-        if self._health_monitor is not None:
-            await self._health_monitor.start()
-
-        for src in self.sources:
-            try:
-                await src.start(self.dispatch)
-            except Exception:
-                logger.exception(
-                    "source start failed | name=%s",
-                    getattr(src, "name", "?"),
-                )
-                raise
+        self.validate_configuration()
+        monitor_started = False
+        started_sources: list[Source] = []
+        try:
+            if self._health_monitor is not None:
+                await self._health_monitor.start()
+                monitor_started = True
+            for source in self.sources:
+                await source.start(self.dispatch)
+                started_sources.append(source)
+        except BaseException:
+            logger.exception("App 启动失败，回滚已启动资源")
+            for source in reversed(started_sources):
+                try:
+                    await source.stop()
+                except Exception:
+                    logger.exception(
+                        "source rollback failed | name=%s",
+                        getattr(source, "name", "?"),
+                    )
+            if monitor_started and self._health_monitor is not None:
+                await self._health_monitor.stop()
+            raise
 
     async def stop(self) -> None:
         # 停止健康监控
@@ -342,19 +361,31 @@ class _App:
             )
             return
 
-        # 0.5 幂等性检查(早于 trace,handler 不应重复执行)
-        if self.idempotency_cache is not None and env.id:
-            if self.idempotency_cache.is_seen(env.id):
-                logger.info("idempotency skip | env_id=%s", env.id)
+        idempotency_key = self._idempotency_key(env)
+        if self.idempotency_cache is not None and idempotency_key:
+            if not self.idempotency_cache.claim(idempotency_key):
+                logger.info("idempotency skip | key=%s", idempotency_key)
                 return
-            self.idempotency_cache.mark(env.id)
 
-        # 启动 trace
         tid = await self._begin_trace(env)
         try:
             await self._dispatch_with_trace(env, tid)
+        except BaseException:
+            if self.idempotency_cache is not None and idempotency_key:
+                self.idempotency_cache.release(idempotency_key)
+            raise
+        else:
+            if self.idempotency_cache is not None and idempotency_key:
+                self.idempotency_cache.complete(idempotency_key)
         finally:
             self._end_trace(tid)
+
+    @staticmethod
+    def _idempotency_key(env: Envelope) -> str:
+        """优先使用来源系统稳定消息 ID，缺失时回退到本地 Envelope ID。"""
+        if env.source is not None and env.source_msg_id:
+            return f"{env.source.kind}:{env.source.name}:{env.source_msg_id}"
+        return env.id
 
     async def _begin_trace(self, env: Envelope) -> str:
         """启动追踪并返回 trace_id.
@@ -399,7 +430,7 @@ class _App:
             result = await self._apply_intents_and_record(intents, tid, trace_impl)
 
             # 6. 发布 MessageDelivered 事件
-            self._emit_message_delivered_events(intents, result)
+            self._emit_message_delivered_events(result, tid)
 
             logger.debug(
                 "dispatch 结束 | type=%s | intents=%d | sent=%d | failed=%d",
@@ -463,23 +494,25 @@ class _App:
         """
         if self._command_bus is None:
             self._command_bus = CommandBus()
-        bus_intents: list[Intent] = []
-        for ri in intents:
-            if ri.kind != "raise_command":
+        executable: list[Intent] = []
+        for intent in intents:
+            if intent.kind != "raise_command":
+                executable.append(intent)
                 continue
-            cmd = ri.payload.get("command") if ri.payload else None
+            cmd = intent.payload.get("command") if intent.payload else None
             if cmd is None:
-                continue
+                msg = "raise_command Intent 缺少 command"
+                raise ValueError(msg)
             produced = await self._command_bus.dispatch(cmd)
             if produced:
-                bus_intents.extend(produced)
+                executable.extend(produced)
             self._emit(
                 CommandRaised(
                     command_kind=getattr(cmd, "kind", type(cmd).__name__),
                     trace_id=tid,
                 )
             )
-        return intents + bus_intents
+        return executable
 
     async def _apply_intents_and_record(
         self, intents: list[Intent], tid: str, trace_impl: Any
@@ -515,19 +548,21 @@ class _App:
         )
         return result
 
-    def _emit_message_delivered_events(self, intents: list[Intent], result: Any) -> None:
-        """发布 MessageDelivered 事件."""
-        for intent in intents:
+    def _emit_message_delivered_events(self, result: Any, tid: str) -> None:
+        """按逐 Intent 执行明细发布 MessageDelivered 事件。"""
+        for delivery in result.deliveries:
+            intent = delivery.intent
             if intent.target is None:
                 continue
-            ok = intent.target.name not in result.errors
             self._emit(
                 MessageDelivered(
                     target_kind=intent.target.kind,
                     target_name=intent.target.name,
                     intent_kind=intent.kind,
-                    success=ok,
-                    trace_id="",
+                    intent_id=intent.env_id,
+                    success=delivery.success,
+                    error=delivery.error,
+                    trace_id=tid,
                 )
             )
 

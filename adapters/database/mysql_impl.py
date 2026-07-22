@@ -1,0 +1,95 @@
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+"""MySQL 数据库实现（占位）.
+
+用法::
+
+    from adapters.database import MySqlClient
+
+    client = MySqlClient(
+        host="localhost",
+        port=3306,
+        user="root",
+        password="password",
+        database="test",
+    )
+    result = await client.query("SELECT * FROM users WHERE id = %s", (1,))
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from adapters.database.base import DbClient, DbResult
+
+try:
+    import aiomysql
+except ImportError:
+    aiomysql = None
+
+
+class MySqlClient(DbClient):
+    """MySQL 异步客户端.
+
+    需要安装: pip install aiomysql
+    """
+
+    def __init__(
+        self,
+        host: str,
+        user: str,
+        password: str,
+        database: str,
+        *,
+        port: int = 3306,
+        pool_size: int = 10,
+    ) -> None:
+        if aiomysql is None:
+            raise RuntimeError("MySqlClient 需要安装 aiomysql: pip install aiomysql")
+
+        self._host = host
+        self._port = port
+        self._user = user
+        self._password = password
+        self._database = database
+        self._pool_size = pool_size
+        self._pool: aiomysql.Pool | None = None
+
+    async def _ensure_pool(self) -> aiomysql.Pool:
+        """确保连接池已创建."""
+        if self._pool is None:
+            self._pool = await aiomysql.create_pool(
+                host=self._host,
+                port=self._port,
+                user=self._user,
+                password=self._password,
+                db=self._database,
+                minsize=1,
+                maxsize=self._pool_size,
+                autocommit=True,
+            )
+        return self._pool
+
+    async def query(self, sql: str, params: tuple[Any, ...] | None = None) -> DbResult:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            async with conn.cursor(aiomysql.DictCursor) as cur:
+                await cur.execute(sql, params)
+                rows = await cur.fetchall()
+                columns = [desc[0] for desc in cur.description] if cur.description else []
+                return DbResult(rows=list(rows), columns=columns)
+
+    async def execute(self, sql: str, params: tuple[Any, ...] | None = None) -> int:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(sql, params)
+                return cur.rowcount
+
+    async def close(self) -> None:
+        if self._pool:
+            self._pool.close()
+            await self._pool.wait_closed()
+            self._pool = None
+
+
+__all__ = ["MySqlClient"]

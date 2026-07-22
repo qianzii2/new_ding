@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""trace_id contextvar 测试。."""
+"""trace_id contextvar 测试."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from tests.unit.core.asserts import expect_equal
 
 
 class TestTraceContext:
-    """TraceContext 测试。."""
+    """TraceContext 测试."""
 
     @staticmethod
     def test_default_dash() -> None:

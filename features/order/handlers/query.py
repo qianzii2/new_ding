@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import Intent, send_text
 from features.shared import RegexRule, Target, handler, sender
 
 if TYPE_CHECKING:
@@ -37,11 +37,11 @@ async def order_query(
         list[Intent]: 订单状态消息.
     """
     if env.match is None:
-        return [SendText("查询失败, 请稍后重试")]
+        return [send_text("查询失败, 请稍后重试")]
     order_id = env.match.group(1)
     sender_name = sender(env)
     result = await order_usecase.query(order_id, sender_name)
-    return [SendText(result.content)]
+    return [send_text(result.content)]
 
 
 __all__ = ["order_query"]

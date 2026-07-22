@@ -1,12 +1,11 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Source 抽象 + StubSource (双能力: 生产 Envelope + 提供 Sink).
+"""Source 抽象 + StubSource.
 
 具体 Source 在 ``adapters.messaging`` 目录下实现.
 
-PR-9a 引入:
-- ``StubSource(use_anyio=False)`` (默认) 走 asyncio.Queue 路径 (原行为).
-- ``StubSource(use_anyio=True)`` 走 anyio.streams.memory.MemoryObjectStream,
-  保留 start/stop 接口的语义, 但底层用 struct-concurrency 原语.
+支持两种实现:
+- ``StubSource(use_anyio=False)`` (默认) 走 asyncio.Queue 路径.
+- ``StubSource(use_anyio=True)`` 走 anyio.streams.memory.MemoryObjectStream.
 """
 
 from __future__ import annotations
@@ -66,7 +65,7 @@ class _StubSource(Source):
     Args:
         name: source 名称.
         use_anyio: 是否使用 anyio stream 而不是 asyncio.Queue.
-        backpressure: backpressure 策略, 取值 block/drop/signal.
+        backpressure: backpressure 策略, 取值 block/drop/reject.
 
     Raises:
         ValueError: backpressure 取值非法.
@@ -101,7 +100,7 @@ class _StubSource(Source):
         self._default_sink: StubSink | None = None
         self._dispatch: DispatchFn | None = None
         self._running = False
-        # PR-10: backpressure 计数器 (测试断言用)
+        # backpressure 计数器 (测试断言用)
         self.dropped_count = 0
         self.signal_count = 0
 
@@ -199,19 +198,19 @@ class _StubSource(Source):
         self._dispatch = dispatch
         self._running = True
         if self._use_anyio:
-            # PR-10: 支持自定义 buffer_size (测试用小 buffer 触发 backpressure)
+            # 支持自定义 buffer_size (测试用小 buffer 触发 backpressure)
             buffer_size = getattr(self, "_buffer_size", 1024)
             self._send_stream, self._recv_stream = anyio.create_memory_object_stream[Envelope](
                 buffer_size
             )
-            # PR-9a 简单方式: spawn background task; PR-9b 才会换成 TaskGroup
+            # spawn background task
             self._consumer_task = asyncio.create_task(self._consume_anyio())
             return
         self._inbox = asyncio.Queue(maxsize=1024)
         self._consumer_task = asyncio.create_task(self._consume_asyncio())
 
     def set_buffer_size(self, size: int) -> None:
-        """PR-10: 测试用, 启动前设置 stream buffer size."""
+        """测试用, 启动前设置 stream buffer size."""
         self._buffer_size = size
 
     async def _consume_asyncio(self) -> None:

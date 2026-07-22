@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""回归测试:HandlerFailed 事件类型必须匹配(PR-11~17 集成守护)。.
+"""回归测试:HandlerFailed 事件类型必须匹配.
 
 HandlerFailed / IntentRaised / MessageDelivered 事件类现已移至 corepkg.runtime.events,
 matching.py 不再从 app 导入,彻底避免循环依赖。
@@ -18,7 +18,7 @@ import corepkg.runtime.sender as sender_module
 from app import App
 from corepkg.contracts.commands import CancelOrder
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
-from corepkg.contracts.intent import AuditLog, Intent, RaiseCommand
+from corepkg.contracts.intent import Intent, audit_log, raise_command
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime import matching
 from corepkg.runtime.events import HandlerFailed
@@ -87,7 +87,7 @@ class _TestHandlerFailedDispatch:
 
         async def cancel_handler(cmd: CancelOrder) -> list[Intent]:
             await asyncio.sleep(0)
-            return [AuditLog("order_cancelled", order_id=cmd.order_id)]
+            return [audit_log("order_cancelled", order_id=cmd.order_id)]
 
         app.install_command(CancelOrder, cancel_handler)
 
@@ -95,7 +95,7 @@ class _TestHandlerFailedDispatch:
         async def h(env: Envelope, send: Any) -> list[Intent]:
             del env, send
             await asyncio.sleep(0)
-            return [RaiseCommand(CancelOrder(order_id="O1"))]
+            return [raise_command(CancelOrder(order_id="O1"))]
 
         app.register_handler(h)
         env = Envelope(text="hi", source=SourceRef(kind=SourceKind.DINGTALK, name="bot"))
@@ -126,7 +126,7 @@ class _TestHandlerFailedDispatch:
 
         kinds = [i.kind for i in captured.get("intents", [])]
         expect_in("audit_log", kinds, f"audit_log 未汇入 apply_intents,kinds={kinds}")
-        expect_in("raise_command", kinds, f"raise_command 应保留在列表,kinds={kinds}")
+        expect_not_in("raise_command", kinds, f"raise_command 应在展开后被消费,kinds={kinds}")
 
     @staticmethod
     def test_matching_does_not_import_handler_failed_from_app() -> None:

@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""ErpServerSource + ErpClientSource 测试。."""
+"""ErpServerSource + ErpClientSource 测试."""
 
 from __future__ import annotations
 
@@ -155,7 +155,7 @@ class _TestErpServerSourceSmoke:
 
 
 class _TestErpClientSource:
-    """ErpClientSource 测试。."""
+    """ErpClientSource 测试."""
 
     @staticmethod
     async def test_local_name_used_as_source() -> None:

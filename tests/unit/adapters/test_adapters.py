@@ -54,11 +54,6 @@ def _make_bot(name: str = "order_bot") -> BotInstance:
 
 
 class _TestCorepkgNoSdkImports:
-    """PR-18:路径从旧 ``core/`` 改为 ``corepkg/``(历史目录已迁移)。.
-
-    旧实现扫描 ``<repo>/tests/core``,目录根本不存在,测试 vacuously 通过,
-    没有任何守护作用。改扫 ``<repo>/corepkg``,覆盖真正的核心代码。
-    """
 
     @staticmethod
     def _scan_corepkg() -> dict[str, list[str]]:

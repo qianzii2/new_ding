@@ -1,6 +1,6 @@
 # corepkg — 平台抽象层
 
-> **原则：不动代码。** 所有 PR 修改只进 `features/` / `app/`；`corepkg/` 在 PR-0 ~ PR-17 期间锁死，任何改动必须经由架构委员会 review。
+> **原则：不动代码。** 所有 PR 修改只进 `features/` / `app/`；`corepkg/` 任何改动必须经由架构委员会 review。
 
 ## 子模块
 
@@ -86,12 +86,3 @@ from corepkg import (
     TopicRegistry,
 )
 ```
-
-## 与旧目录的映射
-
-| 旧路径 | 新路径 |
-| --- | --- |
-| `core.envelope` | `corepkg.contracts.envelope` |
-| `core.pillar` | `corepkg.crosscutting.pillar` |
-| `core.orchestration` | `corepkg.orchestration` |
-| `core.logging` | `corepkg.runtime.logging` |

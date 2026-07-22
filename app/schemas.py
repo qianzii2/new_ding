@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Pydantic 配置 schema - PR-4 Schema-first 配置加载。.
+"""Pydantic 配置 schema - Schema-first 配置加载。
 
 启动期报错必须含字段路径(``peers.0.app_key: Field required``)。
 """
@@ -112,7 +112,7 @@ class DependencySpec(BaseModel):
     factory: str | None = None
 
 
-# ---------- Pillars(PR-4 仅实现 topic_router 节点示例) ----------
+# ---------- Pillars ----------
 
 
 class TopicRouterPillarConfig(BaseModel):
@@ -209,20 +209,25 @@ RuleSpec.model_rebuild()
 
 
 class AppConfig(BaseModel):
-    """Application configuration."""
+    """应用配置；未知字段在启动期直接拒绝。"""
 
     model_config = ConfigDict(extra="forbid")
     peers: list[PeerSpec] = Field(default_factory=list)
     sources: list[SourceSpec] = Field(default_factory=list)
-    handler_modules: list[str] = Field(default_factory=list)
+    handlers: list[str] = Field(default_factory=list)
     deps: list[DependencySpec] = Field(default_factory=list)
     pillars: PillarsConfig = Field(default_factory=PillarsConfig)
-    # Plugin manifest 路径列表(每个指向一个 JSON 文件)
     plugins: list[str] = Field(default_factory=list)
-    # 健康监控配置
     health_monitor: HealthMonitorConfigSpec = Field(
         default_factory=HealthMonitorConfigSpec,
     )
+
+
+class RootConfig(BaseModel):
+    """YAML 唯一根结构，避免根字段被静默忽略。"""
+
+    model_config = ConfigDict(extra="forbid")
+    app: AppConfig
 
 
 __all__ = [
@@ -238,6 +243,7 @@ __all__ = [
     "PeerSpec",
     "PillarsConfig",
     "RateLimitPillarConfig",
+    "RootConfig",
     "RuleSpec",
     "SourceSpec",
     "TickEntrySpec",

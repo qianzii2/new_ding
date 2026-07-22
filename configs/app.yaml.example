@@ -52,16 +52,16 @@ app:
           at: "18:00"
           env_type: oncall.today
 
-  # ---- Handler 模块 ----
-  # 通过 import 副作用触发 @handler 装饰器注册
-  handler_modules:
-    - features.order.handlers.query
-    - features.order.handlers.help
-    - features.order.handlers.issue
-    - features.order.handlers.submit
-    - features.schedule.handlers.urgent
-    - features.schedule.handlers.oncall
-    - features.schedule.handlers.swap
+  # ---- Handler 显式注册 ----
+  # 使用 module:object；也可仅写模块，但该模块必须显式导出非空 HANDLERS。
+  handlers:
+    - features.order.handlers.query:order_query
+    - features.order.handlers.help:order_help
+    - features.order.handlers.issue:order_issue
+    - features.order.handlers.submit:order_submit_handler
+    - features.schedule.handlers.urgent:urgent
+    - features.schedule.handlers.oncall:oncall_today
+    - features.schedule.handlers.swap:swap
 
   # ---- 依赖注入 ----
   # deps 直接给值(value)或工厂(factory 字符串 "package.module.fn")
@@ -71,32 +71,32 @@ app:
     - name: schedule_usecase
       factory: app.factories.make_schedule_usecase
 
-  # ---- Pillar 配置(PR-4 引入) ----
+  # ---- Pillar 配置 ----
   # topic_router:基于 SemanticTopic 的 handler 预筛
-  # rate_limit:PR-5 占位
+  # rate_limit:滑动窗口限流器
   pillars:
     topic_router:
       enabled: true
     rate_limit:
       max_per_minute: 30
 
-# ---- 健康监控配置（可选，默认关闭）----
-# 两节点互相 ping，φ > 阈值时重启对端
-# 对端也需要配置相同的 health_monitor，只是 self_node_id 和 peers 互换
-# 注意：必须同时在 YAML 中启用 AND App(use_health_monitor=True) 才生效
-health_monitor:
-  enabled: false                   # 需显式设置为 true 启用
-  self_node_id: "middleware"       # 本节点 ID（每个节点唯一）
-  health_port: 8081               # 本节点暴露的 /health 端口
-  phi_threshold: 8.0              # φ > 8 判定死亡（99.9999% 置信）
-  check_interval: 5.0             # 检查间隔（秒）
+  # ---- 健康监控配置（可选，默认关闭）----
+  # 两节点互相 ping，φ > 阈值时重启对端
+  # 对端也需要配置相同的 health_monitor，只是 self_node_id 和 peers 互换
+  # 注意：必须同时在 YAML 中启用 AND App(use_health_monitor=True) 才生效
+  health_monitor:
+    enabled: false                   # 需显式设置为 true 启用
+    self_node_id: "middleware"       # 本节点 ID（每个节点唯一）
+    health_port: 8081               # 本节点暴露的 /health 端口
+    phi_threshold: 8.0              # φ > 8 判定死亡（99.9999% 置信）
+    check_interval: 5.0             # 检查间隔（秒）
 
-  # 要监控的对端列表
-  # peers:
-  #   - name: erp_primary
-  #     host: "192.168.1.101"
-  #     health_port: 8080
-  #     restart_command: "ssh user@192.168.1.101 'systemctl restart erp-service'"
+    # 要监控的对端列表
+    # peers:
+    #   - name: erp_primary
+    #     host: "192.168.1.101"
+    #     health_port: 8080
+    #     restart_command: "ssh user@192.168.1.101 'systemctl restart erp-service'"
 
   # ---- Plugin 清单(可选,PR-17) ----
   # plugins 是 JSON manifest 文件路径列表
@@ -106,3 +106,88 @@ health_monitor:
   # trusted=true:执行 entry 指向的 register(app) 函数
   # plugins:
   #   - plugins/my_plugin.json
+
+  # ---- 爬虫配置 (多身份 Playwright + DuckDB 快照) ----
+  # 每个 identity = 1 个独立 Chromium 进程, localStorage/sessionStorage/cookie 完全隔离
+  crawlers:
+    playwright:
+      headless: false          # 开发时设为 false 看浏览器，生产改为 true
+      stealth: true
+      timeout: 30000
+      download_dir: "./downloads"  # 报表下载目录
+
+    # ---- 调度系统 (10.238.1.245) ----
+    # 需要先在 Playwright 中完成网页登录，再用 requests API 抓数据
+    dispatch:
+      base_url: "http://10.238.1.245"
+      identities:
+        - name: 调度
+          login_url: "http://10.238.1.245/cs/login.html"
+          username_selector: "#username"
+          password_selector: "#password"
+          submit_selector: "button[type=submit]"
+          username: "${DISPATCH_USER}"
+          password: "${DISPATCH_PASS}"
+          cookies_path: "./data/cookies/dispatch.json"
+          post_login_check_selector: "#softphone"
+          # 技能组 ID 配置 (从老项目 config/wait_list.json 获取)
+          skill_groups:
+            整体:
+              - "2410161517348874"
+              - "2410161524309611"
+              - "2410161529265688"
+              - "2410161531271491"
+              - "2410161533255028"
+              - "2410161535227142"
+            电发:
+              - "2410161543326710"
+              - "2410161543324206"
+              - "2410161543327273"
+              - "2410161543329097"
+              - "2410161543325956"
+
+    # ---- 运营平台 (10.238.0.247:4035) ----
+    # 自助服务平台报表下载，支持验证码 OCR
+    report:
+      base_url: "http://10.238.0.247:4035"
+      identities:
+        - name: 报表下载
+          login_url: "http://10.238.0.247:4035/cem/custom/system/user/login"
+          username_selector: "#userName"
+          password_selector: "[placeholder='密码']"
+          submit_selector: ".ant-btn-primary"
+          username: "${REPORT_USER}"
+          password: "${REPORT_PASS}"
+          cookies_path: "./data/cookies/report.json"
+          post_login_check_selector: ".ant-menu-title-content"
+      # 支持的报表清单 (display_name 必须与平台页面一致)
+      reports:
+        - key: "03客服代表工作量"
+          display_name: "03客服代表工作量"
+        - key: "客服代表接话量"
+          display_name: "客服代表接话量"
+        - key: "服水效能（含帮接）分员工汇总表"
+          display_name: "服水效能（含帮接）分员工汇总表"
+        - key: "热线呼入ivr"
+          display_name: "热线呼入ivr"
+        - key: "轮询未接起"
+          display_name: "轮询未接起"
+        - key: "份额数据表"
+          display_name: "份额数据表"
+        - key: "满意度统计表"
+          display_name: "满意度统计表"
+        - key: "自闭环工单"
+          display_name: "自闭环工单"
+        - key: "人工重复来电分省"
+          display_name: "人工重复来电分省"
+        - key: "河北直转客服代表接话量"
+          display_name: "客服代表接话量"
+        - key: "省分满意度"
+          display_name: "省分满意度"
+        - key: "重要客户"
+          display_name: "重要客户"
+
+  # ---- DuckDB 快照配置 ----
+  snapshots:
+    db_path: "./data/snapshots.db"   # DuckDB 数据库文件路径
+    retention_days: 30               # 快照保留天数

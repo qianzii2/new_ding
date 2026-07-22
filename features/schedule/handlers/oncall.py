@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from corepkg.contracts.intent import Intent, SendText
+from corepkg.contracts.intent import Intent, send_text
 from features.shared import RegexRule, Target, handler
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ async def oncall_today(
         list[Intent]: 今日值班信息.
     """
     text = await schedule_usecase.today_oncall()
-    return [SendText(text)]
+    return [send_text(text)]
 
 
 __all__ = ["oncall_today"]

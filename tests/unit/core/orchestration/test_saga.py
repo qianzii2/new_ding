@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Saga / Workflow / Step 单元测试 (PR-14)."""
+"""Saga / Workflow / Step 单元测试 ."""
 
 from __future__ import annotations
 

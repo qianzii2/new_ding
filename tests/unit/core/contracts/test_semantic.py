@@ -1,7 +1,6 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""core/semantic.py 测试。.
+"""core/semantic.py 测试.
 
-PR-1 范围:
 - SemanticTopic 数据契约
 - IntentAction / EventAction 命名空间常量
 - topic_from_type 映射(含未知 type 走 UNKNOWN)

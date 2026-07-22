@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""@workflow 装饰器(PR-14).
+"""@workflow 装饰器.
 
 业务侧写一个类,标注 steps:Saga 编排所需的若干 Step 对象(顺序由 __post_init__ 决定)。
 装饰器把类变成 Workflow 对象,提供 run(env) -> list[Intent] 入口,

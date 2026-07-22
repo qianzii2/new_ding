@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Step - Saga 单步状态机.
 
-PR-14:只搭脚手架,不强制业务使用。
+只搭脚手架,不强制业务使用。
 
 状态机:
     PENDING -> RUNNING -> DONE

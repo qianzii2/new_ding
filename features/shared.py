@@ -11,7 +11,7 @@
         # 常用类型 (避免每个 handler 重复 import)
         Envelope,
         Target,
-        SendText,
+        send_text,
         RegexRule,
         handler,
     )
@@ -20,7 +20,7 @@
 from __future__ import annotations
 
 from corepkg.contracts.envelope import Envelope, Target
-from corepkg.contracts.intent import SendText
+from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime.handler import handler
 
@@ -66,7 +66,7 @@ __all__ = [
     # 常用类型 (方便 handler 直接从此导入)
     "Envelope",
     "RegexRule",
-    "SendText",
+    "send_text",
     "Target",
     "handler",
     "parse_args",

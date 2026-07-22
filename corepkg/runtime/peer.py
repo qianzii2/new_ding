@@ -2,13 +2,13 @@
 """Peer 抽象 + Registry.
 
 SDK 实现 BotInstance / ErpInstance / DingtalkToken 全部住在 ``adapters.messaging``
-子包 (PR-3 起); 本模块只保留:
+子包; 本模块只保留:
 - ``Peer`` ABC (给 type signature 与 isinstance 用)
 - ``PeerRegistry``
 - 对 SDK 实现的 re-export, 保持 ``from corepkg.runtime.peer import BotInstance`` 等
   历史路径可用.
 
-platform 层不允许 import 钉钉 SDK; SDK 隔离是 PR-3 的核心收益.
+platform 层不允许 import 钉钉 SDK; SDK 隔离是核心收益.
 
 注: 为避免顶层 import 触发 adapters 依赖, SDK re-export 走 __getattr__ 延迟.
 """

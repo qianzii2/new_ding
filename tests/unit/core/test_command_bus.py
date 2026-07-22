@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""CommandBus + RaiseCommand 集成测试(PR-15)。."""
+"""CommandBus + RaiseCommand 集成测试."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from corepkg.contracts.commands import (
     SwapOnCall,
 )
 from corepkg.contracts.envelope import Envelope
-from corepkg.contracts.intent import AuditLog, Intent, RaiseCommand, SendText
+from corepkg.contracts.intent import Intent, audit_log, raise_command, send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.runtime.handler import handler as _handler
 from tests.unit.core.asserts import expect_equal, expect_in, expect_is, expect_true
@@ -69,7 +69,7 @@ class _TestCommandBusBasics:
 
         async def cancel_handler(cmd: CancelOrder) -> list[Intent]:
             await asyncio.sleep(0)
-            return [SendText(f"订单 {cmd.order_id} 已取消")]
+            return [send_text(f"订单 {cmd.order_id} 已取消")]
 
         bus.subscribe(CancelOrder, cancel_handler)
         intents = await bus.dispatch(CancelOrder(order_id="O1"))
@@ -97,14 +97,14 @@ class _TestRaiseCommandIntent:
     @staticmethod
     def test_raise_command_factory() -> None:
         cmd = CancelOrder(order_id="X")
-        i = RaiseCommand(cmd)
+        i = raise_command(cmd)
         expect_equal(i.kind, "raise_command", 'i.kind == "raise_command"')
         expect_is(i.payload["command"], cmd, 'i.payload["command"] is cmd')
 
     @staticmethod
     def test_raise_command_with_dataclass_payload() -> None:
         cmd = Command(kind="custom", trace_id="t1")
-        i = RaiseCommand(cmd)
+        i = raise_command(cmd)
         expect_equal(i.payload["command"].kind, "custom", 'i.payload["command"].kind == "custom"')
 
 
@@ -117,7 +117,7 @@ class _TestAppIntegration:
         async def handler(cmd: CancelOrder) -> list[Intent]:
             await asyncio.sleep(0)
             results.append(cmd)
-            return [AuditLog("order_cancelled", order_id=cmd.order_id)]
+            return [audit_log("order_cancelled", order_id=cmd.order_id)]
 
         app = App()
         app.install_command(CancelOrder, handler)
@@ -129,7 +129,7 @@ class _TestAppIntegration:
             del env, send
             await asyncio.sleep(0)
             # 业务 handler return RaiseCommand
-            return [RaiseCommand(CancelOrder(order_id="O99", reason="user"))]
+            return [raise_command(CancelOrder(order_id="O99", reason="user"))]
 
         app.register_handler(h)
 
@@ -140,7 +140,7 @@ class _TestAppIntegration:
 
 
 class _TestCommandRaisedEvent:
-    """raise_command 触发 EventBus.dispatch(CommandRaised(...))。."""
+    """raise_command 触发 EventBus.dispatch(CommandRaised(...))."""
 
     @pytest.mark.asyncio
     @staticmethod
@@ -161,7 +161,7 @@ class _TestCommandRaisedEvent:
         async def h(env: Envelope, send: Any) -> list[Intent]:
             del env, send
             await asyncio.sleep(0)
-            return [RaiseCommand(CancelOrder(order_id="O1"))]
+            return [raise_command(CancelOrder(order_id="O1"))]
 
         app.register_handler(h)
         await app.dispatch(Envelope(type="x", text="hi"))

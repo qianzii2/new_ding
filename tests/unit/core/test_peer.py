@@ -168,7 +168,7 @@ class _TestBotInstanceStop:
 
 
 class _TestBotInstanceMultiWindow:
-    """P0-1 验证:BotInstance 必须按 Target.window 选 webhook."""
+    """验证 BotInstance 必须按 Target.window 选 webhook."""
 
     @staticmethod
     async def test_default_window_used_when_unspecified() -> None:
@@ -329,7 +329,7 @@ class _TestErpInstance:
 
     @staticmethod
     async def test_message_type_override() -> None:
-        """P0-2 验证:send_text(message_type=...) 必须覆盖 default_message_type."""
+        """验证 send_text(message_type=...) 必须覆盖 default_message_type."""
         srv = _MiniServer()
         port = await srv.start()
         peer = ErpInstance(

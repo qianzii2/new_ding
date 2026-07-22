@@ -63,7 +63,7 @@ def _bot(name: str = "default") -> BotInstance:
 class _TestHandlerDecorator:
     @staticmethod
     def test_function_form() -> None:
-        @handler(rules=[KeywordRule("hi")], deps=["x"])
+        @handler(rules=[KeywordRule("hi")])
         def fn(_env: Envelope, _send: Any, *, x: Any) -> Any:
             return x
 
@@ -76,7 +76,7 @@ class _TestHandlerDecorator:
 
     @staticmethod
     def test_class_form() -> None:
-        @handler(rules=[KeywordRule("hi")], deps=["x"])
+        @handler(rules=[KeywordRule("hi")])
         class H:
             @staticmethod
             def handle(_env: Envelope, _send: Any, *, x: Any) -> Any:
@@ -139,7 +139,7 @@ class _TestCallHandler:
     async def test_kwonly_injection() -> None:
         captured: dict[str, Any] = {}
 
-        @handler(rules=[KeywordRule("hi")], deps=["a", "b"])
+        @handler(rules=[KeywordRule("hi")])
         def fn(_env: Envelope, _send: Any, *, a: Any, b: Any) -> None:
             captured["a"] = a
             captured["b"] = b
@@ -157,7 +157,7 @@ class _TestCallHandler:
 
     @staticmethod
     async def test_missing_dep_raises() -> None:
-        @handler(rules=[KeywordRule("hi")], deps=["x"])
+        @handler(rules=[KeywordRule("hi")])
         def fn(_env: Envelope, _send: Any, *, x: Any) -> None:
             pass
 
