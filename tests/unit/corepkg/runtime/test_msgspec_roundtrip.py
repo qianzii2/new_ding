@@ -36,7 +36,7 @@ from corepkg.contracts.intent import (
 )
 from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_type
 from corepkg.crosscutting.trace_store import DispatchTrace
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_in,
     expect_is,

@@ -20,7 +20,7 @@ from corepkg.contracts.envelope import Envelope
 from corepkg.contracts.intent import Intent, audit_log, raise_command, send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.runtime.handler import handler as _handler
-from tests.unit.core.asserts import expect_equal, expect_in, expect_is, expect_true
+from tests.unit.corepkg.asserts import expect_equal, expect_in, expect_is, expect_true
 
 
 class _TestCommandBase:

@@ -16,7 +16,7 @@ from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_t
 from corepkg.crosscutting import router as router_module
 from corepkg.crosscutting.router import IntentClassifier, RegexClassifier
 from corepkg.runtime.handler import handler
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_false,
     expect_is,

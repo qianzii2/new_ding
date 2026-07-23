@@ -85,7 +85,9 @@ class InMemoryIdempotencyCache:
 
     def _gc_locked(self) -> None:
         now = time.monotonic()
-        expired = [key for key, (_, timestamp) in self._entries.items() if now - timestamp > self._ttl]
+        expired = [
+            key for key, (_, timestamp) in self._entries.items() if now - timestamp > self._ttl
+        ]
         for key in expired:
             del self._entries[key]
 

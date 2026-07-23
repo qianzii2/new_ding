@@ -11,10 +11,13 @@ import importlib
 import os
 import re
 from pathlib import Path
-from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 import yaml
+from adapters.messaging.tick import TickSource, TickSpec
 from pydantic import ValidationError
 
 from adapters.messaging.dingtalk_bot import BotInstance
@@ -22,10 +25,10 @@ from adapters.messaging.dingtalk_stream import DingtalkStreamSource
 from adapters.messaging.erp_client import ErpClientSource
 from adapters.messaging.erp_server import ErpServerSource
 from adapters.messaging.erp_ws import ErpInstance
-from adapters.messaging.tick import TickSource, TickSpec
 from app import App
 from app.errors import ConfigLoadError
 from app.schemas import (
+    AppConfig,
     BotPeerSpec,
     DependencySpec,
     DingtalkSourceSpec,

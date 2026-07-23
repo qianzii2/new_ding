@@ -23,7 +23,7 @@ from corepkg.contracts.semantic import (
     topic_from_event,
     topic_from_type,
 )
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_is,
     expect_is_not,

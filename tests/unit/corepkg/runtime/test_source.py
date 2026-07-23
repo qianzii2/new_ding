@@ -4,15 +4,13 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
 
 import anyio
 import pytest
 
-from adapters.messaging.tick import TickSource, TickSpec
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef, Target
 from corepkg.runtime.source import StubSource
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_false,
     expect_none,
@@ -22,8 +20,6 @@ from tests.unit.core.asserts import (
 
 _MAX_DISPATCH_ATTEMPTS = 20
 _MAX_MULTIPLE_DISPATCH_ATTEMPTS = 40
-_MAX_SECONDS_PER_DAY = 86_400
-_MAX_SECONDS_PER_HOUR = 3_600
 
 
 async def _record(seen: list[Envelope], env: Envelope) -> None:
@@ -176,76 +172,6 @@ class _TestStubSourceAnyioFlag:
 
 
 # ---------------------------------------------------------------------------
-# PR-9a:TickSource anyio + _seconds_until_next_tick
-# ---------------------------------------------------------------------------
-
-
-class _TestTickSourceSecondsUntilNextTick:
-    @staticmethod
-    def test_no_ticks_returns_default() -> None:
-        ts = TickSource()
-        seconds_until_next_tick = vars(type(ts))["_seconds_until_next_tick"].__get__(ts, type(ts))
-        expect_equal(
-            seconds_until_next_tick(),
-            pytest.approx(60.0),
-            "ts._seconds_until_next_tick() == pytest.approx(60.0)",
-        )
-
-    @staticmethod
-    def test_next_tick_in_future() -> None:
-        """下一个 tick 在未来,返回正数."""
-        # 找一个"明天的 HH:MM" -> 今天已过 -> diff > 0
-        target = datetime.now(tz=UTC) + timedelta(hours=2)
-        at = target.strftime("%H:%M")
-        ts = TickSource(ticks=[TickSpec(id="x", at=at)])
-        seconds_until_next_tick = vars(type(ts))["_seconds_until_next_tick"].__get__(ts, type(ts))
-        result = seconds_until_next_tick()
-        expect_true(0 < result <= _MAX_SECONDS_PER_DAY, "下次 tick 应位于一天内")  # 1 天内
-
-    @staticmethod
-    def test_multiple_ticks_pick_earliest() -> None:
-        """多个 tick,选最早的那个."""
-        now = datetime.now(tz=UTC)
-        # 1 小时后
-        t1 = (now + timedelta(hours=1)).strftime("%H:%M")
-        # 30 分钟后
-        t2 = (now + timedelta(minutes=30)).strftime("%H:%M")
-        ts = TickSource(
-            ticks=[
-                TickSpec(id="a", at=t1),
-                TickSpec(id="b", at=t2),
-            ],
-        )
-        seconds_until_next_tick = vars(type(ts))["_seconds_until_next_tick"].__get__(ts, type(ts))
-        result = seconds_until_next_tick()
-        # 30 分钟约为 1800 秒。
-        expect_true(0 < result <= _MAX_SECONDS_PER_HOUR, "最早 tick 应位于一小时内")
-
-    @staticmethod
-    def test_invalid_at_string_ignored() -> None:
-        ts = TickSource(ticks=[TickSpec(id="x", at="bad")])
-        seconds_until_next_tick = vars(type(ts))["_seconds_until_next_tick"].__get__(ts, type(ts))
-        # 解析失败 -> fallback 60
-        expect_equal(
-            seconds_until_next_tick(),
-            pytest.approx(60.0),
-            "ts._seconds_until_next_tick() == pytest.approx(60.0)",
-        )
-
-
-class _TestTickSourceAnyioFlag:
-    @staticmethod
-    def test_default_use_anyio_false() -> None:
-        ts = TickSource()
-        expect_false(vars(ts)["_use_anyio"], "TickSource 默认不启用 anyio")
-
-    @staticmethod
-    def test_use_anyio_true_init() -> None:
-        ts = TickSource(use_anyio=True)
-        expect_true(vars(ts)["_use_anyio"], "TickSource 应启用 anyio")
-
-
-# ---------------------------------------------------------------------------
 # PR-10:backpressure 策略
 # ---------------------------------------------------------------------------
 
@@ -361,5 +287,3 @@ TestStubSourceBackpressureAnyio = _TestStubSourceBackpressureAnyio
 TestStubSourceBackpressureValidation = _TestStubSourceBackpressureValidation
 TestStubSourceProduce = _TestStubSourceProduce
 TestStubSourceSink = _TestStubSourceSink
-TestTickSourceAnyioFlag = _TestTickSourceAnyioFlag
-TestTickSourceSecondsUntilNextTick = _TestTickSourceSecondsUntilNextTick

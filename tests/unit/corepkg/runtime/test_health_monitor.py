@@ -17,7 +17,7 @@ from corepkg.runtime.health_monitor import (
     PhiAccrualMonitor,
     create_health_monitor_from_config,
 )
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_false,
     expect_in,

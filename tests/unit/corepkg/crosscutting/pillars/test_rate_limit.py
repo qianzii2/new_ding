@@ -4,23 +4,11 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
 import yaml
-
-from tests.unit.core.asserts import (
-    expect_equal,
-    expect_false,
-    expect_none,
-    expect_not_none,
-    expect_true,
-)
-
-# BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
-pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
 
 from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
@@ -28,7 +16,13 @@ from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
 from corepkg.runtime.handler import handler
-from corepkg.runtime.peer import BotInstance
+from tests.unit.corepkg.asserts import (
+    expect_equal,
+    expect_false,
+    expect_none,
+    expect_not_none,
+    expect_true,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -45,15 +39,32 @@ def _env(sender: str | None = "alice") -> Envelope:
     )
 
 
-def _bot(name: str = "bot") -> BotInstance:
-    return BotInstance(
-        name=name,
-        app_key="k",
-        app_secret=uuid.uuid4().hex,
-        robot_code="r",
-        conversation_windows={"default": "x"},
-        webhooks={"default": "https://example.com/hook"},
-    )
+def _make_bot(name: str) -> Any:
+    """构造一个 MessageChannel 桩避免钉钉 SDK 依赖."""
+
+    class _Stub:
+        def __init__(self) -> None:
+            self.name = name
+
+        async def send_text(self, content: str, **_kw: Any) -> bool:
+            del content
+            await asyncio.sleep(0)
+            return True
+
+        async def send_image(self, _path: str, **_kw: Any) -> bool:
+            return True
+
+        async def send_file(self, _path: str, **_kw: Any) -> bool:
+            return True
+
+        async def stop(self) -> None:
+            return None
+
+    return _Stub()
+
+
+def _bot(name: str = "bot") -> Any:
+    return _make_bot(name)
 
 
 # ---------------------------------------------------------------------------
@@ -189,6 +200,13 @@ class _TestAppUseRateLimitFlag:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    not (
+        __import__("importlib").util.find_spec("alibabacloud_dingtalk") is not None
+        and __import__("importlib").util.find_spec("polars") is not None
+    ),
+    reason="需要 alibabacloud_dingtalk + polars 才能运行 from_yaml / dispatch 集成",
+)
 class _TestYamlRateLimit:
     @staticmethod
     def _write_yaml(tmp_path: Path, body: dict[str, Any]) -> Path:
@@ -245,6 +263,13 @@ class _TestYamlRateLimit:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    not (
+        __import__("importlib").util.find_spec("alibabacloud_dingtalk") is not None
+        and __import__("importlib").util.find_spec("polars") is not None
+    ),
+    reason="dispatch 集成需要 alibabacloud_dingtalk + polars 才能实例化 BotInstance 桩",
+)
 class _TestDispatchRateLimit:
     @staticmethod
     async def test_rejected_does_not_collect_intents() -> None:
@@ -286,17 +311,14 @@ class _TestDispatchRateLimit:
         app.peers.register(outbound)
         app.register_handler(h)
 
-        async def fake_send_text(
-            _self: BotInstance,
-            content: str,
-            **_kw: Any,
-        ) -> bool:
+        # 在 _make_bot 内部 fake send_text,这样任何一次 send 都被记录.
+        async def fake_send_text(self: Any, content: str, **_kw: Any) -> bool:
             del content
             await asyncio.sleep(0)
             send_calls[0] += 1
             return True
 
-        with patch.object(BotInstance, "send_text", fake_send_text):
+        with patch.object(type(bot), "send_text", fake_send_text):
             await app.dispatch(_env(sender="x"))
             await app.dispatch(_env(sender="x"))
 

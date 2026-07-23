@@ -15,10 +15,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import time
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import polars as pl
 
@@ -27,9 +27,6 @@ from adapters.crawlers.base import (
     CrawlerRegistry,
     IdentityConfig,
 )
-
-if TYPE_CHECKING:
-    from typing import Self
 
 PLATFORM_URL = "http://10.238.0.247:4035/cem/custom/system/user/login"
 
@@ -74,6 +71,7 @@ class ReportDownloader(BaseCrawler):
 
         # 直接使用
         from adapters.crawlers import ReportDownloader
+
         crawler = ReportDownloader(identities=[...])
         df = await crawler.download("03客服代表工作量", days_ago=1)
     """
@@ -328,9 +326,7 @@ class ReportDownloader(BaseCrawler):
         }
         return exclude_map.get(report_key, [])
 
-    async def _wait_for_download(
-        self, page: Any, expected_name: str, timeout: int = 400
-    ) -> Path:
+    async def _wait_for_download(self, page: Any, expected_name: str, timeout: int = 400) -> Path:
         """等待下载完成并返回文件路径."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:

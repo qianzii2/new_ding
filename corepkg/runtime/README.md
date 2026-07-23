@@ -38,6 +38,7 @@ Handler 是核心业务逻辑单元：
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime.handler import handler
 
+
 @handler(
     rules=[RegexRule(r"^/订单\s+(\S+)")],
     send_to=[Target(kind="bot", name="default")],

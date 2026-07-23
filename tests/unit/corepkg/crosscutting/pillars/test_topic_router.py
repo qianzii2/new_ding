@@ -4,10 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from typing import Any
-
-import pytest
 
 from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
@@ -23,7 +20,7 @@ from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar
 from corepkg.runtime.handler import handler
 from corepkg.runtime.matching import HandlerGroup
 from corepkg.runtime.peer import BotInstance, PeerRegistry
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_in,
     expect_none,
@@ -58,18 +55,11 @@ def _bot(name: str = "default") -> BotInstance:
     return BotInstance(
         name=name,
         app_key="k",
-        app_secret=uuid.uuid4().hex,
+        app_secret="s",
         robot_code="r",
         conversation_windows={"default": "open_id"},
         webhooks={"default": "https://example.com/hook"},
     )
-
-
-@pytest.fixture(autouse=True)
-def _clean_topic_registry() -> Any:
-    TopicRegistry.reset()
-    yield
-    TopicRegistry.reset()
 
 
 # ---------------------------------------------------------------------------

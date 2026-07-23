@@ -17,7 +17,7 @@ from corepkg.runtime.resilience import (
     RetryConfig,
     with_retry,
 )
-from tests.unit.core.asserts import expect_equal, expect_false, expect_true
+from tests.unit.corepkg.asserts import expect_equal, expect_false, expect_true
 
 # ============================================================
 # CircuitBreaker 测试

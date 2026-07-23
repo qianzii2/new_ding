@@ -1,19 +1,21 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""tests/unit/conftest - 给 unit 测试加 root path + 单元测试共用 fixture."""
+"""tests/unit/conftest - 单元测试共用 fixture."""
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
+from corepkg.contracts.semantic import TopicRegistry
 from corepkg.runtime.event import EventBus
 from corepkg.runtime.peer import PeerRegistry
 from corepkg.runtime.source import StubSink, StubSource
+
+
+@pytest.fixture(autouse=True)
+def _reset_topic_registry():
+    """每个测试后重置 TopicRegistry 全局单例,避免测试间污染."""
+    yield
+    TopicRegistry.reset()
 
 
 @pytest.fixture

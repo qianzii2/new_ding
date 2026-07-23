@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 from corepkg.contracts.envelope import Envelope
 from corepkg.contracts.rule import KeywordRule, TypeRule
 from corepkg.contracts.semantic import IntentAction, topic_from_event, topic_from_type
-from tests.unit.core.asserts import expect_equal, expect_not_none
+from tests.unit.corepkg.asserts import expect_equal, expect_not_none
 
 _TEXT = st.text(max_size=100)
 _NONEMPTY_TEXT = st.text(min_size=1, max_size=40).filter(str.strip)

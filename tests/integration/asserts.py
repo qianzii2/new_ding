@@ -96,7 +96,7 @@ def expect_not_in(needle: object, haystack: Iterable[object], label: str = "") -
 
 def expect_len(container: object, expected: int, label: str = "") -> None:
     """检查 ``len(container) == expected``。"""
-    expect_equal(len(container), expected, label or "长度不匹配")  
+    expect_equal(len(container), expected, label or "长度不匹配")
 
 
 def expect_gt(actual: float, threshold: float, label: str) -> None:
@@ -207,4 +207,4 @@ __all__ = [
     "expect_raises",
     "expect_true",
     "expect_truthy",
-]  
+]

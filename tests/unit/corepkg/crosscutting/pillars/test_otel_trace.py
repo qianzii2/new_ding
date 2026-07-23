@@ -4,12 +4,11 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from typing import Any
 
 import pytest
 
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_in,
     expect_none,
@@ -34,7 +33,6 @@ from corepkg.contracts.rule import KeywordRule
 from corepkg.contracts.semantic import IntentAction, topic_from_type
 from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
 from corepkg.runtime.handler import handler
-from corepkg.runtime.peer import BotInstance
 
 
 def _env(
@@ -223,6 +221,29 @@ class _TestAppUseOtelTraceFlag:
 # ---------------------------------------------------------------------------
 
 
+def _make_bot(name: str) -> Any:
+    """构造一个 MessageChannel 桩避免钉钉 SDK 依赖."""
+
+    class _Stub:
+        def __init__(self) -> None:
+            self.name = name
+
+        async def send_text(self, _content: str, **_kw: Any) -> bool:
+            await asyncio.sleep(0)
+            return True
+
+        async def send_image(self, _path: str, **_kw: Any) -> bool:
+            return True
+
+        async def send_file(self, _path: str, **_kw: Any) -> bool:
+            return True
+
+        async def stop(self) -> None:
+            return None
+
+    return _Stub()
+
+
 class _TestDispatchEmitsSpan:
     @staticmethod
     async def test_dispatch_emits_span(pillar_factory: Any) -> None:
@@ -243,14 +264,7 @@ class _TestDispatchEmitsSpan:
         # 用测试专用 pillar 替换默认 TraceStore
         app.container.install(trace=pillar)
 
-        bot = BotInstance(
-            name="outbound",
-            app_key="k",
-            app_secret=uuid.uuid4().hex,
-            robot_code="r",
-            conversation_windows={"default": "x"},
-            webhooks={"default": "https://example.com/hook"},
-        )
+        bot = _make_bot("outbound")
         app.peers.register(bot)
         app.register_handler(h)
 
@@ -269,14 +283,7 @@ class _TestDispatchEmitsSpan:
             await asyncio.sleep(0)
 
         app = App(use_otel_trace=False)
-        bot = BotInstance(
-            name="b",
-            app_key="k",
-            app_secret=uuid.uuid4().hex,
-            robot_code="r",
-            conversation_windows={"default": "x"},
-            webhooks={"default": "https://example.com/hook"},
-        )
+        bot = _make_bot("b")
         app.peers.register(bot)
         app.register_handler(h)
 

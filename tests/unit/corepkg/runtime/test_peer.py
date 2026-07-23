@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_false,
     expect_in,
@@ -18,9 +18,16 @@ from tests.unit.core.asserts import (
     expect_true,
 )
 
-# 这些测试需要真实钉钉 SDK 才能构造 BotInstance。
-# 没装 SDK 时整个模块 skip(避免 import error 阻塞 pytest 收集)。
-pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
+_HAS_SDK = (
+    __import__("importlib").util.find_spec("alibabacloud_dingtalk") is not None
+    and __import__("importlib").util.find_spec("aiohttp") is not None
+    and __import__("importlib").util.find_spec("polars") is not None
+)
+
+pytestmark = pytest.mark.skipif(
+    not _HAS_SDK,
+    reason="test_peer 需要 alibabacloud_dingtalk + aiohttp + polars 全部安装;当前缺包",
+)
 
 import contextlib
 

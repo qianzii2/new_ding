@@ -29,16 +29,14 @@ pytestmark = pytest.mark.contract
 
 
 class TestIntentKindLiteralSet:
-    EXPECTED = frozenset(
-        {
-            "send_text",
-            "send_image",
-            "send_file",
-            "audit_log",
-            "remember",
-            "raise_command",
-        }
-    )
+    EXPECTED = frozenset({
+        "send_text",
+        "send_image",
+        "send_file",
+        "audit_log",
+        "remember",
+        "raise_command",
+    })
 
     @staticmethod
     def test_intent_kind_literal_set_complete() -> None:

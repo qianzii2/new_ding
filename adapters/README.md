@@ -50,6 +50,7 @@ crawler = CrawlerRegistry.create("dispatch", identities=[...])
 ```python
 from adapters.crawlers import BaseCrawler, CrawlerRegistry, IdentityConfig
 
+
 @CrawlerRegistry.register(
     name="my_spider",
     display_name="我的爬虫",
@@ -61,6 +62,7 @@ class MyCrawler(BaseCrawler):
     async def _do_login(self, inst):
         # 自定义登录逻辑
         pass
+
 
 # 使用
 crawler = CrawlerRegistry.create("my_spider", identities=[...])
@@ -129,9 +131,9 @@ mysql_impl.py    MySQL 实现
 from adapters.database import MySqlClient
 
 client = MySqlClient(
-    host="localhost",
-    user="root",
-    password="password",
+    host="localhost",  # pragma: allowlist secret
+    user="root",  # pragma: allowlist secret
+    password="password",  # pragma: allowlist secret
     database="test",
 )
 result = await client.query("SELECT * FROM users WHERE id = %s", (1,))
@@ -159,8 +161,8 @@ from adapters.messaging import BotInstance
 
 bot = BotInstance(
     name="order_bot",
-    app_key="your_app_key",
-    app_secret="your_app_secret",
+    app_key="your_app_key",  # pragma: allowlist secret
+    app_secret="your_app_secret",  # pragma: allowlist secret
     robot_code="robot_code",
     conversation_windows={"default": "open_id"},
     webhooks={"default": "https://your.webhook/hook"},
@@ -202,10 +204,12 @@ tick.py          本地 HH:MM 定时触发器
 ```python
 from adapters.scheduler import TickSource, TickSpec
 
-source = TickSource(ticks=[
-    TickSpec(id="morning", at="08:00", env_type="job.morning"),
-    TickSpec(id="night", at="22:00", env_type="job.night"),
-])
+source = TickSource(
+    ticks=[
+        TickSpec(id="morning", at="08:00", env_type="job.morning"),
+        TickSpec(id="night", at="22:00", env_type="job.night"),
+    ]
+)
 ```
 
 ---

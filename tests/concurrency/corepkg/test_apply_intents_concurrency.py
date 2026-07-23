@@ -15,7 +15,9 @@ import pytest
 from corepkg.contracts.envelope import Target
 from corepkg.contracts.intent import Intent
 from corepkg.runtime.sender import apply_intents
-from tests.unit.core.asserts import expect_equal, expect_true
+from tests.unit.corepkg.asserts import expect_equal, expect_true
+
+pytestmark = pytest.mark.concurrency
 
 _MAX_CONCURRENT_ELAPSED = 0.12
 

@@ -63,14 +63,12 @@ def parse_args(env: Envelope) -> list[str]:
 
 
 __all__ = [
-    # 常用类型 (方便 handler 直接从此导入)
     "Envelope",
     "RegexRule",
-    "send_text",
     "Target",
     "handler",
     "parse_args",
-    # 工具函数
     "sender",
+    "send_text",
     "text",
 ]

@@ -52,7 +52,7 @@ class SnapshotStore:
 
     def save(
         self,
-        df: "pl.DataFrame",
+        df: pl.DataFrame,
         table_name: str,
         source: str,
         identity: str,
@@ -96,9 +96,7 @@ class SnapshotStore:
             _identity=pl.lit(meta.identity),
         ).clone()
 
-        con.execute(
-            f"CREATE TABLE IF NOT EXISTS snapshots (snapshot_name VARCHAR, meta JSON)"
-        )
+        con.execute("CREATE TABLE IF NOT EXISTS snapshots (snapshot_name VARCHAR, meta JSON)")
         con.execute(
             "INSERT INTO snapshots VALUES (?, ?)",
             [snapshot_name, json.dumps(asdict(meta))],
@@ -113,7 +111,7 @@ class SnapshotStore:
         table_name: str,
         source: str | None = None,
         limit: int | None = None,
-    ) -> tuple["pl.DataFrame", SnapshotMeta] | tuple[None, None]:
+    ) -> tuple[pl.DataFrame, SnapshotMeta] | tuple[None, None]:
         """加载最新快照.
 
         Args:
@@ -124,8 +122,6 @@ class SnapshotStore:
         Returns:
             (DataFrame, SnapshotMeta) 或 (None, None).
         """
-        import polars as pl
-
         con = self._ensure_con()
 
         pattern = f"{table_name}_%"
@@ -167,7 +163,7 @@ class SnapshotStore:
         start_iso: str,
         end_iso: str,
         source: str | None = None,
-    ) -> list[tuple["pl.DataFrame", SnapshotMeta]]:
+    ) -> list[tuple[pl.DataFrame, SnapshotMeta]]:
         """加载时间范围内的所有快照.
 
         Args:
@@ -179,8 +175,6 @@ class SnapshotStore:
         Returns:
             [(DataFrame, SnapshotMeta), ...].
         """
-        import polars as pl
-
         con = self._ensure_con()
 
         pattern = f"{table_name}_%"
@@ -245,10 +239,10 @@ class SnapshotStore:
             self._con.close()
             self._con = None
 
-    def __enter__(self) -> "SnapshotStore":
+    def __enter__(self) -> SnapshotStore:
         return self
 
-    def __exit__(self, *_: Any) -> None:
+    def __exit__(self, *_: object) -> None:
         self.close()
 
 

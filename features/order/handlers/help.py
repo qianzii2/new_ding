@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from features.shared import RegexRule, send_text, Target, handler, sender
+from features.shared import RegexRule, Target, handler, send_text, sender
 
 if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope

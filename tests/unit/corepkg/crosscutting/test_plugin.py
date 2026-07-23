@@ -15,7 +15,7 @@ import pytest
 from app.schemas import AppConfig
 from corepkg.crosscutting.plugin import PluginManifest, install_plugin, load_plugin
 from tests.unit.app.test_plugin_demo import handlers as demo_handlers
-from tests.unit.core.asserts import expect_equal, expect_false, expect_in, expect_true
+from tests.unit.corepkg.asserts import expect_equal, expect_false, expect_in, expect_true
 
 
 def _write_manifest(tmp: Path, data: dict) -> Path:

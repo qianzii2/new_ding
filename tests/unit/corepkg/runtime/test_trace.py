@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 
 from corepkg.runtime.trace import TraceContext, current_trace_id, reset_trace_id, set_trace_id
-from tests.unit.core.asserts import expect_equal
+from tests.unit.corepkg.asserts import expect_equal
 
 
 class TestTraceContext:

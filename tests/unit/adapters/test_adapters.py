@@ -54,7 +54,6 @@ def _make_bot(name: str = "order_bot") -> BotInstance:
 
 
 class _TestCorepkgNoSdkImports:
-
     @staticmethod
     def _scan_corepkg() -> dict[str, list[str]]:
         """扫描 corepkg 目录检查 SDK import.

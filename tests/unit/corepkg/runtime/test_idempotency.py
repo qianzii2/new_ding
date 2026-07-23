@@ -4,17 +4,10 @@
 from __future__ import annotations
 
 import asyncio
-import time
-import uuid
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-
-from tests.unit.core.asserts import expect_equal, expect_none, expect_true
-
-# BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
-pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
 
 from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
@@ -22,8 +15,8 @@ from corepkg.contracts.intent import Intent
 from corepkg.contracts.rule import KeywordRule
 from corepkg.runtime.handler import handler
 from corepkg.runtime.idempotency import InMemoryIdempotencyCache
-from corepkg.runtime.peer import BotInstance
 from corepkg.runtime.sender import apply_intents
+from tests.unit.corepkg.asserts import expect_equal, expect_none, expect_true
 
 
 def _make_intent(
@@ -71,7 +64,7 @@ class _TestInMemoryIdempotencyCache:
         def fake_time_fn() -> float:
             return fake_time[0]
 
-        monkeypatch.setattr(time, "time", fake_time_fn)
+        monkeypatch.setattr("corepkg.runtime.idempotency.time.monotonic", fake_time_fn)
         c = InMemoryIdempotencyCache(ttl_s=1)
         c.mark("k")
         expect_true(c.is_seen("k"), "c.is_seen('k')")
@@ -85,7 +78,7 @@ class _TestInMemoryIdempotencyCache:
         def fake_time_fn() -> float:
             return fake_time[0]
 
-        monkeypatch.setattr(time, "time", fake_time_fn)
+        monkeypatch.setattr("corepkg.runtime.idempotency.time.monotonic", fake_time_fn)
         c = InMemoryIdempotencyCache(max_size=3, ttl_s=3600)
         for i in range(5):
             c.mark(f"k{i}")
@@ -116,6 +109,30 @@ class _TestInMemoryIdempotencyCache:
 # ---------------------------------------------------------------------------
 # apply_intents 集成
 # ---------------------------------------------------------------------------
+
+
+def _make_bot(name: str) -> Any:
+    """构造一个 MessageChannel 桩,避免依赖钉钉 SDK."""
+
+    class _Stub:
+        def __init__(self) -> None:
+            self.name = name
+
+        async def send_text(self, content: str, **_kw: Any) -> bool:
+            del content
+            await asyncio.sleep(0)
+            return True
+
+        async def send_image(self, _p: str, **_kw: Any) -> bool:
+            return True
+
+        async def send_file(self, _p: str, **_kw: Any) -> bool:
+            return True
+
+        async def stop(self) -> None:
+            return None
+
+    return _Stub()
 
 
 class MockPeer:
@@ -228,22 +245,7 @@ class _TestDispatchIdempotency:
             call_count[0] += 1
             await send.text("hello")
 
-        bot = BotInstance(
-            name="outbound",
-            app_key="k",
-            app_secret=uuid.uuid4().hex,
-            robot_code="r",
-            conversation_windows={"default": "x"},
-            webhooks={"default": "https://example.com/hook"},
-        )
-        # mock send_text to ignore unexpected message_type kwarg
-
-        async def fake_send(content: str, **kw: Any) -> bool:
-            del content, kw
-            await asyncio.sleep(0)
-            return True
-
-        bot.send_text = fake_send
+        bot = _make_bot("outbound")
 
         app = App(use_idempotency=True)
         app.peers.register(bot)
@@ -278,14 +280,7 @@ class _TestDispatchIdempotency:
             call_count[0] += 1
             await send.text("hello")
 
-        bot = BotInstance(
-            name="outbound",
-            app_key="k",
-            app_secret=uuid.uuid4().hex,
-            robot_code="r",
-            conversation_windows={"default": "x"},
-            webhooks={"default": "https://example.com/hook"},
-        )
+        bot = _make_bot("outbound")
         bot.send_text = AsyncMock(return_value=True)
 
         app = App(use_idempotency=False)

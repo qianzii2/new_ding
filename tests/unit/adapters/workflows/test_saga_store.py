@@ -8,9 +8,9 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from adapters.workflows.protocol import SagaStore
 
 from adapters.workflows import MemorySagaStore, SqliteSagaStore
-from adapters.workflows.protocol import SagaStore
 from tests.unit.adapters.asserts import expect_equal, expect_is_none, expect_true
 
 

@@ -36,9 +36,9 @@ from corepkg.runtime import (
 from corepkg.runtime.peer import Peer, PeerRegistry
 
 __all__ = [
+    "HOP_LIMIT",
     "Envelope",
     "EventBus",
-    "HOP_LIMIT",
     "HandlerGroup",
     "HandlerSpec",
     "Intent",

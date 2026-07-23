@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Pydantic 配置 schema - Schema-first 配置加载。
+"""Pydantic 配置 schema - Schema-first 配置加载.
 
-启动期报错必须含字段路径(``peers.0.app_key: Field required``)。
+启动期报错必须含字段路径(``peers.0.app_key: Field required``).
 """
 
 from __future__ import annotations
@@ -224,7 +224,7 @@ class AppConfig(BaseModel):
 
 
 class RootConfig(BaseModel):
-    """YAML 唯一根结构，避免根字段被静默忽略。"""
+    """YAML 唯一根结构，避免根字段被静默忽略."""
 
     model_config = ConfigDict(extra="forbid")
     app: AppConfig

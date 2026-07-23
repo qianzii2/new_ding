@@ -16,7 +16,7 @@ pytestmark = pytest.mark.contract
 class _GoodClassifier:
     """满足 IntentClassifier 的最小实现."""
 
-    async def classify(self, env):  # noqa: ARG002 - type 演示
+    async def classify(self, env):  # ruff:ignore[unused-method-argument] - type 演示
         from corepkg.contracts.semantic import topic_from_type
 
         return topic_from_type("order.query"), 1.0
@@ -33,7 +33,7 @@ class _WrongSignatureClassifier:
     真正的签名检查交给 pyright/mypy。
     """
 
-    async def classify(self):  # noqa: D401
+    async def classify(self):
         return None, 0.0
 
 

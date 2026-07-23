@@ -22,14 +22,17 @@ Step 是 Saga 的基本执行单元：
 ```python
 from corepkg.orchestration.step import Step, StepStatus
 
+
 async def reserve_inventory(env, step):
     item_id = env.content.get("item_id")
     # 预留库存...
     return {"inventory_reserved": True}
 
+
 async def cancel_inventory(env, step):
     # 补偿：取消预留
     ...
+
 
 step = Step(
     name="reserve_inventory",
@@ -70,13 +73,16 @@ intents = await saga.run(env)
 ```python
 from corepkg.orchestration.workflow import workflow, Workflow
 
+
 @workflow(name="order_process")
 def order_workflow() -> Workflow:
-    return Workflow(steps=[
-        Step(name="validate", run=validate_order, compensate=noop),
-        Step(name="payment", run=process_payment, compensate=refund),
-        Step(name="fulfill", run=fulfill_order, compensate=cancel_fulfillment),
-    ])
+    return Workflow(
+        steps=[
+            Step(name="validate", run=validate_order, compensate=noop),
+            Step(name="payment", run=process_payment, compensate=refund),
+            Step(name="fulfill", run=fulfill_order, compensate=cancel_fulfillment),
+        ]
+    )
 ```
 
 ## 设计要点

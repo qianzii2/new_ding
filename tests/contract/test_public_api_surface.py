@@ -64,10 +64,8 @@ def _parse_import_line(line: str) -> list[str]:
         return []
     tail = m.group(1)
     # 去掉尾部括号再补齐
-    if tail.endswith(")"):
-        tail = tail[:-1]
-    if tail.startswith("("):
-        tail = tail[1:]
+    tail = tail.removesuffix(")")
+    tail = tail.removeprefix("(")
     out: list[str] = []
     for item in tail.split(","):
         item = item.strip()
@@ -130,4 +128,103 @@ class TestPublicAPISurface:
             )
 
 
-__all__ = ["TestPublicAPISurface"]
+class TestSubpackageAllResolves:
+    """corepkg 各子包的 __all__ 都应可真实解析,导入不抛异常."""
+
+    @staticmethod
+    @pytest.mark.parametrize(
+        "subpkg",
+        ["contracts", "runtime", "crosscutting", "orchestration"],
+    )
+    def test_subpackage_all_imports(subpkg: str) -> None:
+        import importlib
+
+        mod = importlib.import_module(f"corepkg.{subpkg}")
+        assert hasattr(mod, "__all__"), f"corepkg.{subpkg} 缺少 __all__"
+        missing: list[str] = []
+        for name in mod.__all__:
+            try:
+                getattr(mod, name)
+            except (ImportError, AttributeError) as exc:
+                missing.append(f"{name}: {exc}")
+        expect_true(
+            not missing,
+            f"corepkg.{subpkg}.__all__ 中存在不可解析符号: {missing}",
+        )
+
+    @staticmethod
+    def test_contracts_all_has_envelope_intent_rule_semantic() -> None:
+        """contracts 子包必须暴露核心数据类."""
+        from corepkg import contracts
+
+        for name in ("Envelope", "Intent", "SourceRef", "SourceKind", "MsgKind"):
+            expect_true(
+                hasattr(contracts, name),
+                f"corepkg.contracts 缺少 {name}",
+            )
+
+    @staticmethod
+    def test_runtime_all_has_eventbus_handler_peers() -> None:
+        """runtime 子包必须暴露 EventBus / handler 装饰器 / PeerRegistry."""
+        from corepkg import runtime
+
+        for name in ("EventBus", "HandlerGroup", "PeerRegistry"):
+            expect_true(
+                hasattr(runtime, name),
+                f"corepkg.runtime 缺少 {name}",
+            )
+
+    @staticmethod
+    def test_crosscutting_all_has_container_pillars() -> None:
+        from corepkg import crosscutting
+
+        for name in (
+            "Container",
+            "TracePillar",
+            "GuardPillar",
+            "AuditPillar",
+            "WorkflowPillar",
+        ):
+            expect_true(
+                hasattr(crosscutting, name),
+                f"corepkg.crosscutting 缺少 {name}",
+            )
+
+    @staticmethod
+    def test_orchestration_all_has_saga_workflow() -> None:
+        from corepkg import orchestration
+
+        for name in ("Saga", "Step", "Workflow", "SagaStatus", "StepStatus"):
+            expect_true(
+                hasattr(orchestration, name),
+                f"corepkg.orchestration 缺少 {name}",
+            )
+
+
+class TestAppSurface:
+    """app.__all__ 中的符号必须可解析,且不应在 ``import app`` 时触发适配器副作用."""
+
+    @staticmethod
+    def test_app_all_resolves() -> None:
+
+        import app
+
+        for name in app.__all__:
+            try:
+                getattr(app, name)
+            except (ImportError, AttributeError) as exc:
+                pytest.fail(f"app.__all__ 中 {name} 不可解析: {exc}")
+
+    @staticmethod
+    def test_app_getattr_bot_instance_lazy() -> None:
+        """``app.BotInstance`` 不应在 ``import app`` 时触发导入错误,仅在访问时加载。"""
+        import importlib
+
+        importlib.reload(__import__("app"))
+        # BotInstance 不在 __all__ 中,但 __getattr__ 应能解析
+        # 当 SDK 未安装时,直接访问会抛 ImportError,这是预期行为。
+        # 至少不应在模块导入阶段就抛 ImportError。
+        import app as app_module  # ruff:ignore[unused-import]
+
+
+__all__ = ["TestAppSurface", "TestPublicAPISurface", "TestSubpackageAllResolves"]

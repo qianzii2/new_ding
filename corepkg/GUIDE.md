@@ -109,13 +109,13 @@ corepkg/
 
 ```python
 from corepkg.contracts.rule import (
-    SourceRule,    # 按来源过滤（钉钉/ERP/Tick/内部）
-    MsgKindRule,   # 按消息类型过滤（TEXT/IMAGE/等）
-    TypeRule,      # 按 type 字符串匹配（支持通配符 * 和 **）
-    RegexRule,     # 正则匹配（可捕获分组）
-    KeywordRule,   # 关键词包含
-    AllRule,       # AND 组合
-    AnyRule,       # OR 组合
+    SourceRule,  # 按来源过滤（钉钉/ERP/Tick/内部）
+    MsgKindRule,  # 按消息类型过滤（TEXT/IMAGE/等）
+    TypeRule,  # 按 type 字符串匹配（支持通配符 * 和 **）
+    RegexRule,  # 正则匹配（可捕获分组）
+    KeywordRule,  # 关键词包含
+    AllRule,  # AND 组合
+    AnyRule,  # OR 组合
 )
 ```
 
@@ -133,8 +133,7 @@ from corepkg.contracts.rule import (
         )
     ]
 )
-async def order_handler(env, send):
-    ...
+async def order_handler(env, send): ...
 ```
 
 ---
@@ -196,8 +195,7 @@ class YourSource:
         # 连接到你的消息源，收到消息时调用 on_event
         ...
 
-    async def stop(self):
-        ...
+    async def stop(self): ...
 ```
 
 然后在 App 启动时注册：
@@ -217,14 +215,11 @@ await app.add_source(YourSource())
 class YourBot(MessageChannel):
     name = "your_bot"
 
-    async def send_text(self, content, *, at=None, is_at_all=False, **kw):
-        ...
+    async def send_text(self, content, *, at=None, is_at_all=False, **kw): ...
 
-    async def send_image(self, path_or_url, **kw):
-        ...
+    async def send_image(self, path_or_url, **kw): ...
 
-    async def stop(self):
-        ...
+    async def stop(self): ...
 ```
 
 
@@ -263,11 +258,11 @@ from corepkg.crosscutting.pillar import Container
 
 container = Container()
 container.install(
-    trace=TraceStore(),           # 全链路追踪
-    guard=RateLimitGuard(),       # 鉴权/限流
-    audit=AuditLogger(),          # 审计日志
-    topic=TopicRouter(),          # 语义路由预筛
-    workflow=WorkflowPillar(),   # 工作流调度
+    trace=TraceStore(),  # 全链路追踪
+    guard=RateLimitGuard(),  # 鉴权/限流
+    audit=AuditLogger(),  # 审计日志
+    topic=TopicRouter(),  # 语义路由预筛
+    workflow=WorkflowPillar(),  # 工作流调度
 )
 ```
 
@@ -293,12 +288,14 @@ container.install(
 ```python
 from corepkg.crosscutting.pillar import GuardPillar
 
+
 class MyGuard:
     def check(self, env) -> tuple[bool, str | None]:
         # 返回 (是否允许, 拒绝原因)
         if "blocked" in env.text:
             return False, "包含敏感词"
         return True, None
+
 
 container.install(guard=MyGuard())
 ```
@@ -315,6 +312,7 @@ container.install(guard=MyGuard())
 
 ```python
 from corepkg.orchestration import workflow, Step
+
 
 @workflow(name="order_process")
 class OrderProcess:
@@ -366,14 +364,20 @@ return [call_workflow("order_process", env.content)]
 
 ```python
 from corepkg.runtime.resilience import (
-    RetryConfig, CircuitBreaker, with_retry, CircuitOpenError,
+    RetryConfig,
+    CircuitBreaker,
+    with_retry,
+    CircuitOpenError,
 )
 
-breaker = CircuitBreaker(name="dingtalk", config=CircuitBreakerConfig(
-    failure_threshold=5,      # 连续失败 5 次后熔断
-    success_threshold=2,      # 半开状态成功 2 次后恢复
-    recovery_timeout=30.0,    # 30 秒后进入半开
-))
+breaker = CircuitBreaker(
+    name="dingtalk",
+    config=CircuitBreakerConfig(
+        failure_threshold=5,  # 连续失败 5 次后熔断
+        success_threshold=2,  # 半开状态成功 2 次后恢复
+        recovery_timeout=30.0,  # 30 秒后进入半开
+    ),
+)
 
 try:
     result = await with_retry(
@@ -434,7 +438,9 @@ await fsm.run(
 
 ```python
 from corepkg.runtime.health_monitor import (
-    PhiAccrualMonitor, HealthMonitor, HealthMonitorConfig,
+    PhiAccrualMonitor,
+    HealthMonitor,
+    HealthMonitorConfig,
     PeerHealthConfig,
 )
 
@@ -451,15 +457,22 @@ if monitor.is_dead("peer_1"):
 ### 10.2 集成到 App
 
 ```python
-app = App(use_health_monitor=True, health_config=HealthMonitorConfig(
-    self_node_id="node_1",
-    health_port=8080,
-    phi_threshold=8.0,
-    peers=[
-        PeerHealthConfig(name="node_2", host="192.168.1.2", health_port=8080,
-                        restart_command="systemctl restart new_ding"),
-    ],
-))
+app = App(
+    use_health_monitor=True,
+    health_config=HealthMonitorConfig(
+        self_node_id="node_1",
+        health_port=8080,
+        phi_threshold=8.0,
+        peers=[
+            PeerHealthConfig(
+                name="node_2",
+                host="192.168.1.2",
+                health_port=8080,
+                restart_command="systemctl restart new_ding",
+            ),
+        ],
+    ),
+)
 ```
 
 暴露接口：
@@ -532,9 +545,11 @@ from corepkg.runtime.events import HandlerFailed, IntentRaised
 
 bus = EventBus()
 
+
 # 订阅事件
 def on_failed(event: HandlerFailed):
     logger.error(f"Handler {event.handler_name} failed: {event.error}")
+
 
 bus.subscribe(HandlerFailed, on_failed)
 

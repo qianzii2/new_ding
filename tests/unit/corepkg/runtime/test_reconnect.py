@@ -9,7 +9,7 @@ from typing import Never
 import pytest
 
 from corepkg.runtime.reconnect import ReconnectFSM
-from tests.unit.core.asserts import expect_equal, expect_in, expect_true
+from tests.unit.corepkg.asserts import expect_equal, expect_in, expect_true
 
 
 class _FakeWS:

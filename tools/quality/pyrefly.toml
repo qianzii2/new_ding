@@ -11,4 +11,4 @@ preset = "strict"
 # they aren't required for static analysis. When their packages are absent from
 # the active interpreter (e.g. in a CI dev venv), replace them with `Any`
 # instead of failing type checking.
-ignore-missing-imports = ["selectolax.*", "selectolax", "playwright.*", "playwright", "opentelemetry.exporter.otlp.*", "ddddocr.*", "ddddocr"]
+ignore-missing-imports = []

@@ -15,7 +15,7 @@ from corepkg.contracts.rule import (
     SourceRule,
     TypeRule,
 )
-from tests.unit.core.asserts import expect_equal, expect_none, expect_not_none
+from tests.unit.corepkg.asserts import expect_equal, expect_none, expect_not_none
 
 
 def _env(

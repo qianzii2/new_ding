@@ -48,7 +48,7 @@ def _fail(label: str) -> None:
     Args:
         label: 失败时附加的诊断文本。
     """
-    msg = label if label else "断言失败"
+    msg = label or "断言失败"
     raise AssertionError(msg)
 
 
@@ -184,17 +184,14 @@ def expect_raises(exc_type: type[BaseException], label: str = "") -> Any:
     """
 
     class _Ctx:
-        def __enter__(self_inner) -> "_Ctx":  # noqa: N805
+        def __enter__(self_inner) -> _Ctx:  # ruff:ignore[invalid-first-argument-name-for-method]
             return self_inner
 
-        def __exit__(self_inner, exc_type_seen, exc, tb) -> bool:  # noqa: N805
+        def __exit__(self_inner, exc_type_seen, exc, tb) -> bool:  # ruff:ignore[invalid-first-argument-name-for-method]
             if exc_type_seen is None:
                 _fail(label or f"期望抛出 {exc_type.__name__},实际未抛")
             if not issubclass(exc_type_seen, exc_type):
-                _fail(
-                    label
-                    or f"期望抛出 {exc_type.__name__},实际 {exc_type_seen.__name__}: {exc}"
-                )
+                _fail(label or f"期望抛出 {exc_type.__name__},实际 {exc_type_seen.__name__}: {exc}")
             return True
 
     return _Ctx()

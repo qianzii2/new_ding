@@ -5,7 +5,8 @@ handler 支持两种签名形式：
 1. 类形式：``class H: async def handle(self, env, send, *, dep1, dep2)``。
 2. 函数形式：``async def fn(env, send, *, dep1, dep2)``。
 
-``env`` 和 ``send`` 为位置参数；``deps`` 通过关键字专用参数注入。"""
+``env`` 和 ``send`` 为位置参数；``deps`` 通过关键字专用参数注入。
+"""
 
 from __future__ import annotations
 
@@ -60,7 +61,8 @@ class HandlerConfigError(ValueError):
 
     ``code`` 属性承载机器可读的原因（如 ``rules_empty``），
     而 message 为人类可读的说明，使运行时错误信息直观，
-    无需在 raise 语句中嵌入 f-string。"""
+    无需在 raise 语句中嵌入 f-string。
+    """
 
     def __init__(self, code: str) -> None:
         super().__init__(self._messages[code])

@@ -1,15 +1,15 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""MySQL 数据库实现（占位）.
+"""MySQL 数据库实现(占位).
 
 用法::
 
     from adapters.database import MySqlClient
 
     client = MySqlClient(
-        host="localhost",
+        host="localhost",  # pragma: allowlist secret
         port=3306,
-        user="root",
-        password="password",
+        user="root",  # pragma: allowlist secret
+        password="password",  # pragma: allowlist secret
         database="test",
     )
     result = await client.query("SELECT * FROM users WHERE id = %s", (1,))
@@ -44,7 +44,8 @@ class MySqlClient(DbClient):
         pool_size: int = 10,
     ) -> None:
         if aiomysql is None:
-            raise RuntimeError("MySqlClient 需要安装 aiomysql: pip install aiomysql")
+            msg = "MySqlClient 需要安装 aiomysql: pip install aiomysql"
+            raise RuntimeError(msg)
 
         self._host = host
         self._port = port
@@ -55,7 +56,7 @@ class MySqlClient(DbClient):
         self._pool: aiomysql.Pool | None = None
 
     async def _ensure_pool(self) -> aiomysql.Pool:
-        """确保连接池已创建."""
+        """Ensure connection pool is created."""
         if self._pool is None:
             self._pool = await aiomysql.create_pool(
                 host=self._host,
@@ -69,23 +70,26 @@ class MySqlClient(DbClient):
             )
         return self._pool
 
-    async def query(self, sql: str, params: tuple[Any, ...] | None = None) -> DbResult:
+    async def query(
+        self, sql: str, params: tuple[Any, ...] | None = None
+    ) -> DbResult:
+        """Execute a SELECT query and return results."""
         pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
-            async with conn.cursor(aiomysql.DictCursor) as cur:
-                await cur.execute(sql, params)
-                rows = await cur.fetchall()
-                columns = [desc[0] for desc in cur.description] if cur.description else []
-                return DbResult(rows=list(rows), columns=columns)
+        async with pool.acquire() as conn, conn.cursor(aiomysql.DictCursor) as cur:
+            await cur.execute(sql, params)
+            rows = await cur.fetchall()
+            columns = [desc[0] for desc in cur.description] if cur.description else []
+            return DbResult(rows=list(rows), columns=columns)
 
     async def execute(self, sql: str, params: tuple[Any, ...] | None = None) -> int:
+        """Execute an INSERT/UPDATE/DELETE and return row count."""
         pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(sql, params)
-                return cur.rowcount
+        async with pool.acquire() as conn, conn.cursor() as cur:
+            await cur.execute(sql, params)
+            return cur.rowcount
 
     async def close(self) -> None:
+        """Close the connection pool."""
         if self._pool:
             self._pool.close()
             await self._pool.wait_closed()

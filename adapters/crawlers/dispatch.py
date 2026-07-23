@@ -106,9 +106,7 @@ def fetch_queue_status(
         "shardingId": session.sharding_id,
         "vdnId": "7",
         "userId": session.user_id,
-        "showSkillGroupz": urllib.parse.quote(
-            "[" + ",".join(skill_group_ids) + "]"
-        ),
+        "showSkillGroupz": urllib.parse.quote("[" + ",".join(skill_group_ids) + "]"),
     }
 
     resp = requests.post(
@@ -125,18 +123,16 @@ def fetch_queue_status(
     rows = []
     for wl in attch_list:
         sq = wl.get("skillQueue", {})
-        rows.append(
-            {
-                "group_name": wl.get("groupName", ""),
-                "queue_size": sq.get("queueSize", 0),
-                "logged_on_agents": sq.get("loggedOnAgents", 0),
-                "talking": sq.get("talking", 0),
-                "answering": sq.get("answering", 0),
-                "avail_agents": sq.get("availAgents", 0),
-                "setbusy": sq.get("setbusy", 0),
-                "fetched_at": session.fetched_at,
-            }
-        )
+        rows.append({
+            "group_name": wl.get("groupName", ""),
+            "queue_size": sq.get("queueSize", 0),
+            "logged_on_agents": sq.get("loggedOnAgents", 0),
+            "talking": sq.get("talking", 0),
+            "answering": sq.get("answering", 0),
+            "avail_agents": sq.get("availAgents", 0),
+            "setbusy": sq.get("setbusy", 0),
+            "fetched_at": session.fetched_at,
+        })
 
     return pl.DataFrame(rows)
 
@@ -311,9 +307,7 @@ class DispatchCrawler(BaseCrawler):
         session = self._sessions.get(identity or "")
         if session is None:
             raise RuntimeError("请先调用 ensure_session()")
-        return fetch_touch_records(
-            session, start_time, end_time, org_id_map, pattern, page, rows
-        )
+        return fetch_touch_records(session, start_time, end_time, org_id_map, pattern, page, rows)
 
     def fetch_login_skill_ids(self, identity: str | None = None) -> list[str]:
         session = self._sessions.get(identity or "")

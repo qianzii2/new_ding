@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
 
 from corepkg.runtime.ports import CrawlerClient
 
@@ -59,8 +60,8 @@ class CrawlerRegistry:
     用法::
 
         @CrawlerRegistry.register(display_name="调度系统", tags=["erp"])
-        class DispatchCrawler(BaseCrawler):
-            ...
+        class DispatchCrawler(BaseCrawler): ...
+
 
         # 列出所有爬虫
         for meta in CrawlerRegistry.list_all():
@@ -70,7 +71,7 @@ class CrawlerRegistry:
         crawler = CrawlerRegistry.create("dispatch", identities=[...])
     """
 
-    _crawlers: dict[str, type["BaseCrawler"]] = {}
+    _crawlers: dict[str, type[BaseCrawler]] = {}
     _metas: dict[str, CrawlerMeta] = {}
 
     @classmethod
@@ -96,7 +97,7 @@ class CrawlerRegistry:
         return decorator
 
     @classmethod
-    def get(cls, name: str) -> type["BaseCrawler"]:
+    def get(cls, name: str) -> type[BaseCrawler]:
         if name not in cls._crawlers:
             available = ", ".join(cls._crawlers.keys())
             raise KeyError(f"爬虫 '{name}' 未注册，可用: {available}")
@@ -111,7 +112,7 @@ class CrawlerRegistry:
         return [m for m in cls._metas.values() if tag in m.tags]
 
     @classmethod
-    def create(cls, name: str, **kwargs: Any) -> "BaseCrawler":
+    def create(cls, name: str, **kwargs: Any) -> BaseCrawler:
         return cls.get(name)(**kwargs)
 
 
@@ -261,7 +262,7 @@ class BaseCrawler(ABC, CrawlerClient):
 
         cookies = await inst.context.cookies()
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with Path(path).open("w", encoding="utf-8") as f:
             json.dump(cookies, f, ensure_ascii=False, indent=2)
 
     async def _load_cookies(self, inst: _BrowserInstance, path: str) -> bool:
@@ -269,7 +270,7 @@ class BaseCrawler(ABC, CrawlerClient):
 
         if not Path(path).exists():
             return False
-        with open(path, encoding="utf-8") as f:
+        with Path(path).open(encoding="utf-8") as f:
             cookies = json.load(f)
         await inst.context.add_cookies(cookies)
         return True
@@ -302,9 +303,7 @@ class BaseCrawler(ABC, CrawlerClient):
         await inst.page.goto(url, timeout=self.timeout)
         return await inst.page.screenshot()
 
-    async def evaluate(
-        self, url: str, script: str, *, identity: str | None = None
-    ) -> Any:
+    async def evaluate(self, url: str, script: str, *, identity: str | None = None) -> Any:
         inst = await self.ensure_session(identity)
         await inst.page.goto(url, timeout=self.timeout)
         return await inst.page.evaluate(script)
@@ -331,9 +330,7 @@ class BaseCrawler(ABC, CrawlerClient):
         inst = await self.ensure_session(identity)
         await inst.page.click(selector, timeout=self.timeout)
 
-    async def fill(
-        self, selector: str, value: str, *, identity: str | None = None
-    ) -> None:
+    async def fill(self, selector: str, value: str, *, identity: str | None = None) -> None:
         inst = await self.ensure_session(identity)
         await inst.page.fill(selector, value, timeout=self.timeout)
 

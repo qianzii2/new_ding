@@ -3,29 +3,25 @@
 
 from __future__ import annotations
 
-import uuid
+import asyncio
 from typing import Any, Never
 
 import pytest
-
-from tests.unit.core.asserts import (
-    expect_equal,
-    expect_false,
-    expect_in,
-    expect_not_none,
-    expect_true,
-)
-
-# BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
-pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
 
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
 from corepkg.contracts.rule import KeywordRule, RegexRule
 from corepkg.runtime.handler import call_handler, handler, spec_from
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.matching import HOP_LIMIT, HandlerGroup
-from corepkg.runtime.peer import BotInstance, ErpInstance, PeerRegistry
+from corepkg.runtime.peer import PeerRegistry
 from corepkg.runtime.sender import NotSupportedForErpError, Sender, apply_intents
+from tests.unit.corepkg.asserts import (
+    expect_equal,
+    expect_false,
+    expect_in,
+    expect_not_none,
+    expect_true,
+)
 
 logger = get_logger(__name__)
 
@@ -44,15 +40,29 @@ def _env(
     )
 
 
-def _bot(name: str = "default") -> BotInstance:
-    return BotInstance(
-        name=name,
-        app_key="k",
-        app_secret=uuid.uuid4().hex,  # 测试夹具,真实场景下不会硬编码
-        robot_code="r",
-        conversation_windows={"default": "open_id"},
-        webhooks={"default": "https://example.com/hook"},
-    )
+class _FakePeer:
+    def __init__(self, name: str, *, result: bool = True) -> None:
+        self.name = name
+        self.result = result
+
+    async def send_text(self, _content: str, **_kwargs: Any) -> bool:
+        await asyncio.sleep(0)
+        return self.result
+
+    async def send_image(self, _path_or_url: str, **_kwargs: Any) -> bool:
+        await asyncio.sleep(0)
+        return self.result
+
+    async def send_file(self, _path: str, **_kwargs: Any) -> bool:
+        await asyncio.sleep(0)
+        return self.result
+
+    async def stop(self) -> None:
+        await asyncio.sleep(0)
+
+
+def _bot(name: str = "default") -> _FakePeer:
+    return _FakePeer(name)
 
 
 # ---------------------------------------------------------------------------
@@ -268,7 +278,7 @@ class _TestSenderDispatch:
     async def test_message_type_propagated_to_erp_peer() -> None:
         """P0-2 验证:apply_intents 必须把 Target.message_type 透传到 ErpInstance。."""
         env = _env(source_name="other")
-        erp = ErpInstance(name="erp_a", ws_url="ws://x/")
+        erp = _FakePeer("erp_a")
         peers = PeerRegistry({"erp_a": erp})
         targets = [Target(kind="erp", name="erp_a", message_type="erp.order_reply")]
         s = Sender(handler_targets=targets, env=env, peers=peers)
@@ -308,7 +318,7 @@ class _TestSenderDispatch:
     @staticmethod
     async def test_erp_target_with_at_raises() -> None:
         env = _env(source_name="somewhere")
-        erp = ErpInstance(name="erp_a", ws_url="ws://x/")
+        erp = _FakePeer("erp_a")
         peers = PeerRegistry({"erp_a": erp})
         targets = [Target(kind="erp", name="erp_a")]
         s = Sender(handler_targets=targets, env=env, peers=peers)
@@ -318,7 +328,7 @@ class _TestSenderDispatch:
     @staticmethod
     async def test_erp_target_with_is_at_all_raises() -> None:
         env = _env(source_name="somewhere")
-        erp = ErpInstance(name="erp_a", ws_url="ws://x/")
+        erp = _FakePeer("erp_a")
         peers = PeerRegistry({"erp_a": erp})
         targets = [Target(kind="erp", name="erp_a")]
         s = Sender(handler_targets=targets, env=env, peers=peers)
@@ -328,11 +338,10 @@ class _TestSenderDispatch:
     @staticmethod
     async def test_erp_target_without_at_ok() -> None:
         env = _env(source_name="somewhere")
-        erp = ErpInstance(name="erp_a", ws_url="ws://x/")
+        erp = _FakePeer("erp_a", result=False)
         peers = PeerRegistry({"erp_a": erp})
         targets = [Target(kind="erp", name="erp_a")]
         s = Sender(handler_targets=targets, env=env, peers=peers)
-        # 没连 ws,send_text 会返回 False,但不应抛
         await s.text("hi")
         result = await apply_intents(s.intents(), peers=peers)
         expect_equal(result.failed, 1, "未连接的 ERP 应记录一次失败")

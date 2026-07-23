@@ -8,7 +8,7 @@ import re
 import pytest
 
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target, replace
-from tests.unit.core.asserts import (
+from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_is,
     expect_is_not,
