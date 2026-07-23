@@ -67,7 +67,7 @@ Invoke-Check "Pyrefly strict" (Join-Path $ScriptsRoot "pyrefly.exe") $PyreflyArg
 Invoke-Check "Deptry" $Python @(
     "-m", "deptry", ".",
     "--extend-exclude", ".venv|tests_old|build|dist|downloads|logs",
-    "--per-rule-ignores", "DEP001=bs4|playwright"
+    "--per-rule-ignores", "DEP001=selectolax|playwright|ddddocr"
 )
 $ImportLinter = Join-Path $ScriptsRoot "lint-imports.exe"
 Invoke-Check "Import Linter" $ImportLinter @(

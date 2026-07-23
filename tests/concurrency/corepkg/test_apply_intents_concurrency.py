@@ -1,10 +1,16 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""测试 apply_intents 的 use_anyio 路径(TaskGroup)."""
+"""测试 apply_intents 的 use_anyio 路径(TaskGroup).
+
+注:本文件原位于 tests/unit/core/test_anyio_concurrency.py,迁移至 tests/concurrency/
+以体现"竞态/高并发"与普通单元测试的关注点分离。导入路径与覆盖范围保持不变。
+"""
 
 from __future__ import annotations
 
 import asyncio
 from typing import Any
+
+import pytest
 
 from corepkg.contracts.envelope import Target
 from corepkg.contracts.intent import Intent
@@ -47,7 +53,7 @@ def _intent(env_id: str = "e1") -> Intent:
     )
 
 
-class _TestApplyIntentsAsyncio:
+class TestApplyIntentsAsyncio:
     @staticmethod
     async def test_default_uses_asyncio_gather() -> None:
         peer = MockPeer("bot")
@@ -74,7 +80,7 @@ class _TestApplyIntentsAsyncio:
         )
 
 
-class _TestApplyIntentsTaskGroup:
+class TestApplyIntentsTaskGroup:
     @staticmethod
     async def test_use_anyio_true_uses_task_group() -> None:
         peer = MockPeer("bot", delay=0.05)
@@ -108,10 +114,6 @@ class _TestApplyIntentsTaskGroup:
             use_anyio=True,
         )
         expect_true(r1.succeeded == r2.succeeded == 1, "r1.succeeded == r2.succeeded == 1")
-
-
-TestApplyIntentsAsyncio = _TestApplyIntentsAsyncio
-TestApplyIntentsTaskGroup = _TestApplyIntentsTaskGroup
 
 
 __all__ = [

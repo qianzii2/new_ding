@@ -14,14 +14,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pandas as pd
+import polars as pl
 
 from adapters.crawlers.base import (
     BaseCrawler,
@@ -110,7 +109,7 @@ class ReportDownloader(BaseCrawler):
         self._ocr_lock = asyncio.Lock()
 
     def _init_ocr(self, beta: bool) -> Any:
-        """初始化 OCR."""
+        """初始化 ddddocr 验证码识别引擎."""
         try:
             import ddddocr
 
@@ -119,7 +118,7 @@ class ReportDownloader(BaseCrawler):
             return None
 
     async def _ocr_verify(self, image_bytes: bytes) -> str:
-        """识别验证码."""
+        """识别验证码 (ddddocr 专门为 4 位字母数字验证码训练)."""
         if self._ddddocr is None:
             raise RuntimeError("ddddocr 未安装: pip install ddddocr")
 
@@ -152,7 +151,7 @@ class ReportDownloader(BaseCrawler):
             image_bytes = base64.b64decode(base64_data)
             code = await self._ocr_verify(image_bytes)
 
-            if len(re.findall(r".+?", code)) != 4:
+            if len(code) != 4:
                 await captcha_img.click()
                 await asyncio.sleep(0.5)
                 continue
@@ -348,7 +347,7 @@ class ReportDownloader(BaseCrawler):
         days_ago: int = 1,
         days_ago_end: int | None = None,
         identity: str = "报表下载",
-    ) -> pd.DataFrame:
+    ) -> pl.DataFrame:
         """下载报表并返回 DataFrame.
 
         Args:
@@ -382,10 +381,12 @@ class ReportDownloader(BaseCrawler):
         cfg = self.TABLE_DEFS[report_key]
         downloaded = await self._wait_for_download(report_page, cfg.file_glob)
 
-        df = pd.read_excel(downloaded)
-        df["_fetched_at"] = datetime.now().isoformat()
-        df["_report_key"] = report_key
-        df["_identity"] = identity
+        df = pl.read_excel(downloaded)
+        df = df.with_columns(
+            _fetched_at=pl.lit(datetime.now().isoformat()),
+            _report_key=pl.lit(report_key),
+            _identity=pl.lit(identity),
+        )
 
         return df
 
@@ -394,7 +395,7 @@ class ReportDownloader(BaseCrawler):
         days_ago: int = 1,
         identity: str = "报表下载",
         skip: list[str] | None = None,
-    ) -> dict[str, pd.DataFrame]:
+    ) -> dict[str, pl.DataFrame]:
         """下载所有报表.
 
         Returns:
@@ -411,7 +412,7 @@ class ReportDownloader(BaseCrawler):
                 df = await self.download(key, days_ago=days_ago, identity=identity)
                 results[key] = df
             except Exception as e:
-                results[key] = pd.DataFrame({"_error": [str(e)]})
+                results[key] = pl.DataFrame({"_error": [str(e)]})
 
         return results
 

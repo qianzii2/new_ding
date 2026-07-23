@@ -11,4 +11,43 @@ Platform 层: 平台抽象 / 引擎骨架 / 横切关注点 / Saga 编排.
 - ``corepkg.runtime``      引擎骨架(handler / matching / sender / event / peer / ...)
 - ``corepkg.crosscutting`` 横切关注点(trace / pillar / router / plugin / 默认 pillar 实现)
 - ``corepkg.orchestration`` Saga / Process Manager / Workflow
+
+公共 API 入口(re-export,见 README 与 ``__all__``)
 """
+
+from __future__ import annotations
+
+from corepkg.contracts import (
+    Envelope,
+    Intent,
+    SemanticTopic,
+    Target,
+    TopicRegistry,
+)
+from corepkg.runtime import (
+    HOP_LIMIT,
+    EventBus,
+    HandlerGroup,
+    HandlerSpec,
+    Sender,
+    apply_intents,
+    handler,
+)
+from corepkg.runtime.peer import Peer, PeerRegistry
+
+__all__ = [
+    "Envelope",
+    "EventBus",
+    "HOP_LIMIT",
+    "HandlerGroup",
+    "HandlerSpec",
+    "Intent",
+    "Peer",
+    "PeerRegistry",
+    "SemanticTopic",
+    "Sender",
+    "Target",
+    "TopicRegistry",
+    "apply_intents",
+    "handler",
+]

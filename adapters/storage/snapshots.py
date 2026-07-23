@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import duckdb
 
 if TYPE_CHECKING:
-    import pandas as pd
+    import polars as pl
 
 
 @dataclass
@@ -52,7 +52,7 @@ class SnapshotStore:
 
     def save(
         self,
-        df: "pd.DataFrame",
+        df: "pl.DataFrame",
         table_name: str,
         source: str,
         identity: str,
@@ -74,7 +74,7 @@ class SnapshotStore:
         Returns:
             SnapshotMeta: 本次快照元数据.
         """
-        import pandas as pd
+        import polars as pl
 
         meta = SnapshotMeta(
             source=source,
@@ -90,10 +90,11 @@ class SnapshotStore:
 
         snapshot_name = f"{table_name}_{meta.fetched_at.replace(':', '-').replace('.', '_')}"
 
-        df_with_meta = df.copy()
-        df_with_meta["_snapshot_at"] = meta.fetched_at
-        df_with_meta["_source"] = meta.source
-        df_with_meta["_identity"] = meta.identity
+        df_with_meta = df.with_columns(
+            _snapshot_at=pl.lit(meta.fetched_at),
+            _source=pl.lit(meta.source),
+            _identity=pl.lit(meta.identity),
+        ).clone()
 
         con.execute(
             f"CREATE TABLE IF NOT EXISTS snapshots (snapshot_name VARCHAR, meta JSON)"
@@ -112,7 +113,7 @@ class SnapshotStore:
         table_name: str,
         source: str | None = None,
         limit: int | None = None,
-    ) -> tuple["pd.DataFrame", SnapshotMeta] | tuple[None, None]:
+    ) -> tuple["pl.DataFrame", SnapshotMeta] | tuple[None, None]:
         """加载最新快照.
 
         Args:
@@ -123,7 +124,7 @@ class SnapshotStore:
         Returns:
             (DataFrame, SnapshotMeta) 或 (None, None).
         """
-        import pandas as pd
+        import polars as pl
 
         con = self._ensure_con()
 
@@ -156,7 +157,7 @@ class SnapshotStore:
         query = f"SELECT * FROM {snapshot_name}"
         if limit:
             query += f" LIMIT {limit}"
-        df = con.execute(query).fetchdf()
+        df = con.execute(query).pl()
 
         return df, meta
 
@@ -166,7 +167,7 @@ class SnapshotStore:
         start_iso: str,
         end_iso: str,
         source: str | None = None,
-    ) -> list[tuple["pd.DataFrame", SnapshotMeta]]:
+    ) -> list[tuple["pl.DataFrame", SnapshotMeta]]:
         """加载时间范围内的所有快照.
 
         Args:
@@ -178,7 +179,7 @@ class SnapshotStore:
         Returns:
             [(DataFrame, SnapshotMeta), ...].
         """
-        import pandas as pd
+        import polars as pl
 
         con = self._ensure_con()
 
@@ -205,10 +206,10 @@ class SnapshotStore:
                 [pattern, start_iso, end_iso],
             ).fetchall()
 
-        result: list[tuple[pd.DataFrame, SnapshotMeta]] = []
+        result: list[tuple[pl.DataFrame, SnapshotMeta]] = []
         for snapshot_name, meta_json in rows:
             meta = SnapshotMeta(**json.loads(meta_json))
-            df = con.execute(f"SELECT * FROM {snapshot_name}").fetchdf()
+            df = con.execute(f"SELECT * FROM {snapshot_name}").pl()
             result.append((df, meta))
 
         return result

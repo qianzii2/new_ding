@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-import pandas as pd
+import polars as pl
 import requests
 
 from adapters.crawlers.base import (
@@ -97,7 +97,7 @@ def _form_encode(data: dict[str, Any]) -> str:
 def fetch_queue_status(
     session: DispatchSession,
     skill_group_ids: list[str],
-) -> pd.DataFrame:
+) -> pl.DataFrame:
     form = {
         "jsessionId": session.permission_sec_cert_session,
         "agentId": session.agent_code,
@@ -138,7 +138,7 @@ def fetch_queue_status(
             }
         )
 
-    return pd.DataFrame(rows)
+    return pl.DataFrame(rows)
 
 
 def fetch_daily_touch(
@@ -146,7 +146,7 @@ def fetch_daily_touch(
     start_time: datetime | None = None,
     end_time: datetime | None = None,
     rows: int = 200,
-) -> pd.DataFrame:
+) -> pl.DataFrame:
     if start_time is None:
         yesterday = datetime.now() - timedelta(days=1)
         start_time = yesterday.replace(hour=22, minute=0, second=0, microsecond=0)
@@ -175,9 +175,9 @@ def fetch_daily_touch(
     data = resp.json()
     records = data.get("data", {}).get("records", [])
 
-    df = pd.DataFrame(records)
-    if not df.empty:
-        df["fetched_at"] = session.fetched_at
+    df = pl.DataFrame(records)
+    if not df.is_empty():
+        df = df.with_columns(pl.lit(session.fetched_at).alias("fetched_at"))
     return df
 
 
@@ -189,7 +189,7 @@ def fetch_touch_records(
     pattern: str = "",
     page: int = 1,
     rows: int = 200,
-) -> pd.DataFrame:
+) -> pl.DataFrame:
     form: dict[str, Any] = {
         "page": page,
         "rows": rows,
@@ -214,9 +214,9 @@ def fetch_touch_records(
     data = resp.json()
     records = data.get("data", {}).get("records", [])
 
-    df = pd.DataFrame(records)
-    if not df.empty:
-        df["fetched_at"] = session.fetched_at
+    df = pl.DataFrame(records)
+    if not df.is_empty():
+        df = df.with_columns(pl.lit(session.fetched_at).alias("fetched_at"))
     return df
 
 
@@ -280,7 +280,7 @@ class DispatchCrawler(BaseCrawler):
 
     def fetch_queue_status(
         self, skill_group_ids: list[str], identity: str | None = None
-    ) -> pd.DataFrame:
+    ) -> pl.DataFrame:
         session = self._sessions.get(identity or "")
         if session is None:
             raise RuntimeError("请先调用 ensure_session()")
@@ -292,7 +292,7 @@ class DispatchCrawler(BaseCrawler):
         end_time: datetime | None = None,
         rows: int = 200,
         identity: str | None = None,
-    ) -> pd.DataFrame:
+    ) -> pl.DataFrame:
         session = self._sessions.get(identity or "")
         if session is None:
             raise RuntimeError("请先调用 ensure_session()")
@@ -307,7 +307,7 @@ class DispatchCrawler(BaseCrawler):
         page: int = 1,
         rows: int = 200,
         identity: str | None = None,
-    ) -> pd.DataFrame:
+    ) -> pl.DataFrame:
         session = self._sessions.get(identity or "")
         if session is None:
             raise RuntimeError("请先调用 ensure_session()")

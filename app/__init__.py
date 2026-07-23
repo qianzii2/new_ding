@@ -12,7 +12,7 @@ from __future__ import annotations
 from app._container import App
 from app._msgspec_serializer import _depth_counter, _dump, _enc_hook
 from app.errors import ConfigLoadError
-from corepkg.runtime.events import IntentRaised
+from corepkg.runtime.events import IntentRaised, MessageDelivered
 from corepkg.runtime.peer import BotInstance
 from corepkg.runtime.sender import apply_intents
 from corepkg.runtime.source import StubSource
@@ -22,6 +22,7 @@ __all__ = [
     "BotInstance",
     "ConfigLoadError",
     "IntentRaised",
+    "MessageDelivered",
     "StubSource",
     "_depth_counter",
     "_dump",

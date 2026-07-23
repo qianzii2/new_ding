@@ -25,7 +25,7 @@ requests>=2.32
 alibabacloud-tea-openapi>=0.4
 alibabacloud-tea-util>=0.3
 
-# 链路追踪（可选，OTelTracePillar）
+# 链路追踪
 opentelemetry-api>=1.20
 opentelemetry-sdk>=1.20
 
@@ -35,14 +35,15 @@ opentelemetry-sdk>=1.20
 # Crawlee - 统一爬虫管理框架
 crawlee-python[playwright]>=0.3
 
-# Playwright 核心（由 crawlee 管理，但显式声明确保版本）
+# Playwright 核心
 playwright>=1.40
 
-beautifulsoup4>=4.12
-lxml>=4.9
-rapidocr_onnxruntime>=1.2
+# 网页解析
+selectolax>=0.4
+
+# 验证码识别
+ddddocr>=1.5
 
 # 数据存储
 duckdb>=0.9
-pandas>=2.0
-openpyxl>=3.1
+polars>=1.0

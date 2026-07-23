@@ -30,9 +30,9 @@ except ImportError:
     playwright_async_api = None
 
 try:
-    from bs4 import BeautifulSoup
+    from selectolax.lexbor import LexborHTMLParser
 except ImportError:
-    BeautifulSoup = None
+    LexborHTMLParser = None
 
 
 # =============================================================================
@@ -285,12 +285,16 @@ class BaseCrawler(ABC, CrawlerClient):
         return await inst.page.content()
 
     async def parse(self, html: str, selector: str) -> list[dict[str, Any]]:
-        if BeautifulSoup is None:
-            raise RuntimeError("需要安装 beautifulsoup4: pip install beautifulsoup4")
-        soup = BeautifulSoup(html, "html.parser")
+        if LexborHTMLParser is None:
+            raise RuntimeError("需要安装 selectolax: pip install selectolax")
+        tree = LexborHTMLParser(html)
         return [
-            {"text": elem.get_text(), "html": str(elem), "tag": elem.name}
-            for elem in soup.select(selector)
+            {
+                "text": node.text(deep=True, strip=True),
+                "html": node.html,
+                "tag": node.tag,
+            }
+            for node in tree.css(selector)
         ]
 
     async def screenshot(self, url: str, *, identity: str | None = None) -> bytes:
