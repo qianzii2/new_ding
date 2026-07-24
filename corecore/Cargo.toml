@@ -1,0 +1,70 @@
+[package]
+name = "corecore"
+version = "0.2.0"
+edition = "2021"
+authors = ["new_ding contributors"]
+license = "Apache-2.0"
+description = "为 corepkg 提供的高性能 Rust 扩展"
+
+[lib]
+# 名称固定为 `corecore`，让 Python 适配层与构建产物一致。
+name = "corecore"
+crate-type = ["cdylib"]
+
+[dependencies]
+# PyO3 的 `async` feature 在 0.21 之后被移除；PyO3 0.22 已把异步支持拆分到
+# pyo3-async-runtimes crate。引用 pyo3 时只启用 Python 模块特性即可。
+pyo3 = { version = "0.22", default-features = false, features = ["extension-module", "macros", "multiple-pymethods"] }
+# 与 pyo3 主版本对齐的 tokio 桥；attributes 让我们可以写出 async fn。
+pyo3-async-runtimes = { version = "0.22", features = ["tokio-runtime"] }
+
+# 异步运行时（仅作为依赖；运行时实际由 Python event loop 提供）。
+tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "time", "macros"] }
+
+# 并发原语
+parking_lot = "0.12"
+dashmap = "5"
+
+# 缓存
+lru = "0.12"
+ahash = "0.8"
+
+# 正则（高度优化版）
+regex = "1"
+
+# 序列化
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# 多模式字符串匹配（用于关键词规则优化）
+aho-corasick = "1"
+
+# 错误处理
+thiserror = "1"
+anyhow = "1"
+
+# 时间处理 - 当前依赖仅用于获取 Unix 时间戳；保持原状。
+time = { version = "0.3", features = ["macros"] }
+
+# UUID v4 用于生成稳定且不可预测的 envelope id。
+uuid = { version = "1", default-features = false, features = ["v4"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+# PyO3 会把 `panic!` 翻译为 Python 异常；启用 abort 会在 panic 时直接杀死宿主解释器。
+# 这里保持 unwind，便于 PyO3 在 #[pymethods] 中产生可处理的错误。
+panic = "unwind"
+strip = true
+# 启用链接时优化
+# link-time-optimization 需要 LTO 已经设置为 fat
+# 减小二进制体积
+overflow-checks = false
+
+# 针对 PyO3 扩展模块的额外优化
+[profile.dev]
+opt-level = 0
+
+[profile.dev.package.corecore]
+opt-level = 3

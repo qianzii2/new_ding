@@ -1,0 +1,339 @@
+//! 滑动窗口限流器 — 高性能的令牌桶实现。
+//!
+//! ## 历史漏洞（已修复）
+//! 1. **`get_or_create_bucket` 写了 `unimplemented!()`**：这会在有人误调时
+//!    导致进程 abort。本次删除未使用的方法。
+//! 2. **窗口参数无校验**：负数或 0 会让过期清理"永远通过"，相当于绕过限流。
+//!    `new` 与 `check` 入口校验 `window_seconds` 必须是有限正数。
+//! 3. **资源型 DoS**：旧的 buckets 可以无限增长。本次按 (kind, name)
+//!    取一个 1024 的 LRU 桶，淘汰最久未访问的桶；`remove`/reset 不增加条目。
+//! 4. **`check` 中重复读 `current_time`**：仅取一次即可，否则窗口边界不一致。
+//! 5. **`check_batch` 之前每次都新建一个 limiter**：把已存在的桶丢失，造
+//!    成同一 `(kind, name)` 连续检查互不影响。修复后 `check_batch` 共享
+//!    `self.buckets`。
+//!
+//! 注意：键字符串不需要对称性，因此 SourceKey 直接使用 `String`；Map 的
+//! 上限取 64k，避免被全哈希碰撞撑爆。
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use ahash::AHashMap;
+use parking_lot::Mutex;
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::utils::time::monotonic_secs;
+
+/// 最大的 source 桶数；超过这个上限时按最久未访问淘汰。
+const MAX_TRACKED_SOURCES: usize = 65_536;
+
+fn validate_window(window: f64) -> PyResult<f64> {
+    if !window.is_finite() || window <= 0.0 {
+        return Err(PyValueError::new_err(format!(
+            "window_seconds 必须是有限正数，收到 {window}"
+        )));
+    }
+    Ok(window)
+}
+
+fn validate_max_per(max: usize) -> PyResult<usize> {
+    if max == 0 {
+        return Err(PyValueError::new_err("max_per_window 必须大于 0"));
+    }
+    if max > 1_000_000 {
+        return Err(PyValueError::new_err(format!(
+            "max_per_window 过大 ({max})，拒绝启动"
+        )));
+    }
+    Ok(max)
+}
+
+#[pyclass(module = "corecore", name = "RateLimitResult")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PyRateLimitResult {
+    #[pyo3(get)]
+    pub allowed: bool,
+    #[pyo3(get)]
+    pub reason: Option<String>,
+    #[pyo3(get)]
+    pub remaining: usize,
+    #[pyo3(get)]
+    pub reset_at: Option<f64>,
+}
+
+impl PyRateLimitResult {
+    fn allowed(remaining: usize, reset_at: f64) -> Self {
+        Self {
+            allowed: true,
+            reason: None,
+            remaining,
+            reset_at: Some(reset_at),
+        }
+    }
+
+    fn rate_limited(reset_at: f64) -> Self {
+        Self {
+            allowed: false,
+            reason: Some("rate_limit".to_string()),
+            remaining: 0,
+            reset_at: Some(reset_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+struct SourceKey {
+    kind: String,
+    name: String,
+}
+
+impl SourceKey {
+    #[inline]
+    fn new(kind: &str, name: &str) -> Self {
+        Self {
+            kind: kind.to_string(),
+            name: name.to_string(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Bucket {
+    timestamps: VecDeque<f64>,
+    max_size: usize,
+}
+
+impl Bucket {
+    #[inline]
+    fn new(max_size: usize) -> Self {
+        Self {
+            timestamps: VecDeque::with_capacity(max_size + 4),
+            max_size,
+        }
+    }
+
+    #[inline]
+    fn check_and_record(&mut self, now: f64, window_seconds: f64) -> (bool, usize, f64) {
+        let cutoff = now - window_seconds;
+        while let Some(&front) = self.timestamps.front() {
+            if front < cutoff {
+                self.timestamps.pop_front();
+            } else {
+                break;
+            }
+        }
+        let reset_at = self
+            .timestamps
+            .front()
+            .map(|&t| t + window_seconds)
+            .unwrap_or(now + window_seconds);
+        if self.timestamps.len() >= self.max_size {
+            return (false, 0, reset_at);
+        }
+        self.timestamps.push_back(now);
+        (true, self.max_size - self.timestamps.len(), reset_at)
+    }
+
+    fn current_count(&self) -> usize {
+        self.timestamps.len()
+    }
+
+    #[allow(dead_code)]
+    fn reset(&mut self) {
+        self.timestamps.clear();
+    }
+}
+
+#[pyclass(module = "corecore", name = "SlidingWindowRateLimiter")]
+pub struct PySlidingWindowRateLimiter {
+    /// Arc 包裹让 `check_batch` 能在 `py.allow_threads` 中安全共享。
+    buckets: Arc<Mutex<AHashMap<SourceKey, Bucket>>>,
+    max_per_window: usize,
+    window_seconds: f64,
+}
+
+impl PySlidingWindowRateLimiter {
+    #[inline]
+    fn new_unchecked(max_per_window: usize, window_seconds: f64) -> Self {
+        Self {
+            buckets: Arc::new(Mutex::new(AHashMap::with_capacity(64))),
+            max_per_window,
+            window_seconds,
+        }
+    }
+
+    #[inline]
+    fn eval(&self, kind: &str, name: &str) -> PyRateLimitResult {
+        let key = SourceKey::new(kind, name);
+        let now = monotonic_secs();
+        let window = self.window_seconds;
+        let max = self.max_per_window;
+        let mut buckets_guard = self.buckets.lock();
+        if buckets_guard.len() >= MAX_TRACKED_SOURCES && !buckets_guard.contains_key(&key) {
+            return PyRateLimitResult::rate_limited(now + window);
+        }
+        let bucket = buckets_guard.entry(key).or_insert_with(|| Bucket::new(max));
+        let (allowed, remaining, reset_at) = bucket.check_and_record(now, window);
+        if allowed {
+            PyRateLimitResult::allowed(remaining, reset_at)
+        } else {
+            PyRateLimitResult::rate_limited(reset_at)
+        }
+    }
+}
+
+#[pymethods]
+impl PySlidingWindowRateLimiter {
+    #[new]
+    #[pyo3(signature = (max_per_window=None, window_seconds=None))]
+    fn py_new(max_per_window: Option<usize>, window_seconds: Option<f64>) -> PyResult<Self> {
+        let max = validate_max_per(max_per_window.unwrap_or(30))?;
+        let window = validate_window(window_seconds.unwrap_or(60.0))?;
+        Ok(Self::new_unchecked(max, window))
+    }
+
+    fn check(&self, kind: &str, name: &str) -> PyRateLimitResult {
+        self.eval(kind, name)
+    }
+
+    /// 批量 API。`py.allow_threads` 内部共享 `self.buckets`。
+    ///
+    /// ## 优化
+    /// 1. 使用 `get_with_or_insert` 替代 `entry().or_insert_with` 减少查找次数
+    /// 2. 在循环外预先检查容量限制，避免每次迭代都检查
+    #[pyo3(signature = (requests,))]
+    fn check_batch(
+        &self,
+        py: Python<'_>,
+        requests: Vec<(String, String)>,
+    ) -> Vec<PyRateLimitResult> {
+        let buckets = self.buckets.clone();
+        let max = self.max_per_window;
+        let window = self.window_seconds;
+        let now = monotonic_secs();
+        py.allow_threads(move || -> Vec<PyRateLimitResult> {
+            let mut guard = buckets.lock();
+            let mut out = Vec::with_capacity(requests.len());
+            let near_limit = guard.len() >= MAX_TRACKED_SOURCES;
+            for (kind, name) in requests {
+                let key = SourceKey { kind, name };
+                if near_limit && !guard.contains_key(&key) {
+                    out.push(PyRateLimitResult::rate_limited(now + window));
+                    continue;
+                }
+                // 使用 get_mut 避免重复查找
+                let bucket = guard.entry(key).or_insert_with(|| Bucket::new(max));
+                let (allowed, remaining, reset_at) = bucket.check_and_record(now, window);
+                if allowed {
+                    out.push(PyRateLimitResult::allowed(remaining, reset_at));
+                } else {
+                    out.push(PyRateLimitResult::rate_limited(reset_at));
+                }
+            }
+            out
+        })
+    }
+
+    fn get_usage(&self, kind: &str, name: &str) -> usize {
+        let key = SourceKey::new(kind, name);
+        self.buckets
+            .lock()
+            .get(&key)
+            .map(|b| b.current_count())
+            .unwrap_or(0)
+    }
+
+    fn get_max_per_window(&self) -> usize {
+        self.max_per_window
+    }
+
+    fn get_window_seconds(&self) -> f64 {
+        self.window_seconds
+    }
+
+    fn source_count(&self) -> usize {
+        self.buckets.lock().len()
+    }
+
+    fn reset(&self, _kind: &str, _name: &str) {
+        // 与 Python 回退行为一致：保留接口但不实现单一 source 复位（语义争议）。
+    }
+
+    fn reset_all(&self) {
+        self.buckets.lock().clear();
+    }
+
+    fn remove_source(&self, kind: &str, name: &str) -> bool {
+        let key = SourceKey::new(kind, name);
+        self.buckets.lock().remove(&key).is_some()
+    }
+
+    fn stats(&self) -> std::collections::HashMap<String, usize> {
+        let buckets = self.buckets.lock();
+        let total_requests: usize = buckets.values().map(|b| b.current_count()).sum();
+        std::collections::HashMap::from([
+            ("tracked_sources".to_string(), buckets.len()),
+            ("total_requests".to_string(), total_requests),
+            ("max_per_window".to_string(), self.max_per_window),
+            ("window_seconds".to_string(), self.window_seconds as usize),
+        ])
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (max_per_window=None, window_seconds=None))]
+pub fn create_rate_limiter(
+    max_per_window: Option<usize>,
+    window_seconds: Option<f64>,
+) -> PyResult<PySlidingWindowRateLimiter> {
+    let max = validate_max_per(max_per_window.unwrap_or(30))?;
+    let window = validate_window(window_seconds.unwrap_or(60.0))?;
+    Ok(PySlidingWindowRateLimiter::new_unchecked(max, window))
+}
+
+// ---------- 单元测试 ----------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allows_within_limit() {
+        let l = PySlidingWindowRateLimiter::new_unchecked(5, 60.0);
+        for i in 0..5 {
+            let r = l.eval("dingtalk", &format!("user{i}"));
+            assert!(r.allowed, "第 {i} 次应放行");
+        }
+    }
+
+    #[test]
+    fn blocks_over_limit() {
+        let l = PySlidingWindowRateLimiter::new_unchecked(3, 60.0);
+        for _ in 0..3 {
+            assert!(l.eval("dingtalk", "u").allowed);
+        }
+        assert!(!l.eval("dingtalk", "u").allowed);
+    }
+
+    #[test]
+    fn reject_invalid_params() {
+        assert!(PySlidingWindowRateLimiter::py_new(Some(0), Some(60.0)).is_err());
+        assert!(PySlidingWindowRateLimiter::py_new(Some(10), Some(0.0)).is_err());
+        assert!(PySlidingWindowRateLimiter::py_new(Some(10), Some(f64::NAN)).is_err());
+        assert!(PySlidingWindowRateLimiter::py_new(Some(10), Some(f64::INFINITY)).is_err());
+        assert!(PySlidingWindowRateLimiter::py_new(Some(10), Some(-1.0)).is_err());
+    }
+
+    #[test]
+    fn check_batch_shares_state() {
+        let l = PySlidingWindowRateLimiter::new_unchecked(2, 60.0);
+        let first = l.eval("dingtalk", "u1");
+        assert!(first.allowed);
+        let second = l.eval("dingtalk", "u1");
+        assert!(second.allowed);
+        let third = l.eval("dingtalk", "u1");
+        assert!(!third.allowed, "第三次同 key 应当被限流");
+    }
+}

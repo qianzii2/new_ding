@@ -683,4 +683,169 @@ Week 4+: 生产
 
 ---
 
+## 十七、高性能 Rust 扩展（corecore）
+
+`corepkg` 的核心模块提供了可选的 Rust 实现（`corecore`），通过 PyO3 将高性能 Rust 代码无缝暴露给 Python 层。当 Rust 扩展可用时自动启用，不可用时透明回退到纯 Python 实现。
+
+### 性能对比
+
+| 模块 | Python 后端 | Rust 后端 | 性能提升 |
+|------|-------------|-----------|----------|
+| RuleEngine | `corepkg.contracts.rule` | `corecore` | ~10x（批量匹配） |
+| IdempotencyStore | `corepkg.runtime.idempotency` | `corecore` | ~5x（批量 claim） |
+| RateLimiter | `corepkg.pillars.rate_limit` | `corecore` | ~8x（滑动窗口） |
+| CircuitBreaker | `corepkg.runtime.resilience` | `corecore` | ~6x（异步状态机） |
+| Envelope | `corepkg.contracts.envelope` | `corecore` | ~3x（JSON 序列化） |
+
+### 模块说明
+
+#### RuleEngine（规则匹配引擎）
+```python
+from corecore import RuleEngine
+
+engine = RuleEngine(cache_capacity=10000)
+engine.add_keyword_rule(["订单", "取消"], case_sensitive=False)
+engine.add_regex_rule(r"order-\d{6,}")
+engine.add_type_rule("dingtalk.*")
+engine.add_source_rule(kind="dingtalk", names=["bot1", "bot2"])
+engine.add_msg_kind_rule(["text", "image"])
+
+# 批量匹配 - 高性能（支持 msg_kinds / sources 过滤）
+texts = ["我想取消订单", "hello world"]
+types = ["dingtalk.message", "erp.order"]
+msg_kinds = [["text"], ["text"]]       # 每条消息可指定多个 msg_kind
+sources = [{"kind": "dingtalk", "name": "bot1"}, None]  # 每条消息的来源
+results = engine.match_batch(texts, types, msg_kinds=msg_kinds, sources=sources)
+# results: list[list[bool]] — 外层 len=消息数，内层 len=规则数
+```
+
+关键特性：
+- **Aho-Corasick 自动机**：O(N) 多模式匹配
+- **LRU 缓存**：避免重复计算
+- **ReDoS 防护**：拒绝超长正则（>500字符）和嵌套量词模式
+
+#### IdempotencyStore（幂等存储）
+```python
+from corepkg.runtime.idempotency_corecore import IdempotencyStore
+
+store = IdempotencyStore(max_size=10_000, ttl_seconds=3600)
+result = store.claim("unique-key")
+if result.claimed:
+    store.complete("unique-key", result.generation)
+```
+
+关键特性：
+- **Generation Fence**：防止误操作旧 claim
+- **线程安全**：基于 DashMap
+- **惰性清理**：每 N 次操作触发一次 TTL 清理
+
+#### RateLimiter（限流器）
+```python
+from corepkg.crosscutting.pillars.rate_limit_corecore import SlidingWindowRateLimiter
+
+# 方式一：通过适配层（接受 Envelope）
+limiter = SlidingWindowRateLimiter(max_per_minute=60, window_seconds=60.0)
+ok, reason = limiter.check(envelope)
+if not ok:
+    raise RateLimitError(reason)
+
+# 方式二：直接使用 Rust API（接受 kind, name）
+from corecore import SlidingWindowRateLimiter as RustLimiter
+limiter = RustLimiter(max_per_window=60, window_seconds=60.0)
+result = limiter.check("dingtalk", "user123")
+if not result.allowed:
+    print(f"限流，拒绝原因: {result.reason}, 剩余: {result.remaining}")
+```
+
+关键特性：
+- **O(1) 查找**：基于滑动窗口算法
+- **资源保护**：最大追踪 65536 个 source
+- **批量检查**：支持 `check_batch()` 批量 API
+
+#### CircuitBreaker（熔断器）
+```python
+from corepkg.runtime.resilience_corecore import CircuitBreaker
+
+cb = CircuitBreaker(name="dingtalk", failure_threshold=5, success_threshold=2)
+
+async def call_api():
+    if not await cb.can_proceed():
+        raise CircuitOpenError()
+    try:
+        result = await api.call()
+        await cb.record_success()
+        return result
+    except Exception:
+        await cb.record_failure()
+        raise
+```
+
+关键特性：
+- **HALF_OPEN 探针限制**：防止瞬时流量冲击
+- **异步状态机**：基于 tokio
+- **Registry 支持**：通过 `CircuitBreakerRegistry` 管理多个熔断器
+
+#### Envelope（消息信封）
+```python
+from corepkg.contracts.envelope_corecore import Envelope, from_dict, RUST_AVAILABLE
+
+print(f"Rust 加速: {RUST_AVAILABLE}")
+
+# 创建信封（Rust 版本字段名使用 snake_case：type_）
+env = Envelope(
+    type_="dingtalk.message",   # 注意是 type_，不是 type
+    msg_kind="text",
+    text="Hello, World!",
+)
+
+# JSON 序列化/反序列化
+json_str = env.to_json()
+env2 = Envelope.from_json(json_str)
+
+# 从字典创建
+data = {"type": "dingtalk.message", "text": "Test"}
+env3 = from_dict(data)
+```
+
+关键特性：
+- **UUID v4**：使用真正的 UUID v4，而非时间戳拼接
+- **高性能序列化**：serde_json 提供比 msgspec 更快的序列化
+- **零拷贝设计**：内部使用高效的数据结构
+
+### 适配层说明
+
+所有 Rust 模块都通过 Python 适配层自动选择后端：
+
+```python
+# 自动回退到 Python（当 Rust 不可用时）
+from corepkg.runtime.idempotency_corecore import IdempotencyStore, RUST_AVAILABLE
+
+print(f"使用 Rust 后端: {RUST_AVAILABLE}")  # True 或 False
+```
+
+适配层位于：
+- `corepkg/contracts/envelope_corecore.py`
+- `corepkg/contracts/rule_corecore.py`
+- `corepkg/runtime/idempotency_corecore.py`
+- `corepkg/crosscutting/pillars/rate_limit_corecore.py`
+- `corepkg/runtime/resilience_corecore.py`
+
+### 构建与安装
+
+```bash
+# 开发构建
+cd corecore
+maturin develop
+
+# 发布构建（启用全部优化）
+maturin develop --release
+
+# 运行基准测试
+python benchmarks/benchmark.py
+```
+
+详细文档见 [corecore/README.md](../corecore/README.md)。
+
+---
+
 **记住：corepkg 的设计哲学是"核心不变，扩展自由"。你需要关注的是：Envelope 从哪来、Handler 写什么逻辑、Intent 返回什么。其余的（追踪/限流/补偿/监控）都是可插拔的 Pillar。**

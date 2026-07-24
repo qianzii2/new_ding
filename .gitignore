@@ -30,3 +30,9 @@ htmlcov/
 .idea/
 .vscode/
 *.swp
+
+# Corecore (Rust + Python hybrid)
+corecore/target/
+corecore/Cargo.lock
+corecore/.venv/
+corecore/.benchmarks/

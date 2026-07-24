@@ -86,3 +86,14 @@ from corepkg import (
     TopicRegistry,
 )
 ```
+
+## 依赖
+
+| 库 | 用途 |
+| --- | --- |
+| `msgspec` | Struct 定义、消息序列化 |
+| `anyio` | 异步 I/O、WebSocket 重连 |
+| `aiohttp` | HTTP 客户端（健康监控） |
+| `opentelemetry-api` / `opentelemetry-sdk` | 链路追踪 |
+
+**标准库**：asyncio, threading, enum, json, re, pathlib, dataclasses, logging, abc, typing, collections, contextvars 等。
