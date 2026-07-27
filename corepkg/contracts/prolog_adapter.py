@@ -8,7 +8,7 @@
     from corepkg.contracts.prolog_adapter import PrologEngine
 
     engine = PrologEngine()
-    engine.load("rules/business.pl")
+    engine.load("app/rules/business.pl")
 
     # 将 envelope 字段注入为事实
     env_dict = {
@@ -65,7 +65,7 @@ class PrologEngine:
         strict: 严格模式，未找到知识库时抛出异常
     """
 
-    knowledge_base_dir: Path = field(default_factory=lambda: Path("rules"))
+    knowledge_base_dir: Path = field(default_factory=lambda: Path("corepkg/rules"))
     strict: bool = False
 
     def __post_init__(self) -> None:

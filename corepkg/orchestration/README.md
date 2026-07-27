@@ -8,8 +8,8 @@
 
 | 文件 | 说明 |
 |------|------|
-| `step.py` | `Step`（步骤定义）、`StepStatus`（状态枚举） |
-| `workflow.py` | `@workflow` 装饰器 |
+| `step.py` | `Step`（步骤定义）、`StepStatus`（状态枚举）、`RunFn`、`CompensateFn` |
+| `workflow.py` | `@workflow` 装饰器、`Workflow` |
 | `saga.py` | `Saga`（编排器）、`SagaStatus` |
 | `compensation.py` | `compensation_order()`（补偿顺序工具） |
 
@@ -102,9 +102,11 @@ from corepkg.orchestration import (
     Saga,
     SagaStatus,
     compensation_order,
+    RunFn,
+    CompensateFn,
 )
 
-# SagaStore 实现
+# SagaStore 实现（如需要持久化）
 from corepkg.orchestration import SagaStore
 from adapters.workflows import MemorySagaStore, SqliteSagaStore
 ```

@@ -9,7 +9,7 @@
 ```
 crosscutting/
 ├── pillar.py           # Pillar 协议定义 + Container 组合根
-├── router.py           # IntentClassifier 协议 + RegexClassifier
+├── router.py           # IntentClassifier 协议 + RegexClassifier + ClassifierFn
 ├── plugin.py           # 插件机制
 ├── trace_store.py      # DispatchTrace + TraceStore（进程内 trace）
 └── pillars/            # 默认 Pillar 实现
@@ -40,7 +40,7 @@ Pillar 是横切关注点的可插拔抽象，每个 Pillar 是一个 Protocol +
 `Container` 是所有 Pillar 的组合根：
 
 ```python
-from corepkg.crosscutting.pillar import Container
+from corepkg.crosscutting import Container
 
 container = Container()
 container.install(
@@ -60,6 +60,40 @@ plugin = load_plugin("path/to/plugin")
 install_plugin(plugin)
 ```
 
+## 默认 Pillar 实现
+
+### SlidingWindowRateLimiter
+
+滑动窗口限流器：
+
+```python
+from corepkg.crosscutting import SlidingWindowRateLimiter
+
+limiter = SlidingWindowRateLimiter(max_per_minute=30)
+is_allowed = limiter.check("user_123")
+```
+
+### OTelTracePillar
+
+OpenTelemetry 链路追踪：
+
+```python
+from corepkg.crosscutting import OTelTracePillar
+
+trace_pillar = OTelTracePillar(service_name="new_ding")
+```
+
+### TopicRouterPillar
+
+语义话题路由：
+
+```python
+from corepkg.crosscutting import TopicRouterPillar
+
+router = TopicRouterPillar()
+topic = router.resolve(envelope)
+```
+
 ## 公共 API
 
 ```python
@@ -70,7 +104,12 @@ from corepkg.crosscutting import (
     TopicRouterPillar,
     AuditPillar,
     WorkflowPillar,
+    MatchPillar,
+    DispatchPillar,
+    SendPillar,
     RegexClassifier,
+    IntentClassifier,
+    ClassifierFn,
     PluginManifest,
     load_plugin,
     install_plugin,
@@ -80,5 +119,10 @@ from corepkg.crosscutting.pillars import (
     SlidingWindowRateLimiter,
     OTelTracePillar,
     TopicRouterPillar,
+)
+
+from corepkg.crosscutting.trace_store import (
+    TraceStore,
+    DispatchTrace,
 )
 ```

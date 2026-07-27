@@ -12,11 +12,39 @@
 
 | 文件 | 说明 |
 |------|------|
-| `envelope.py` | `Envelope`（统一消息体）、`SourceRef`（来源）、`Target`（目标） |
-| `intent.py` | `Intent`（声明式意图）、工厂函数 `send_text/send_image/send_file/audit_log/remember/raise_command` |
-| `rule.py` | `Rule`（协议）+ `RegexRule/KeywordRule/AllRule/AnyRule` 等实现 |
-| `semantic.py` | `SemanticTopic`（语义话题）、`TopicRegistry`（话题注册表） |
-| `commands.py` | `Command`（命令协议）、`CommandBus`（命令总线） |
+| `envelope.py` | `Envelope`（统一消息体）、`SourceRef`（来源）、`Target`（目标）、`MsgKind`、`SourceKind` |
+| `envelope.fbs` | FlatBuffers schema（与 Rust corecore/src/envelope.rs 对齐，用于高性能序列化） |
+| `intent.py` | `Intent`（声明式意图）、`IntentKind` + 工厂函数 `send_text/send_image/send_file/audit_log/remember/raise_command` |
+| `rule.py` | `Rule`（协议）+ `RegexRule/KeywordRule/AllRule/AnyRule/MsgKindRule/SourceRule/TypeRule` 等实现 |
+| `prolog_rule.py` | `PrologRule`（Prolog 知识规则） |
+| `prolog_adapter.py` | `PrologEngine`（SWI-Prolog 推理引擎）、`get_prolog_engine()` |
+| `semantic.py` | `SemanticTopic`（语义话题）、`TopicRegistry`（话题注册表）、`topic_from_type()`、`topic_from_event()`、`EventAction`、`IntentAction` |
+| `commands.py` | `Command`（命令协议）、`CommandBus`（命令总线）、`CommandRaised` 事件 |
+
+## FlatBuffers Schema
+
+`envelope.fbs` 定义了 `Envelope` 的二进制序列化格式，与 Rust `corecore` 实现对齐：
+
+```bash
+# 生成 Python 代码
+flatc --python -o corepkg/contracts/python/ corepkg/contracts/envelope.fbs
+
+# 生成 Rust 代码
+flatc --rust -o corecore/src/ corepkg/contracts/envelope.fbs
+```
+
+## Prolog 知识库
+
+`corepkg/rules/business.pl` 提供意图识别、优先级判断、升级规则等一阶逻辑推理能力：
+
+```prolog
+% 意图识别
+matches('intent:order') :- env(text, Text), contains_any(Text, ['订单', '下单', '购买']).
+matches('intent:complaint') :- env(text, Text), contains_any(Text, ['投诉', '不满', '退款']).
+
+% 优先级判断
+priority(high) :- env(user_tier, vip), (env(urgency, high); contains_any(Text, ['紧急', '急'])).
+```
 
 ## 核心类型
 
@@ -70,6 +98,22 @@ rule = KeywordRule("查询")
 rule = AllRule()
 ```
 
+### PrologRule (可选)
+
+使用 Prolog 知识库进行复杂业务规则匹配（需要安装 `pyswip` 和 SWI-Prolog）：
+
+```python
+from corepkg.contracts.prolog_rule import PrologRule
+from corepkg.contracts.prolog_adapter import get_prolog_engine
+
+engine = get_prolog_engine()
+engine.load("business.pl")
+
+rule = PrologRule(engine, rule_id="matches(X)")
+if rule.matches(envelope):
+    print("命中 Prolog 规则")
+```
+
 ## 设计约束
 
 1. **禁止从 `contracts/` 导入带 IO/网络/日志副作用的模块**
@@ -86,6 +130,7 @@ from corepkg.contracts import (
     SourceKind,
     MsgKind,
     Intent,
+    IntentKind,
     send_text,
     send_image,
     send_file,
@@ -96,7 +141,16 @@ from corepkg.contracts import (
     KeywordRule,
     AllRule,
     AnyRule,
+    MsgKindRule,
+    SourceRule,
+    TypeRule,
+    PrologRule,
+    PrologEngine,
+    get_prolog_engine,
     SemanticTopic,
+    TopicRegistry,
+    EventAction,
+    IntentAction,
     Command,
     CommandBus,
 )
