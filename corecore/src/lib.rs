@@ -2,9 +2,11 @@
 
 pub mod circuit_breaker;
 pub mod envelope;
+pub mod flatbuffers_serde;
 pub mod idempotency;
 pub mod rate_limiter;
 pub mod rule_engine;
+pub mod token_bucket;
 pub mod utils;
 
 use pyo3::prelude::*;
@@ -27,6 +29,10 @@ fn corecore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<rate_limiter::PyRateLimitResult>()?;
     m.add_function(wrap_pyfunction!(rate_limiter::create_rate_limiter, m)?)?;
 
+    m.add_class::<token_bucket::PyTokenBucketRateLimiter>()?;
+    m.add_class::<token_bucket::PyTokenBucketResult>()?;
+    m.add_function(wrap_pyfunction!(token_bucket::create_token_bucket, m)?)?;
+
     m.add_class::<circuit_breaker::PyCircuitBreaker>()?;
     m.add_class::<circuit_breaker::PyCircuitState>()?;
     m.add_class::<circuit_breaker::PyCircuitBreakerRegistry>()?;
@@ -41,6 +47,10 @@ fn corecore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
 
     m.add_class::<envelope::PyEnvelope>()?;
+
+    // FlatBuffers 序列化
+    m.add_function(wrap_pyfunction!(flatbuffers_serde::envelope_to_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(flatbuffers_serde::bytes_to_envelope, m)?)?;
 
     Ok(())
 }

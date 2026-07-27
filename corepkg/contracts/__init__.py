@@ -25,6 +25,8 @@ from .intent import (
     send_image,
     send_text,
 )
+from .prolog_adapter import PrologEngine, get_prolog_engine
+from .prolog_rule import PrologRule
 from .rule import (
     AllRule,
     AnyRule,
@@ -55,6 +57,8 @@ __all__ = [
     "KeywordRule",
     "MsgKind",
     "MsgKindRule",
+    "PrologEngine",
+    "PrologRule",
     "RegexRule",
     "Rule",
     "SemanticTopic",
@@ -65,6 +69,7 @@ __all__ = [
     "TopicRegistry",
     "TypeRule",
     "audit_log",
+    "get_prolog_engine",
     "raise_command",
     "remember",
     "send_file",

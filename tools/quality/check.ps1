@@ -145,6 +145,37 @@ if (-not $SkipAudit) {
     )
 }
 
+# ---- Go watchdog checks ----
+$Go = Get-Command go -ErrorAction SilentlyContinue
+if ($Go) {
+    $WatchdogDir = Join-Path $ProjectRoot "watchdog"
+    if (Test-Path $WatchdogDir) {
+        Write-Host "`n=== Go watchdog ===" -ForegroundColor Cyan
+        $global:LASTEXITCODE = 0
+
+        Push-Location $WatchdogDir
+        try {
+            & go test ./...
+            if ($LASTEXITCODE -ne 0) { $failures.Add("Go watchdog tests") }
+
+            & go vet ./...
+            if ($LASTEXITCODE -ne 0) { $failures.Add("Go watchdog vet") }
+
+            & go build -o watchdog.exe .
+            if ($LASTEXITCODE -ne 0) { $failures.Add("Go watchdog build (windows)") }
+
+            # Linux cross-compile
+            $env:GOOS = "linux"; $env:GOARCH = "amd64"
+            & go build -o watchdog .
+            Remove-Item "watchdog" -ErrorAction SilentlyContinue
+            if ($LASTEXITCODE -ne 0) { $failures.Add("Go watchdog build (linux cross-compile)") }
+            Remove-Item env:GOOS, env:GOARCH
+        } finally {
+            Pop-Location
+        }
+    }
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "`nFailed checks: $($failures -join ', ')" -ForegroundColor Red
     exit 1

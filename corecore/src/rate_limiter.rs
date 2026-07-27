@@ -83,20 +83,17 @@ impl PyRateLimitResult {
     }
 }
 
-#[derive(Debug, Clone, Hash, Eq, PartialEq)]
-struct SourceKey {
-    kind: String,
-    name: String,
-}
+/// 使用预分配的 key 字符串来减少结构体分配开销。
+/// 格式: "kind\0name\0" (用 null 分隔避免歧义)
+type SourceKey = String;
 
-impl SourceKey {
-    #[inline]
-    fn new(kind: &str, name: &str) -> Self {
-        Self {
-            kind: kind.to_string(),
-            name: name.to_string(),
-        }
-    }
+#[inline]
+fn make_key(kind: &str, name: &str) -> String {
+    let mut s = String::with_capacity(kind.len() + name.len() + 1);
+    s.push_str(kind);
+    s.push('\0');
+    s.push_str(name);
+    s
 }
 
 #[derive(Debug)]
@@ -166,7 +163,7 @@ impl PySlidingWindowRateLimiter {
 
     #[inline]
     fn eval(&self, kind: &str, name: &str) -> PyRateLimitResult {
-        let key = SourceKey::new(kind, name);
+        let key = make_key(kind, name);
         let now = monotonic_secs();
         let window = self.window_seconds;
         let max = self.max_per_window;
@@ -218,7 +215,7 @@ impl PySlidingWindowRateLimiter {
             let mut out = Vec::with_capacity(requests.len());
             let near_limit = guard.len() >= MAX_TRACKED_SOURCES;
             for (kind, name) in requests {
-                let key = SourceKey { kind, name };
+                let key = make_key(&kind, &name);
                 if near_limit && !guard.contains_key(&key) {
                     out.push(PyRateLimitResult::rate_limited(now + window));
                     continue;
@@ -237,7 +234,7 @@ impl PySlidingWindowRateLimiter {
     }
 
     fn get_usage(&self, kind: &str, name: &str) -> usize {
-        let key = SourceKey::new(kind, name);
+        let key = make_key(kind, name);
         self.buckets
             .lock()
             .get(&key)
@@ -266,7 +263,7 @@ impl PySlidingWindowRateLimiter {
     }
 
     fn remove_source(&self, kind: &str, name: &str) -> bool {
-        let key = SourceKey::new(kind, name);
+        let key = make_key(kind, name);
         self.buckets.lock().remove(&key).is_some()
     }
 

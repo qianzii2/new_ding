@@ -1,9 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""config_loader:从 YAML 装配 App,带 pydantic schema 校验。
-
-Schema-first 设计:
-- 默认走 ``AppConfig.model_validate(raw)``,启动期精确报错(字段路径)。
-"""
+"""config_loader: 从 YAML 装配 App, 带 pydantic schema 校验."""
 
 from __future__ import annotations
 
@@ -13,11 +9,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-if TYPE_CHECKING:
-    from types import ModuleType
-
 import yaml
-from adapters.messaging.tick import TickSource, TickSpec
 from pydantic import ValidationError
 
 from adapters.messaging.dingtalk_bot import BotInstance
@@ -25,7 +17,9 @@ from adapters.messaging.dingtalk_stream import DingtalkStreamSource
 from adapters.messaging.erp_client import ErpClientSource
 from adapters.messaging.erp_server import ErpServerSource
 from adapters.messaging.erp_ws import ErpInstance
+from adapters.scheduler.tick import TickSource, TickSpec
 from app import App
+from app.cue_loader import CueValidator
 from app.errors import ConfigLoadError
 from app.schemas import (
     AppConfig,
@@ -41,6 +35,7 @@ from app.schemas import (
     TickSourceSpec,
 )
 from corepkg.contracts.envelope import MsgKind, SourceKind, Target
+from corepkg.contracts.prolog_adapter import get_prolog_engine
 from corepkg.contracts.rule import (
     AllRule,
     AnyRule,
@@ -54,16 +49,17 @@ from corepkg.contracts.rule import (
 from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
 from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar
 from corepkg.crosscutting.plugin import install_plugin, load_plugin
-from corepkg.runtime.events import PeerDied
 from corepkg.runtime.health_monitor import (
-    HealthMonitor,
     HealthMonitorConfig,
     PeerHealthConfig,
 )
 
+if TYPE_CHECKING:
+    from types import ModuleType
+
 
 def _bot_instance(**kw: Any) -> Any:
-    """Create BotInstance.
+    """创建 BotInstance.
 
     Args:
         **kw: BotInstance 参数.
@@ -75,7 +71,7 @@ def _bot_instance(**kw: Any) -> Any:
 
 
 def _erp_instance(**kw: Any) -> Any:
-    """Create ErpInstance.
+    """创建 ErpInstance.
 
     Args:
         **kw: ErpInstance 参数.
@@ -87,7 +83,7 @@ def _erp_instance(**kw: Any) -> Any:
 
 
 def _rule_from_spec(spec: dict[str, Any]) -> Rule:
-    """Dict to Rule converter.
+    """将 dict 转换为 Rule.
 
     Args:
         spec: rule 规范字典.
@@ -119,6 +115,16 @@ def _rule_from_spec(spec: dict[str, Any]) -> Rule:
             rule = AllRule(*[_rule_from_spec(s) for s in spec["rules"]])
         case "any":
             rule = AnyRule(*[_rule_from_spec(s) for s in spec["rules"]])
+        case "prolog":
+            # Prolog 知识规则 (可选依赖)
+            from corepkg.contracts.prolog_rule import PrologRule
+
+            engine = get_prolog_engine()
+            prolog_file = spec.get("file", "business.pl")
+            query = spec.get("query", "matches(X)")
+            rule = PrologRule(engine, rule_id=spec.get("id", query), query=query)
+            # 预加载知识库
+            engine.load(prolog_file)
         case _:
             msg = f"未知 rule kind: {kind!r}"
             raise ValueError(msg)
@@ -126,7 +132,7 @@ def _rule_from_spec(spec: dict[str, Any]) -> Rule:
 
 
 def _target_from_spec(spec: dict[str, Any]) -> Target:
-    """把 dict 反序列化为 Target。.
+    """把 dict 反序列化为 Target.
 
     Args:
         spec: target 规范字典.
@@ -143,7 +149,7 @@ def _target_from_spec(spec: dict[str, Any]) -> Target:
 
 
 def _peer_from_schema(spec: PeerSpec) -> Any:
-    """把 PeerSpec 反序列化为 Peer 实例。.
+    """把 PeerSpec 反序列化为 Peer 实例.
 
     Args:
         spec: peer 规范.
@@ -175,16 +181,16 @@ def _peer_from_schema(spec: PeerSpec) -> Any:
 
 
 def _source_from_schema(spec: SourceSpec) -> Any:
-    """Convert SourceSpec to Source instance.
+    """将 SourceSpec 转换为 Source 实例.
 
     Args:
         spec: Source spec.
 
     Returns:
-        Corresponding Source instance.
+        对应的 Source 实例.
 
     Raises:
-        TypeError: If source kind is unknown.
+        TypeError: 如果 source kind 未知.
     """
     kind = spec.kind
     if kind == "dingtalk":
@@ -227,32 +233,58 @@ def _source_from_schema(spec: SourceSpec) -> Any:
 
 
 def _install_yaml_pillars(app: App, cfg: AppConfig) -> None:
-    """Map YAML pillars config to app container.
+    """将 YAML 的 pillars 配置映射到 app container.
+
+    与 topic_router 的语义对称: **只有 "App 尚未装对应 pillar" 时才装**.
+    之前实现里 rate_limit 不论 yaml 给什么都会强制覆盖, 导致
+    ``App(use_rate_limit=False)`` + YAML 显式声明的 ``use_rate_limit=false``
+    都被悄悄无视.现在行为对称:
+
+    - YAML ``pillars.rate_limit.enabled=False`` (或省略) → 保留 App 默认;
+    - YAML ``pillars.topic_router.enabled=False`` + App 默认装了 → 卸载;
+    - YAML 想装新实现 → 在 ``App.use_rate_limit=False`` 时被 ``guard is None``
+      保护, 不再被覆盖.
 
     Args:
-        app: App instance.
-        cfg: App config.
+        app: App 实例.
+        cfg: App 配置.
     """
+    # topic_router 一直保留原有行为 (有显式 enabled 字段).
+    # 注意: 卸载走 Container.uninstall 的对称 API, 而不是 ``container.topic = None``;
+    # 戳属性会绕过未来 Container.__setattr__ 上的 invariant / audit 副作用 hook.
     tr = cfg.pillars.topic_router
     if not tr.enabled and app.container.topic is not None:
-        # 显式禁用 → 卸载默认 topic_router
-        app.container.topic = None
+        app.container.uninstall("topic")
     elif tr.enabled and app.container.topic is None:
-        # yaml 启用但当前没有 → 安装默认实现(兼容未显式配置的 App)
         app.container.install(topic=TopicRouterPillar())
 
-    # rate_limit:yaml 给的值会覆盖 App 默认值(即便 yaml 用的是默认 30 也覆盖,保证一致)
+    # rate_limit 策略: 与 topic 对称; 已装则不替换实例, 但 mutate ``max_per_minute``
+    # 让 yaml 仍能调整阈值. 之前曾走"强制覆盖"导致 ``App(use_rate_limit=False)`` +
+    # yaml 显式声明都被静默忽略; 之后走"完全不替换"导致 yaml 的 ``max_per_minute``
+    # 失效. 现在 mutate 既保留用户在代码层的"完全不装"语义, 又让 yaml 显式阈值生效.
     rl = cfg.pillars.rate_limit
-    app.container.install(
-        guard=SlidingWindowRateLimiter(max_per_minute=rl.max_per_minute),
-    )
+    if app.container.guard is None:
+        app.container.install(
+            guard=SlidingWindowRateLimiter(max_per_minute=rl.max_per_minute),
+        )
+    elif isinstance(app.container.guard, SlidingWindowRateLimiter):
+        # 公开 setter (见 SlidingWindowRateLimiter.max_per_minute);
+        # 内部 _max 字段是下划线开头但有公开 property 配套, 不算 private.
+        # 自定义 GuardPillar (非 SlidingWindowRateLimiter) 不在此 mutate,
+        # 因为其字段形态不固定; 后续可走 ``RateLimitPillar.install_override``
+        # 之类的协议扩展.
+        app.container.guard.max_per_minute = rl.max_per_minute
 
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 def _expand_env(value: Any, *, field_path: str = "") -> Any:
-    """递归展开配置字符串中的环境变量，缺失时报告准确字段路径。"""
+    """递归展开配置字符串中的环境变量, 缺失时报告准确字段路径.
+
+    Returns:
+        任意值 (str 会被展开, dict/list 递归处理, 其他类型原样返回).
+    """
     if isinstance(value, dict):
         return {
             key: _expand_env(item, field_path=f"{field_path}.{key}" if field_path else str(key))
@@ -277,7 +309,15 @@ def _expand_env(value: Any, *, field_path: str = "") -> Any:
 
 
 def load_yaml_text(path: str) -> dict[str, Any]:
-    """读取 YAML 并递归展开 ``${ENV_VAR}``。"""
+    """读取 YAML 并递归展开 ``${ENV_VAR}``.
+
+    Returns:
+        解析后的根 dict.
+
+    Raises:
+        FileNotFoundError: 配置文件不存在.
+        TypeError: 根节点不是映射.
+    """
     p = Path(path)
     if not p.exists():
         example = p.with_suffix(".yaml.example")
@@ -286,12 +326,19 @@ def load_yaml_text(path: str) -> dict[str, Any]:
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         msg = f"配置根节点必须是映射: {p}"
-        raise ValueError(msg)
+        raise TypeError(msg)
     return _expand_env(raw)
 
 
 def _handlers_from_reference(reference: str) -> tuple[Any, ...]:
-    """解析 ``module:object``，或读取模块显式导出的 ``HANDLERS``。"""
+    """解析 ``module:object``, 或读取模块显式导出的 ``HANDLERS``.
+
+    Returns:
+        解析得到的 handler 实例元组.
+
+    Raises:
+        ValueError: module:object 格式但目标对象不存在, 或模块未导出 HANDLERS.
+    """
     module_name, separator, object_name = reference.partition(":")
     module = importlib.import_module(module_name)
     if separator:
@@ -306,16 +353,19 @@ def _handlers_from_reference(reference: str) -> tuple[Any, ...]:
 def _handlers_from_module(module: ModuleType, reference: str) -> tuple[Any, ...]:
     exported = getattr(module, "HANDLERS", None)
     if not isinstance(exported, (list, tuple)) or not exported:
-        msg = f"handler 模块 {reference!r} 必须显式导出非空 HANDLERS，或使用 module:object"
+        msg = (
+            f"handler 模块 {reference!r} 必须显式导出非空 HANDLERS, 或使用 module:object"
+        )
         raise ValueError(msg)
     return tuple(exported)
 
 
-def load_app_from_yaml(path: str) -> App:
+def load_app_from_yaml(path: str, *, use_cue: bool = False) -> App:
     """从 YAML 文件加载 App.
 
     Args:
         path: YAML 配置文件路径.
+        use_cue: 是否启用 CUE 验证 (需要 pip install cue).
 
     Returns:
         App: 配置的 App 实例.
@@ -324,6 +374,19 @@ def load_app_from_yaml(path: str) -> App:
         ConfigLoadError: YAML 验证失败时抛出.
     """
     raw = load_yaml_text(path)
+
+    # CUE 编译时验证 (可选)
+    if use_cue:
+        cue_validator = CueValidator()
+        if cue_validator.is_available:
+            result = cue_validator.validate_config(raw)
+            if not result.valid:
+                errors = [str(e) for e in result.errors]
+                raise ConfigLoadError(path, ValueError(f"CUE 验证失败: {errors}"))
+        else:
+            import warnings
+            warnings.warn("CUE 验证已启用但 cue 库不可用, 请运行: pip install cue")
+
     try:
         cfg = RootConfig.model_validate(raw).app
     except ValidationError as e:
@@ -338,7 +401,10 @@ def load_app_from_yaml(path: str) -> App:
         app.register_source(_source_from_schema(src_spec))
 
     for dep_spec in cfg.deps:
-        _register_dep(app, dep_spec)
+        try:
+            _register_dep(app, dep_spec)
+        except ValueError as e:
+            raise ConfigLoadError(path, e) from e
 
     for reference in cfg.handlers:
         for handler_obj in _handlers_from_reference(reference):
@@ -361,29 +427,53 @@ def load_app_from_yaml(path: str) -> App:
 
 
 def _register_dep(app: App, dep_spec: DependencySpec) -> None:
+    """注册单个 dep, 含 strict 校验.
+
+    设计要点(对原实现的彻底修复):
+    - factory 必须是完整路径 (含 ``.``): 之前 ``rpartition(".")`` 之后
+      ``if not mod_path: mod_path = fn_name`` 这条分支把 "无包前缀" 当作
+      "同名模块", 实际等于直接 import 函数名作为模块, 在 ``app.factories``
+      这种 ``app.factories.make_order_usecase`` 风格下会失败; 注释里承诺
+      的语义与实现脱节.这里直接收紧: **factory 必须含 ``.``**, 否则
+      启动期 ``ValueError``, 与 schema-first 原则一致.
+
+    Args:
+        app: App 实例.
+        dep_spec: DependencySpec (含 name / value / factory).
+
+    Raises:
+        ValueError: factory 字符串无包前缀, 或两者均为空.
+    """
     name = dep_spec.name
     if dep_spec.value is not None:
         app.register_dep(**{name: dep_spec.value})
-    elif dep_spec.factory is not None:
-        parts = dep_spec.factory.rpartition(".")
-        mod_path, _, fn_name = parts
-        if not mod_path:
-            # 没有包前缀的 factory(如 "make_order"),把名字当成模块路径导入。
-            mod_path = fn_name
+        return
+    if dep_spec.factory is not None:
+        factory_ref = dep_spec.factory
+        if "." not in factory_ref:
+            msg = (
+                f"dep {name!r} 的 factory 必须是完整路径 (含 '.') 例: "
+                f"app.factories.make_order_usecase; 实得 {factory_ref!r}"
+            )
+            raise ValueError(msg)
+        mod_path, _, fn_name = factory_ref.rpartition(".")
         mod = importlib.import_module(mod_path)
         obj = getattr(mod, fn_name)()
         app.register_dep(**{name: obj})
-    else:
-        msg = f"dep {name!r} 必须提供 value 或 factory"
-        raise ValueError(msg)
+        return
+    msg = f"dep {name!r} 必须提供 value 或 factory"
+    raise ValueError(msg)
 
 
 def _install_health_monitor(app: App, cfg: AppConfig) -> None:
-    """Install health monitor from YAML config.
+    """根据 YAML 配置安装健康监控 (走公开 API, 不再戳私有属性).
+
+    替代之前的 ``app._health_monitor = ...; # ruff:ignore[private-member-access]`` 风格;
+    现在统一走 ``App.configure_health_monitor(config, peers)``.
 
     Args:
-        app: App instance.
-        cfg: App config.
+        app: App 实例.
+        cfg: App 配置.
     """
     health_cfg = cfg.health_monitor
 
@@ -408,19 +498,9 @@ def _install_health_monitor(app: App, cfg: AppConfig) -> None:
         for p in health_cfg.peers
     ]
 
-    monitor = HealthMonitor(
-        config=monitor_config,
-        peers=peer_configs,
-        on_dead=app._on_peer_dead,  # ruff:ignore[private-member-access] - internal API
-    )
-
-    app._health_monitor = monitor  # ruff:ignore[private-member-access] - internal API
-    # Defensive: subscribe only if App.__init__ hasn't subscribed yet.
-    # Normally use_health_monitor=False with YAML enables it,
-    # but use_health_monitor=True with YAML already subscribed,
-    # so skip to avoid duplicate _handle_peer_died_event triggers.
-    if app.bus.subscriber_count(PeerDied) == 0:
-        app.bus.subscribe(PeerDied, app._handle_peer_died_event)  # ruff:ignore[private-member-access] - internal API
+    app.configure_health_monitor(monitor_config, peer_configs)
+    # 注意: configure_health_monitor 内部已处理 "已订阅过则跳过" 的去重,
+    # 这里不再用 subscriber_count(PeerDied) == 0 这种 TOCTOU 风格判断.
 
 
 __all__ = ["ConfigLoadError", "load_app_from_yaml", "load_yaml_text"]

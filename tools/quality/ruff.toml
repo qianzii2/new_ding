@@ -41,6 +41,7 @@ convention = "google"
     "magic-value-comparison",
     "assert",
     "private-member-access",
+    "import-private-name",
 ]
 "*.py" = ["implicit-namespace-package"]
 

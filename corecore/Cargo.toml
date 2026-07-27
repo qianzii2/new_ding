@@ -6,6 +6,10 @@ authors = ["new_ding contributors"]
 license = "Apache-2.0"
 description = "为 corepkg 提供的高性能 Rust 扩展"
 
+[features]
+default = ["flatbuffers"]
+flatbuffers = []
+
 [lib]
 # 名称固定为 `corecore`，让 Python 适配层与构建产物一致。
 name = "corecore"
@@ -36,6 +40,9 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# FlatBuffers 高性能序列化
+flatbuffers = { version = "0.25", optional = true }
+
 # 多模式字符串匹配（用于关键词规则优化）
 aho-corasick = "1"
 
@@ -53,13 +60,9 @@ uuid = { version = "1", default-features = false, features = ["v4"] }
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-# PyO3 会把 `panic!` 翻译为 Python 异常；启用 abort 会在 panic 时直接杀死宿主解释器。
-# 这里保持 unwind，便于 PyO3 在 #[pymethods] 中产生可处理的错误。
+# PyO3 会把 `panic!` 翻译为 Python 异常；保持 unwind。
 panic = "unwind"
 strip = true
-# 启用链接时优化
-# link-time-optimization 需要 LTO 已经设置为 fat
-# 减小二进制体积
 overflow-checks = false
 
 # 针对 PyO3 扩展模块的额外优化

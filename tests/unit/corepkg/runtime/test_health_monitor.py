@@ -581,8 +581,192 @@ class TestHealthMonitorIntegration:
             await monitor.stop()
 
 
+# ============================================================
+# /health/ready lifecycle 探测测试
+# ============================================================
+
+
+class TestHealthEndpointLifecycle:
+    """三个健康端点按 AppLifecycle 返回正确状态码.
+
+    验证:
+    - /health/live: 恒返 200（只要事件循环能响应）
+    - /health/ready: READY 时 200, 其余状态（STARTING/STOPPING/STOPPED）503
+    - /health: JSON 含 lifecycle 字段
+    - lifecycle_getter 为 None 时（向后兼容）: 所有端点恒返 200
+    """
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_health_live_always_200(unused_tcp_port_factory) -> None:
+        """/health/live 不管什么 lifecycle 都应返回 200."""
+        from enum import Enum, auto
+
+        from corepkg.runtime.health_monitor import HealthMonitor, HealthMonitorConfig
+
+        class FakeLifecycle(Enum):
+            STARTING = auto()
+            READY = auto()
+            STOPPING = auto()
+            STOPPED = auto()
+
+        for lc in FakeLifecycle:
+            config = HealthMonitorConfig(
+                self_node_id="test",
+                health_port=unused_tcp_port_factory(),
+            )
+            monitor = HealthMonitor(
+                config=config,
+                peers=[],
+                lifecycle_getter=lambda lc=lc: lc,
+            )
+            await monitor.start()
+            try:
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(
+                        f"http://127.0.0.1:{config.health_port}/health/live",
+                    ) as resp:
+                        expect_equal(
+                            resp.status, 200,
+                            f"/health/live 返回 200 (lifecycle={lc.name})",
+                        )
+            finally:
+                await monitor.stop()
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_health_ready_503_when_not_ready(unused_tcp_port_factory) -> None:
+        """/health/ready 在非 READY 状态时返回 503."""
+        from enum import Enum, auto
+
+        from corepkg.runtime.health_monitor import HealthMonitor, HealthMonitorConfig
+
+        class FakeLifecycle(Enum):
+            STARTING = auto()
+            READY = auto()
+            STOPPING = auto()
+            STOPPED = auto()
+
+        non_ready = {FakeLifecycle.STARTING, FakeLifecycle.STOPPING, FakeLifecycle.STOPPED}
+        for lc in non_ready:
+            config = HealthMonitorConfig(
+                self_node_id="test",
+                health_port=unused_tcp_port_factory(),
+            )
+            monitor = HealthMonitor(
+                config=config,
+                peers=[],
+                lifecycle_getter=lambda lc=lc: lc,
+            )
+            await monitor.start()
+            try:
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(
+                        f"http://127.0.0.1:{config.health_port}/health/ready",
+                    ) as resp:
+                        expect_equal(
+                            resp.status, 503,
+                            f"/health/ready 返回 503 (lifecycle={lc.name})",
+                        )
+            finally:
+                await monitor.stop()
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_health_ready_200_when_ready(unused_tcp_port_factory) -> None:
+        """/health/ready 在 READY 状态时返回 200."""
+        from enum import Enum, auto
+
+        from corepkg.runtime.health_monitor import HealthMonitor, HealthMonitorConfig
+
+        class FakeLifecycle(Enum):
+            READY = auto()
+
+        config = HealthMonitorConfig(
+            self_node_id="test",
+            health_port=unused_tcp_port_factory(),
+        )
+        monitor = HealthMonitor(
+            config=config,
+            peers=[],
+            lifecycle_getter=lambda: FakeLifecycle.READY,
+        )
+        await monitor.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    f"http://127.0.0.1:{config.health_port}/health/ready",
+                ) as resp:
+                    expect_equal(resp.status, 200, "/health/ready 返回 200 (lifecycle=READY)")
+        finally:
+            await monitor.stop()
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_health_endpoint_no_lifecycle_getter_backward_compat(
+        unused_tcp_port_factory,
+    ) -> None:
+        """lifecycle_getter=None 时所有端点恒返 200（向后兼容）."""
+        from corepkg.runtime.health_monitor import HealthMonitor, HealthMonitorConfig
+
+        config = HealthMonitorConfig(
+            self_node_id="test",
+            health_port=unused_tcp_port_factory(),
+        )
+        monitor = HealthMonitor(config=config, peers=[])  # 不传 lifecycle_getter
+        await monitor.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                for path in ("/health/live", "/health/ready", "/health"):
+                    async with session.get(
+                        f"http://127.0.0.1:{config.health_port}{path}",
+                    ) as resp:
+                        expect_equal(
+                            resp.status, 200,
+                            f"{path} 返回 200 (无 lifecycle_getter)",
+                        )
+        finally:
+            await monitor.stop()
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_health_endpoint_returns_json_with_lifecycle(
+        unused_tcp_port_factory,
+    ) -> None:
+        """/health 返回的 JSON 包含 lifecycle 字段."""
+        from enum import Enum, auto
+
+        from corepkg.runtime.health_monitor import HealthMonitor, HealthMonitorConfig
+
+        class FakeLifecycle(Enum):
+            READY = auto()
+
+        config = HealthMonitorConfig(
+            self_node_id="test",
+            health_port=unused_tcp_port_factory(),
+        )
+        monitor = HealthMonitor(
+            config=config,
+            peers=[],
+            lifecycle_getter=lambda: FakeLifecycle.READY,
+        )
+        await monitor.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    f"http://127.0.0.1:{config.health_port}/health",
+                ) as resp:
+                    expect_equal(resp.status, 200)
+                    body = await resp.json()
+                    expect_in("lifecycle", body, 'body 包含 "lifecycle" 字段')
+                    expect_equal(body["lifecycle"], "READY")
+        finally:
+            await monitor.stop()
+
+
 __all__ = [
     "TestCreateHealthMonitorFromConfig",
+    "TestHealthEndpointLifecycle",
     "TestHealthMonitorConfig",
     "TestHealthMonitorIntegration",
     "TestHealthMonitorLifecycle",

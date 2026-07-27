@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class BotPeerSpec(BaseModel):
-    """Bot peer specification."""
+    """钉钉机器人对端规范."""
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["bot"]
@@ -28,7 +28,7 @@ class BotPeerSpec(BaseModel):
 
 
 class ErpPeerSpec(BaseModel):
-    """ERP peer specification."""
+    """ERP 对端规范."""
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["erp"]
@@ -47,7 +47,7 @@ PeerSpec = Annotated[
 
 
 class DingtalkSourceSpec(BaseModel):
-    """DingTalk source specification."""
+    """钉钉消息源规范."""
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["dingtalk"]
@@ -57,7 +57,7 @@ class DingtalkSourceSpec(BaseModel):
 
 
 class ErpServerSourceSpec(BaseModel):
-    """ERP server source specification."""
+    """ERP 服务端消息源规范."""
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["erp_server"]
@@ -66,7 +66,7 @@ class ErpServerSourceSpec(BaseModel):
 
 
 class ErpClientSourceSpec(BaseModel):
-    """ERP client source specification."""
+    """ERP 客户端消息源规范."""
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["erp_client"]
@@ -75,18 +75,18 @@ class ErpClientSourceSpec(BaseModel):
 
 
 class TickEntrySpec(BaseModel):
-    """Tick entry specification."""
+    """Tick 触发项规范."""
 
     model_config = ConfigDict(extra="forbid")
     id: str
-    at: str  # HH:MM
+    at: str  # HH:MM 格式
     env_type: str = "tick.fire"
     text: str = ""
     content: dict[str, Any] = Field(default_factory=dict)
 
 
 class TickSourceSpec(BaseModel):
-    """Tick source specification."""
+    """Tick 触发源规范."""
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["tick"]
@@ -104,7 +104,7 @@ SourceSpec = Annotated[
 
 
 class DependencySpec(BaseModel):
-    """Dependency specification."""
+    """依赖项规范."""
 
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -116,21 +116,21 @@ class DependencySpec(BaseModel):
 
 
 class TopicRouterPillarConfig(BaseModel):
-    """Topic router pillar config."""
+    """Topic router pillar 配置."""
 
     model_config = ConfigDict(extra="forbid")
     enabled: bool = True
 
 
 class RateLimitPillarConfig(BaseModel):
-    """Rate limit pillar config."""
+    """Rate limit pillar 配置."""
 
     model_config = ConfigDict(extra="forbid")
     max_per_minute: int = 30
 
 
 class PillarsConfig(BaseModel):
-    """Pillars configuration."""
+    """Pillars 整体配置."""
 
     model_config = ConfigDict(extra="forbid")
     topic_router: TopicRouterPillarConfig = Field(
@@ -158,25 +158,25 @@ class HealthMonitorConfigSpec(BaseModel):
     """健康监控总配置."""
 
     model_config = ConfigDict(extra="forbid")
-    enabled: bool = False  # default False, must be explicitly enabled
-    self_node_id: str = "node"  # this node's ID
-    health_port: int = 8080  # port for /health endpoint on this node
-    phi_threshold: float = 8.0  # phi > this value means dead (default 8.0 = 99.9999% confidence)
-    check_interval: float = 5.0  # check interval in seconds
-    peers: list[PeerHealthSpec] = Field(default_factory=list)  # peer list
+    enabled: bool = False  # 默认 False,必须显式开启
+    self_node_id: str = "node"  # 本节点 ID
+    health_port: int = 8080  # 本节点 /health 端点端口
+    phi_threshold: float = 8.0  # phi 大于该值视为节点死亡(默认 8.0 对应 99.9999% 置信度)
+    check_interval: float = 5.0  # 健康检查间隔(秒)
+    peers: list[PeerHealthSpec] = Field(default_factory=list)  # 对端列表
 
 
 # ---------- Rule(Rule 的 discriminated union 用 model_validator 简化) ----------
 
 
 class RuleSpec(BaseModel):
-    """Rule discriminated union on ``kind``.
+    """Rule 在 ``kind`` 上的判别联合.
 
-    不同 kind 对应不同字段;本 spec 用 model_validator 检查必填字段组合。
+    不同 kind 对应不同字段;本 spec 用 model_validator 检查必填字段组合.
     """
 
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["keyword", "regex", "msg_kind", "source", "type", "all", "any"]
+    kind: Literal["keyword", "regex", "msg_kind", "source", "type", "all", "any", "prolog"]
     keywords: list[str] | None = None
     pattern: str | None = None
     case_sensitive: bool = False
@@ -184,6 +184,9 @@ class RuleSpec(BaseModel):
     source_kind: str | None = None
     source_names: list[str] | None = None
     rules: list[RuleSpec] | None = None
+    # Prolog 规则专用字段
+    file: str | None = None  # 知识库文件名
+    query: str | None = None  # 查询谓词, 默认为 matches(X)
 
     @model_validator(mode="after")
     def _check_required_fields(self) -> RuleSpec:
@@ -209,7 +212,7 @@ RuleSpec.model_rebuild()
 
 
 class AppConfig(BaseModel):
-    """应用配置；未知字段在启动期直接拒绝。"""
+    """应用配置; 未知字段在启动期直接拒绝."""
 
     model_config = ConfigDict(extra="forbid")
     peers: list[PeerSpec] = Field(default_factory=list)
@@ -224,7 +227,7 @@ class AppConfig(BaseModel):
 
 
 class RootConfig(BaseModel):
-    """YAML 唯一根结构，避免根字段被静默忽略."""
+    """YAML 唯一根结构, 避免根字段被静默忽略."""
 
     model_config = ConfigDict(extra="forbid")
     app: AppConfig

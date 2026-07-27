@@ -7,7 +7,7 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
-from adapters.messaging.tick import TickSource, TickSpec
+from adapters.scheduler.tick import TickSource, TickSpec
 
 from corepkg.contracts.envelope import SourceKind
 from tests.unit.adapters.asserts import expect_equal, expect_true

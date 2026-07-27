@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""App 容器实现 - 由 ``app.__init__`` 重新导出。"""
+"""App 容器实现, 由 ``app.__init__`` 重新导出.."""
 
 from __future__ import annotations
 
@@ -8,7 +8,10 @@ import importlib
 import os
 import signal
 import sys
-from typing import TYPE_CHECKING, Any
+from enum import Enum, auto
+from typing import TYPE_CHECKING, Callable, Any
+
+import msgspec
 
 from app._msgspec_serializer import _dump
 from corepkg.contracts.commands import (
@@ -17,13 +20,16 @@ from corepkg.contracts.commands import (
 )
 from corepkg.crosscutting.pillar import Container
 
-# 条件导入 - 放在文件顶部以满足 Ruff RUF025 规则检查
+# 条件导入, 放在文件顶部以满足 Ruff RUF025 规则检查
 from corepkg.crosscutting.pillars.otel_trace import (
     OTelTracePillar,
     bootstrap_telemetry,
 )
 from corepkg.crosscutting.pillars.rate_limit import (
     SlidingWindowRateLimiter as _DefaultRateLimiter,
+)
+from corepkg.crosscutting.pillars.token_bucket_corecore import (
+    TokenBucketRateLimiter as _TokenBucketRateLimiter,
 )
 from corepkg.crosscutting.pillars.topic_router import (
     TopicRouterPillar as _DefaultTopicRouter,
@@ -60,21 +66,59 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+def _stamp_intent(intent: Intent, *, env_id: str, trace_id: str) -> Intent:
+    """给 CommandBus 派生的 Intent 回填 ``env_id`` / ``trace_id``.
+
+    与 ``corepkg.runtime.matching.HandlerGroup._stamp`` 行为对齐:
+    仅当空才回填, 避免覆盖 handler 主动设置的值.
+
+    之所以需要单独的辅助函数: Intent 是 ``frozen=True``, 不能直接赋值;
+    用 ``msgspec.structs.replace`` 构造新实例.
+
+    Args:
+        intent: 待回填的 Intent.
+        env_id: 上游 envelope.id.
+        trace_id: 上游 trace_id.
+
+    Returns:
+        Intent: 已注入 env_id / trace_id 的新 Intent (若原本已存在则保留原值).
+    """
+    updates: dict[str, Any] = {}
+    if not intent.env_id:
+        updates["env_id"] = env_id
+    if trace_id and not intent.trace_id:
+        updates["trace_id"] = trace_id
+    if not updates:
+        return intent
+    return msgspec.structs.replace(intent, **updates)
+
+
+class AppLifecycle(Enum):
+    STARTING = 1
+    READY = 2
+    STOPPING = 3
+    STOPPED = 4
+
+    def __repr__(self) -> str:
+        return self.name
+
+
 class _App:
-    """应用容器 - 编排 source + peer + handler + deps。"""
+    """应用容器, 编排 source + peer + handler + deps.."""
 
     def __init__(
         self,
         *,
         use_topic_router: bool = True,
         use_rate_limit: bool = True,
+        rate_limit_kind: str = "sliding_window",
         rate_limit_max_per_minute: int = 30,
         use_otel_trace: bool = True,
         otel_service_name: str = "new_ding",
         otlp_endpoint: str | None = None,
         use_idempotency: bool = True,
         use_anyio: bool = False,
-        use_router_hook: bool = False,  # 默认关闭,显式开启以启用 LLM 意图分类
+        use_router_hook: bool = False,  # 默认关闭, 显式开启以启用 LLM 意图分类
         router_threshold: float = 0.7,
         # resilience 配置
         use_resilience: bool = True,
@@ -86,7 +130,7 @@ class _App:
         use_health_monitor: bool = False,
         health_config: HealthMonitorConfig | None = None,
         health_peers: list[PeerHealthConfig] | None = None,
-        # hop_limit:控制消息递归深度,防止循环路由
+        # hop_limit: 控制消息递归深度, 防止循环路由
         hop_limit: int = 5,
     ) -> None:
         self.use_anyio = use_anyio
@@ -99,10 +143,15 @@ class _App:
         self.handlers = self.container.handlers
         self.deps = self.container.deps
         self._command_bus: CommandBus | None = None
-        # 后台 fire-and-forget task 集合(EventBus.dispatch 创建);
-        # App.stop() 时统一 cancel,避免 task 跨生命周期泄漏。
+        # 后台 fire-and-forget task 集合 (EventBus.dispatch 创建);
+        # App.stop() 时统一 cancel, 避免 task 跨生命周期泄漏.
         self._bg_tasks: set[asyncio.Task[Any]] = set()
-        # resilience 配置(即使 use_resilience=False 也初始化为 None)
+        # App.stop() 完成后置 True; 之后 _emit 直接丢弃, 防止 task 跨循环生命周期泄漏.
+        # App.start() 会重新置回 False, 允许 stop -> start 循环.
+        self._stopped: bool = False
+        # 细粒度生命周期状态，供外部 watchdog 探测使用.
+        self._lifecycle: AppLifecycle = AppLifecycle.STOPPED
+        # resilience 配置 (即使 use_resilience=False 也初始化为 None)
         self.use_resilience = use_resilience
         self._circuit_breakers: CircuitBreakerRegistry | None = None
         self._retry_config: RetryConfig | None = None
@@ -127,22 +176,28 @@ class _App:
                 config=config,
                 peers=peer_configs,
                 on_dead=self._on_peer_dead,
+                lifecycle_getter=lambda: self._lifecycle,
             )
-            # 订阅健康检查事件(EventBus.subscribe 不去重,
-            # config_loader 不再重复订阅,见 _install_health_monitor 的
-            # self.bus.subscriber_count(PeerDied) 检查)。
+            # 订阅健康检查事件 (EventBus.subscribe 不去重;
+            # config_loader 不再重复订阅, 见 _install_health_monitor 的
+            # self.bus.subscriber_count (PeerDied) 检查).
             self.bus.subscribe(PeerDied, self._handle_peer_died_event)
         if use_router_hook:
             self.container.classifier = RegexClassifier(threshold=router_threshold)
         if use_topic_router:
             self.container.install(topic=_DefaultTopicRouter())
         if use_rate_limit:
-            self.container.install(
-                guard=_DefaultRateLimiter(max_per_minute=rate_limit_max_per_minute),
-            )
+            if rate_limit_kind == "token_bucket":
+                self.container.install(
+                    guard=_TokenBucketRateLimiter(rate=0.5, capacity=rate_limit_max_per_minute),
+                )
+            else:
+                self.container.install(
+                    guard=_DefaultRateLimiter(max_per_minute=rate_limit_max_per_minute),
+                )
         if use_otel_trace:
-            # 显式在 App 构造期 bootstrap(传入 otlp_endpoint 时),
-            # 替代旧 OTelTracePillar 在 __init__ 里偷偷设全局 provider 的副作用。
+            # 显式在 App 构造期 bootstrap (传入 otlp_endpoint 时),
+            # 替代旧 OTelTracePillar 在 __init__ 里偷偷设全局 provider 的副作用.
             if otlp_endpoint is not None or os.environ.get("OTEL_CONSOLE_EXPORTER") == "1":
                 bootstrap_telemetry(
                     service_name=otel_service_name,
@@ -152,7 +207,7 @@ class _App:
                 trace=OTelTracePillar(
                     service_name=otel_service_name,
                     otlp_endpoint=otlp_endpoint,
-                )
+                ),
             )
         if use_idempotency:
             self.idempotency_cache: InMemoryIdempotencyCache | None = InMemoryIdempotencyCache()
@@ -160,17 +215,17 @@ class _App:
             self.idempotency_cache = None
 
     def register_source(self, source: Source) -> None:
-        """注册 source。.
+        """注册 source.
 
         Args:
             source: 要注册的 Source 实例.
         """
         self.sources.append(source)
 
-    # ---- 兼容旧 API(redirect 到 container) ----------------------------
+    # ---- 兼容旧 API (redirect 到 container) ----------------------------
 
     def register_peer(self, peer: Any) -> None:
-        """注册 peer。.
+        """注册 peer.
 
         Args:
             peer: 要注册的 Peer 实例.
@@ -178,18 +233,40 @@ class _App:
         self.peers.register(peer)
 
     def register_dep(self, **deps: Any) -> None:
-        """注册依赖。.
+        """注册依赖.
+
+        默认策略: ``name`` 已存在则 ``ValueError`` 启动期精确报错, 避免
+        静默覆盖导致 handler 行为漂移.YAML / programmatic API 走同一条路径,
+        行为不再分叉.
+
+        Args:
+            **deps: 依赖名到实例的映射.
+
+        Raises:
+            ValueError: 同名 dep 已存在.
+        """
+        for key, value in deps.items():
+            if key in self.deps:
+                msg = f"dep {key!r} 已存在; 覆盖需要显式调用 ``force=True``"
+                raise ValueError(msg)
+            self.deps[key] = value
+
+    def register_dep_force(self, **deps: Any) -> None:
+        """强制覆盖注册依赖.
+
+        等价于先 ``del self.deps[name]`` 再 ``register_dep(name=...)``, 用于动态
+        reload 或测试场景.生产路径应避免使用, 优先重构 YAML.
 
         Args:
             **deps: 依赖名到实例的映射.
         """
-        for k, v in deps.items():
-            if k in self.deps:
-                logger.warning("dep %s 被覆盖", k)
-            self.deps[k] = v
+        for key, value in deps.items():
+            self.deps[key] = value
+        if deps:
+            logger.warning("register_dep_force 覆盖了 %d 个依赖", len(deps))
 
     def register_handler(self, obj: Any) -> HandlerSpec:
-        """注册 handler。.
+        """注册 handler.
 
         Args:
             obj: handler 函数或类.
@@ -202,7 +279,11 @@ class _App:
         return spec
 
     def validate_configuration(self) -> None:
-        """在启动前验证所有 handler 依赖均已注册。"""
+        """在启动前验证所有 handler 依赖均已注册.
+
+        Raises:
+            ValueError: 有 handler 声明了未注册的 dep.
+        """
         missing_by_handler = {
             spec.name: [name for name in spec.deps if name not in self.deps]
             for spec in self.handlers.specs()
@@ -217,64 +298,90 @@ class _App:
             raise ValueError(msg)
 
     def install_pillar(self, **kw: Any) -> None:
-        """装入自定义 pillar(trace / guard / audit 等)。."""
+        """装入自定义 pillar (trace / guard / audit 等).."""
         self.container.install(**kw)
 
     def install_command(self, cmd_type: type, handler: Any) -> None:
-        """便捷 API — 注册 command handler。.
+        """便捷 API, 注册 command handler.
 
-        调用:
-            app.install_command(CancelOrder, async def h(cmd): return [send_text("ok")])
+        调用示例::
+
+            async def handle_cancel(cmd: CancelOrder) -> list[Intent]:
+                return [send_text("cancelled", ...)]
+
+            app.install_command(CancelOrder, handle_cancel)
+
+        .. note::
+            建议在 ``App.start()`` 之前调用. 在 App 已运行时调用时,
+            新注册的 handler 只会处理之后收到的消息, 不会回溯已处理的消息.
         """
+        # 运行时警告: 在 App 运行后调用时提示行为边界
+        if self._lifecycle not in (AppLifecycle.STOPPED, AppLifecycle.STARTING):
+            logger.warning(
+                "install_command 在 App 运行中调用 (lifecycle=%s); "
+                "新 handler 只处理之后收到的消息, 不会回溯已处理的消息",
+                self._lifecycle.name,
+            )
         if self._command_bus is None:
             self._command_bus = CommandBus()
         self._command_bus.subscribe(cmd_type, handler)
 
-    # ---- 生命周期 ------------------------------------------------------
+    # ---- 健康监控 (设计缺位修复: 之前 config_loader 戳私有属性) ----
 
-    async def _on_peer_dead(self, peer_name: str, peer_host: str) -> None:
-        """对端节点死亡时的回调。.
+    def configure_health_monitor(
+        self,
+        config: HealthMonitorConfig,
+        peers: list[PeerHealthConfig],
+        lifecycle_getter: Callable[[], Any] | None = None,
+    ) -> None:
+        """运行时配置健康监控 (供 config_loader 调用, 替代戳私有属性).
+
+        与 ``__init__`` 时 ``use_health_monitor=True`` 的区别:
+        - 本方法允许 ``App.__init__`` 时 ``use_health_monitor=False``, 但 YAML
+          显式启用监控;
+        - 已经订阅过 ``PeerDied`` 则跳过, 避免重复订阅导致 handler 双触发.
 
         Args:
-            peer_name: 对端名称.
-            peer_host: 对端主机.
+            config: 健康监控配置 (含 self_node_id / health_port / phi_threshold).
+            peers: 对端列表.
+            lifecycle_getter: 返回 App 当前 lifecycle 枚举值的无参回调,
+                用于 /health/ready 探测; 缺省时该端点恒返 200（向后兼容）。
         """
-        logger.warning(
-            "[App] peer dead callback | name=%s | host=%s",
-            peer_name,
-            peer_host,
-        )
-        # Publish event for subscribers (e.g. alarm system)
-        # Get the peer config
         if self._health_monitor is not None:
-            status = self._health_monitor.get_peer_status(peer_name)
-            if status is not None:
-                # Construct PeerDied event
-                event = PeerDied(
-                    peer_name=peer_name,
-                    peer_host=peer_host,
-                    restart_command="",  # restart command already executed inside HealthMonitor
-                    phi=status.phi,
-                )
-                await self.bus.publish(event)
-
-    @staticmethod
-    async def _handle_peer_died_event(event: PeerDied) -> None:
-        """Handle PeerDied event (for EventBus subscription).
-
-        Note: This is an extension point. Add notification logic here if needed.
-        Currently only logs; production may need:
-        - Send alerts to DingTalk/email/Slack
-        - Update monitoring dashboard
-        - Trigger automatic failover
-        """
-        logger.info(
-            "[App] handling PeerDied event | peer=%s | phi=%.2f",
-            event.peer_name,
-            event.phi,
+            # 已经在 __init__ 配置过 (use_health_monitor=True),
+            # 跳过以保证监控器单例.
+            return
+        monitor = HealthMonitor(
+            config=config,
+            peers=peers,
+            on_dead=self._on_peer_dead,
+            lifecycle_getter=lifecycle_getter or (lambda: self._lifecycle),
         )
+        self._health_monitor = monitor
+        if self.bus.subscriber_count(PeerDied) == 0:
+            self.bus.subscribe(PeerDied, self._handle_peer_died_event)
+
+    # ---- 生命周期 ------------------------------------------------------
 
     async def start(self) -> None:
+        """启动 App: 校验配置, 启动健康监控与所有 source.
+
+        幂等: 已处于 READY 状态时直接返回, 避免重复启动副作用.
+        ``App.stop()`` 后再次 ``start()`` 是被支持的, ``_stopped`` 和 ``_lifecycle``
+        都会在 start 时被正确复位.
+
+        Raises:
+            RuntimeError: 启动过程中 source / health monitor 回滚也失败,
+                引发嵌套故障; 这是 "启动失败 + rollback 也失败" 的兜底异常,
+                比静默更利于诊断.
+        """
+        # 已在 READY 状态时直接返回, 避免重复启动
+        if self._lifecycle == AppLifecycle.READY:
+            logger.info("App 已在 READY 状态, 跳过 start")
+            return
+
+        self._stopped = False
+        self._lifecycle = AppLifecycle.STARTING
         self.validate_configuration()
         monitor_started = False
         started_sources: list[Source] = []
@@ -286,7 +393,8 @@ class _App:
                 await source.start(self.dispatch)
                 started_sources.append(source)
         except BaseException:
-            logger.exception("App 启动失败，回滚已启动资源")
+            logger.exception("App 启动失败, 回滚已启动资源")
+            failed_rollbacks: list[str] = []
             for source in reversed(started_sources):
                 try:
                     await source.stop()
@@ -295,11 +403,30 @@ class _App:
                         "source rollback failed | name=%s",
                         getattr(source, "name", "?"),
                     )
+                    failed_rollbacks.append(getattr(source, "name", "?"))
             if monitor_started and self._health_monitor is not None:
-                await self._health_monitor.stop()
+                try:
+                    await self._health_monitor.stop()
+                except Exception:
+                    logger.exception("health monitor rollback failed")
+                    failed_rollbacks.append("health_monitor")
+            if failed_rollbacks:
+                msg = f"App 启动失败, 回滚过程也失败: {', '.join(failed_rollbacks)}"
+                raise RuntimeError(msg) from None
             raise
+        self._lifecycle = AppLifecycle.READY
 
     async def stop(self) -> None:
+        """停止 App: 取消后台 task, 关停 source / peer / 健康监控.
+
+        调用后 ``_stopped`` 置 True, ``dispatch`` 会拒收新 envelope.
+        仍允许 ``start()`` 重新启动 (``_stopped`` 在 start 时复位).
+        """
+        # 标记已停止, _emit 之后再调用直接丢弃, 避免产生游离 task.
+        self._stopped = True
+        # STOPPING: stop() 被调用瞬间立即变 STOPPING（不等清理完成），
+        # 让 watchdog /health/ready 立刻返回 503，避免探测窗口内的静默拒绝。
+        self._lifecycle = AppLifecycle.STOPPING
         # 停止健康监控
         if self._health_monitor is not None:
             await self._health_monitor.stop()
@@ -320,17 +447,20 @@ class _App:
                     "peer stop error | name=%s",
                     name,
                 )
-        # Wait/cancel remaining fire-and-forget tasks (events emitted during dispatch).
-        # Do not force cancel: let running events finish, skip tasks that haven't started.
+        # 等待/取消剩余的 fire-and-forget task (dispatch 过程中产生的事件).
+        # 不强制取消: 让运行中的事件自然结束, 跳过尚未启动的 task.
         if self._bg_tasks:
             pending = [t for t in self._bg_tasks if not t.done()]
             for t in pending:
                 t.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
+        # 全部清理完成后才标记 STOPPED，此时 /health/ready 仍可响应（事件循环还活着），
+        # 但 watchdog 可通过 /health/live 判断进程是否还在。
+        self._lifecycle = AppLifecycle.STOPPED
 
     async def run(self) -> None:
-        """阻塞直到收到 SIGINT/SIGTERM。."""
+        """阻塞直到收到 SIGINT/SIGTERM.."""
         await self.start()
         stop_event = asyncio.Event()
         loop = asyncio.get_running_loop()
@@ -338,34 +468,56 @@ class _App:
             try:
                 loop.add_signal_handler(sig, stop_event.set)
             except NotImplementedError:
-                # Windows 不支持 SIGTERM,忽略
-                logger.debug("signal %s 不支持,跳过", getattr(sig, "name", sig))
+                # Windows 不支持 add_signal_handler (SIGTERM);
+                # POSIX 上若信号被禁用也会触发.
+                # 注意: Windows 下 SIGTERM 等价于 no-op, 必须用 Ctrl-C 触停.
+                logger.warning(
+                    "signal %s 不支持, App.run() 无法被 SIGTERM 优雅终止; "
+                    "请使用 SIGINT(Ctrl-C) 或直接 kill -SIGINT",
+                    getattr(sig, "name", sig),
+                )
             except AttributeError:
-                # 某些旧版 asyncio 可能没有 add_signal_handler
-                logger.debug("add_signal_handler 不可用,跳过")
+                logger.debug("add_signal_handler 不可用, 跳过")
         try:
             await stop_event.wait()
         finally:
             await self.stop()
 
-    # ---- 主流程:Container + EventBus + Trace 集成 --------------------
+    # ---- 主流程: Container + EventBus + Trace 集成 --------------------
 
     async def dispatch(self, env: Envelope) -> None:
-        """分发消息的核心方法."""
+        """分发消息的核心方法.
+
+        Raises:
+            RuntimeError: App 已 ``stop()``, 拒绝处理新 envelope.
+                早期的实现上, ``_emit`` 之后丢弃事件, 但 ``dispatch`` 仍
+                会执行整条 ``_dispatch_with_trace``, 继续向已关停的 peer
+                发消息; 现在第一时间拒收, 行为更可控.
+        """
+        if self._stopped:
+            msg = (
+                "App 已 stop, 拒绝 dispatch; 仍可调用 App.start() 重启."
+                "若希望忽略已 stop 的派发, 请在调用方判断 app._stopped."
+            )
+            raise RuntimeError(msg)
+
         # 0. hop limit 检查
         if env.hop_count >= self.hop_limit:
             logger.warning(
-                "envelope hop_count 超限,丢弃 | hop=%d | trace=%s",
+                "envelope hop_count 超限, 丢弃 | hop=%d | trace=%s",
                 env.hop_count,
                 env.trace_id,
             )
             return
 
         idempotency_key = self._idempotency_key(env)
-        if self.idempotency_cache is not None and idempotency_key:
-            if not self.idempotency_cache.claim(idempotency_key):
-                logger.info("idempotency skip | key=%s", idempotency_key)
-                return
+        if (
+            self.idempotency_cache is not None
+            and idempotency_key
+            and not self.idempotency_cache.claim(idempotency_key)
+        ):
+            logger.info("idempotency skip | key=%s", idempotency_key)
+            return
 
         tid = await self._begin_trace(env)
         try:
@@ -382,7 +534,13 @@ class _App:
 
     @staticmethod
     def _idempotency_key(env: Envelope) -> str:
-        """优先使用来源系统稳定消息 ID，缺失时回退到本地 Envelope ID。"""
+        """生成幂等键.
+
+        优先使用来源系统稳定消息 ID, 缺失时回退到本地 Envelope ID.
+
+        Returns:
+            str: 形如 ``{source.kind}:{source.name}:{source_msg_id}`` 或 ``env.id``.
+        """
         if env.source is not None and env.source_msg_id:
             return f"{env.source.kind}:{env.source.name}:{env.source_msg_id}"
         return env.id
@@ -412,19 +570,24 @@ class _App:
         """在 trace 上下文中执行分发逻辑."""
         trace_impl = self.container.trace or self.trace_store
         with TraceContext().use(tid):
-            # 1. Guard pillar(可选)
-            if not self._check_guard(env, tid):
+            # 1. Guard pillar (可选)
+            if not self._check_guard(env):
                 return
 
             # 2. 收集 Intent
-            intents = await self._collect_intents(env)
-            trace_impl.record(tid, kind="intent", intent=_dump(intents))
+            raw_intents = await self._collect_intents(env)
+            trace_impl.record(tid, kind="intent", intent=_dump(raw_intents))
 
-            # 3. 发布 IntentRaised 事件
-            self._emit_intent_raised_events(intents, tid)
+            # 3. 发布原始 Intent 的 IntentRaised 事件 (含 raise_command)
+            self._emit_intent_raised_events(raw_intents, tid)
 
-            # 4. 处理 RaiseCommand Intent
-            intents = await self._process_raise_commands(intents, tid)
+            # 4. 处理 RaiseCommand Intent → CommandBus → 产出额外 Intent
+            intents, raised_intents = await self._process_raise_commands(
+                raw_intents, tid, env_id=env.id,
+            )
+            # 4b. 同步发布 CommandBus 派生 Intent 的 IntentRaised,
+            #     保持 "每个被 fan-out 的 Intent 都先经过 IntentRaised" 的语义.
+            self._emit_intent_raised_events(raised_intents, tid)
 
             # 5. 实际 fan-out
             result = await self._apply_intents_and_record(intents, tid, trace_impl)
@@ -440,12 +603,11 @@ class _App:
                 result.failed,
             )
 
-    def _check_guard(self, env: Envelope, tid: str) -> bool:
-        """检查 guard pillar,返回是否通过.
+    def _check_guard(self, env: Envelope) -> bool:
+        """检查 guard pillar, 返回是否通过.
 
         Args:
             env: 消息信封.
-            tid: 追踪 ID.
 
         Returns:
             是否通过 guard 检查.
@@ -454,7 +616,7 @@ class _App:
         if guard is not None:
             ok, reason = guard.check(env)
             if not ok:
-                logger.info("guard rejected | %s | reason=%s", tid, reason)
+                logger.info("guard rejected | trace | reason=%s", reason)
                 return False
         return True
 
@@ -482,19 +644,32 @@ class _App:
         for intent in intents:
             self._emit(IntentRaised(intent=intent, trace_id=tid))
 
-    async def _process_raise_commands(self, intents: list[Intent], tid: str) -> list[Intent]:
-        """处理 RaiseCommand Intent,转换为其他 Intent.
+    async def _process_raise_commands(
+        self,
+        intents: list[Intent],
+        tid: str,
+        *,
+        env_id: str,
+    ) -> tuple[list[Intent], list[Intent]]:
+        """处理 RaiseCommand Intent, 转换为其他 Intent.
 
         Args:
             intents: Intent 列表.
             tid: 追踪 ID.
+            env_id: 上游 envelope.id, 用于给 CommandBus 派生的 Intent 注入 env_id.
 
         Returns:
-            扩展后的 Intent 列表(包含从 CommandBus 产生的额外 Intent).
+            (executable, raised): 其中 ``executable`` 是要被 fan-out 的 Intent
+            (原 non-raise_command + CommandBus 产出); ``raised`` 是 CommandBus
+            派生出来的 Intent, 需要再走一遍 IntentRaised 发布, 保持事件对称性.
+
+        Raises:
+            ValueError: raise_command Intent 缺少 ``command`` 字段.
         """
         if self._command_bus is None:
             self._command_bus = CommandBus()
         executable: list[Intent] = []
+        raised: list[Intent] = []
         for intent in intents:
             if intent.kind != "raise_command":
                 executable.append(intent)
@@ -505,17 +680,28 @@ class _App:
                 raise ValueError(msg)
             produced = await self._command_bus.dispatch(cmd)
             if produced:
-                executable.extend(produced)
+                # 注: CommandBus 派生的 Intent 没有走 corepkg.runtime.matching.HandlerGroup._stamp,
+                #    _stamp 只在 handler 链路 (spec_from -> collect_intents) 注入 env_id/trace_id.
+                #    这里手工回填, 否则:
+                #    - MessageDelivered.intent_id 是空串, 事件溯源无法关联 envelope
+                #    - apply_intents 后续若按 env_id 排重, 会把派生 Intent 误判为新消息
+                # frozen=True 不允许直接赋值, 用 msgspec.structs.replace 构造新实例.
+                stamped = [_stamp_intent(p, env_id=env_id, trace_id=tid) for p in produced]
+                executable.extend(stamped)
+                raised.extend(stamped)
             self._emit(
                 CommandRaised(
                     command_kind=getattr(cmd, "kind", type(cmd).__name__),
                     trace_id=tid,
-                )
+                ),
             )
-        return executable
+        return executable, raised
 
     async def _apply_intents_and_record(
-        self, intents: list[Intent], tid: str, trace_impl: Any
+        self,
+        intents: list[Intent],
+        tid: str,
+        trace_impl: Any,
     ) -> Any:
         """应用 Intent 并记录追踪.
 
@@ -528,6 +714,13 @@ class _App:
             应用结果.
         """
         sender_module = sys.modules.get("corepkg.runtime.sender")
+        # 允许测试通过 ``corepkg.runtime.sender.apply_intents = fake`` 注入替身;
+        # 拿不到模块或属性时退回默认实现, 不影响生产路径.
+        #
+        # 替身合约: 必须返回 ``SendResult`` 形态, 含 ``succeeded / failed / errors / deliveries``
+        # 四个字段; 这是 ``_emit_message_delivered_events`` 消费的契约. 缺口任一字段
+        # 会让 ``MessageDelivered`` 事件失语. 改动合约请同步更新 ``corepkg.runtime.sender``
+        # 的 SentResult dataclass 与本注释.
         apply = getattr(sender_module, "apply_intents", apply_intents)
         result = await apply(
             intents,
@@ -549,7 +742,13 @@ class _App:
         return result
 
     def _emit_message_delivered_events(self, result: Any, tid: str) -> None:
-        """按逐 Intent 执行明细发布 MessageDelivered 事件。"""
+        """按逐 Intent 执行明细发布 MessageDelivered 事件.
+
+        无 target 的 Intent (audit / remember / raise_command 等) 不发
+        MessageDelivered, 因为该事件的 target_kind / target_name 字段
+        是必填的; 这类非发送型 Intent 由 trace record 中的
+        ``send_result`` + ``intent`` 记录兜底, 订阅方可在 trace 通道对账.
+        """
         for delivery in result.deliveries:
             intent = delivery.intent
             if intent.target is None:
@@ -563,22 +762,39 @@ class _App:
                     success=delivery.success,
                     error=delivery.error,
                     trace_id=tid,
-                )
+                ),
             )
 
     def _emit(self, event: Any) -> None:
-        """包装 bus.dispatch,收集 background task 供 App.stop() 统一 cancel。.
+        """包装 bus.dispatch, 收集 background task 供 App.stop () 统一 cancel..
 
-        EventBus.dispatch() 返回 create_task;若不持有,App.stop() 没法等/cancel,
-        task 会在循环关闭时被丢弃,造成 event 实际未送达订阅者的"幽灵丢失"。
+        EventBus.dispatch () 返回 create_task; 若不持有, App.stop () 没法等 / cancel,
+        task 会在循环关闭时被丢弃, 造成 event 实际未送达订阅者的 "幽灵丢失".
+
+        App.stop () 完成后 _stopped=True, 后续 _emit 直接丢弃 (防止停机后外部
+        残留回调仍往已关闭总线塞 task, 造成循环关闭期 GC 警告).
         """
+        if self._stopped:
+            logger.debug(
+                "drop event after stop | type=%s",
+                getattr(event, "__class__", type(event)).__name__,
+            )
+            return
         task = self.bus.dispatch(event)
         self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+
+        def _safe_discard(t: asyncio.Task[Any]) -> None:
+            """task 完成后安全移除, 即使 done_callback 本身抛异常也不蔓延."""
+            try:
+                self._bg_tasks.discard(t)
+            except Exception:  # ruff:ignore[blind-except] - 防御性清理,日志已足够
+                logger.debug("task cleanup discarded failed", exc_info=True)
+
+        task.add_done_callback(_safe_discard)
 
     @classmethod
     def from_yaml(cls, path: str) -> App:
-        """从 YAML 配置文件加载 App。.
+        """从 YAML 配置文件加载 App.
 
         Args:
             path: YAML 配置文件路径.
@@ -589,8 +805,53 @@ class _App:
         loader = importlib.import_module("app.config_loader")
         return loader.load_app_from_yaml(path)  # type: ignore[no-any-return]
 
+    # ---- 健康监控内部回调 (保持私有) ----
+
+    async def _on_peer_dead(self, peer_name: str, peer_host: str) -> None:
+        """对端节点死亡时的回调.
+
+        Args:
+            peer_name: 对端名称.
+            peer_host: 对端主机.
+        """
+        logger.warning(
+            "[App] peer dead callback | name=%s | host=%s",
+            peer_name,
+            peer_host,
+        )
+        if self._health_monitor is not None:
+            status = self._health_monitor.get_peer_status(peer_name)
+            if status is not None:
+                # 从 HealthMonitor 配置里回填 restart_command,
+                # 避免订阅方拿到空串无法知道原本应该执行什么.
+                peer_cfg = self._health_monitor.find_peer(peer_name)
+                restart_command = peer_cfg.restart_command if peer_cfg else ""
+                event = PeerDied(
+                    peer_name=peer_name,
+                    peer_host=peer_host,
+                    restart_command=restart_command,
+                    phi=status.phi,
+                )
+                await self.bus.publish(event)
+
+    @staticmethod
+    async def _handle_peer_died_event(event: PeerDied) -> None:
+        """处理 PeerDied 事件 (EventBus 订阅回调).
+
+        注: 这里是扩展点, 如需通知逻辑可在此添加.目前仅打日志;
+        生产环境可能需要:
+        - 推送告警到钉钉 / 邮件 / Slack
+        - 更新监控面板
+        - 触发自动故障切换
+        """
+        logger.info(
+            "[App] handling PeerDied event | peer=%s | phi=%.2f",
+            event.peer_name,
+            event.phi,
+        )
+
 
 App = _App
 
 
-__all__ = ["App"]
+__all__ = ["App", "AppLifecycle"]

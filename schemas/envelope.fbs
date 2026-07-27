@@ -1,0 +1,66 @@
+// Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
+// FlatBuffers schema for Envelope serialization.
+// 与 corecore/src/envelope.rs 中 PyEnvelope 字段对齐.
+//
+// 构建命令:
+//   flatc --python -o schemas/python/ schemas/envelope.fbs
+//   flatc --rust -o corecore/src/ schemas/envelope.fbs
+
+namespace newding.fb;
+
+// Optional string wrapper for nullable fields
+struct OptionalString {
+    value: string;
+    exists: bool;
+}
+
+// Root type for Envelope serialization
+table Envelope {
+    // Primary fields
+    id: string = "";
+    type_: string = "";
+
+    // Source info
+    source_kind: string = "";
+    source_name: string = "";
+
+    // Message content
+    msg_kind: string = "unknown";
+    text: string = "";
+
+    // Key-value content (flattened for efficiency)
+    content: [string] (force_align: 4);  // interleaved key/value pairs
+    raw: [string] (force_align: 4);
+
+    // Message metadata
+    source_msg_id: string = "";
+    conversation_id: string = "";
+    sender_id: string = "";
+    sender_name: string = "";
+
+    // Reply target
+    reply_to_kind: string = "";
+    reply_to_name: string = "";
+
+    // Tracing
+    trace_id: string = "";
+    upstream_trace_id: string = "";
+
+    // Routing
+    hop_count: uint = 0;
+    topic: string = "";
+
+    // Timestamp
+    received_at: double = 0.0;
+}
+
+root_type Envelope;
+
+// Helper: content map encoded as interleaved key-value arrays
+// For Envelope with content = {"key1": "val1", "key2": "val2"}
+// content_keys = ["key1", "key2"]
+// content_values = ["val1", "val2"]
+table ContentMap {
+    keys: [string];
+    values: [string];
+}

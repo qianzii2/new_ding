@@ -164,6 +164,33 @@ def benchmark_rate_limiter_batch():
     return run
 
 
+def benchmark_token_bucket():
+    """TokenBucketRateLimiter 基准测试"""
+    from corecore import TokenBucketRateLimiter
+
+    limiter = TokenBucketRateLimiter(rate=1000.0, capacity=10000)
+
+    def run():
+        for i in range(100):
+            limiter.check("dingtalk", f"user{i % 50}")
+
+    return run
+
+
+def benchmark_token_bucket_batch():
+    """TokenBucketRateLimiter 批量检查基准测试"""
+    from corecore import TokenBucketRateLimiter
+
+    limiter = TokenBucketRateLimiter(rate=1000.0, capacity=10000)
+
+    requests = [(f"dingtalk", f"user{i}") for i in range(1000)]
+
+    def run():
+        limiter.check_batch(requests)
+
+    return run
+
+
 async def benchmark_circuit_breaker_async():
     """CircuitBreaker 异步基准测试（需用 asyncio 运行）"""
     from corecore import CircuitBreaker
@@ -262,40 +289,50 @@ def run_all_benchmarks():
     results = {}
 
     # RuleEngine 测试
-    print("\n[1/7] RuleEngine 单次匹配...")
+    print("\n[1/8] RuleEngine 单次匹配...")
     results["rule_engine_single"] = print_benchmark_result(
         benchmark("RuleEngine 单次匹配", benchmark_rule_engine())
     )
 
-    print("\n[2/7] RuleEngine 批量匹配 (1000条)...")
+    print("\n[2/8] RuleEngine 批量匹配 (1000条)...")
     results["rule_engine_batch"] = print_benchmark_result(
         benchmark("RuleEngine 批量匹配", benchmark_rule_engine_batch(), iterations=100)
     )
 
     # Idempotency 测试
-    print("\n[3/7] IdempotencyStore 操作...")
+    print("\n[3/8] IdempotencyStore 操作...")
     results["idempotency_ops"] = print_benchmark_result(
         benchmark("IdempotencyStore 操作", benchmark_idempotency())
     )
 
-    print("\n[4/7] IdempotencyStore 批量 (1000条)...")
+    print("\n[4/8] IdempotencyStore 批量 (1000条)...")
     results["idempotency_batch"] = print_benchmark_result(
         benchmark("IdempotencyStore 批量", benchmark_idempotency_batch(), iterations=50)
     )
 
-    # RateLimiter 测试
-    print("\n[5/7] RateLimiter 检查...")
+    # RateLimiter vs TokenBucket 对比测试
+    print("\n[5/7] SlidingWindow RateLimiter 检查...")
     results["rate_limiter_check"] = print_benchmark_result(
-        benchmark("RateLimiter 检查", benchmark_rate_limiter())
+        benchmark("SlidingWindow RateLimiter 检查", benchmark_rate_limiter())
     )
 
-    print("\n[6/7] RateLimiter 批量检查 (1000条)...")
+    print("\n[6/7] TokenBucket RateLimiter 检查...")
+    results["token_bucket_check"] = print_benchmark_result(
+        benchmark("TokenBucket RateLimiter 检查", benchmark_token_bucket())
+    )
+
+    print("\n[7/7] SlidingWindow 批量检查 (1000条)...")
     results["rate_limiter_batch"] = print_benchmark_result(
-        benchmark("RateLimiter 批量检查", benchmark_rate_limiter_batch(), iterations=50)
+        benchmark("SlidingWindow 批量检查", benchmark_rate_limiter_batch(), iterations=50)
+    )
+
+    print("\n[8/8] TokenBucket 批量检查 (1000条)...")
+    results["token_bucket_batch"] = print_benchmark_result(
+        benchmark("TokenBucket 批量检查", benchmark_token_bucket_batch(), iterations=50)
     )
 
     # Envelope 测试
-    print("\n[7/7] Envelope 序列化...")
+    print("\n[9/9] Envelope 序列化...")
     results["envelope_serialize"] = print_benchmark_result(
         benchmark("Envelope 序列化", benchmark_envelope(), iterations=5000)
     )
@@ -305,7 +342,14 @@ def run_all_benchmarks():
     print("基准测试总结")
     print("=" * 60)
     for name, ms in results.items():
-        print(f"  {name:30s}: {ms:.4f} ms/iter")
+        print(f"  {name:35s}: {ms:.4f} ms/iter")
+
+    # TokenBucket vs SlidingWindow 对比
+    if "rate_limiter_check" in results and "token_bucket_check" in results:
+        sw = results["rate_limiter_check"]
+        tb = results["token_bucket_check"]
+        ratio = sw / tb if tb > 0 else 0
+        print(f"\n  TokenBucket vs SlidingWindow (单次): {ratio:.2f}x {'快' if ratio > 1 else '慢'}")
 
     return results
 

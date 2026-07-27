@@ -311,14 +311,16 @@ class _TestDispatchRateLimit:
         app.peers.register(outbound)
         app.register_handler(h)
 
-        # 在 _make_bot 内部 fake send_text,这样任何一次 send 都被记录.
+        # 测试目的: guard 第二次拒绝后, peer.send_text 调用次数应为 1 (只放过第一次).
+        # 注意: _make_bot 内部 ``class _Stub`` 是嵌套类, 每次调用都新建一个类;
+        # 因此 patch 必须打在**实际被 send_to 命中的 outbound 类**, 而不是 bot 类.
         async def fake_send_text(self: Any, content: str, **_kw: Any) -> bool:
             del content
             await asyncio.sleep(0)
             send_calls[0] += 1
             return True
 
-        with patch.object(type(bot), "send_text", fake_send_text):
+        with patch.object(type(outbound), "send_text", fake_send_text):
             await app.dispatch(_env(sender="x"))
             await app.dispatch(_env(sender="x"))
 

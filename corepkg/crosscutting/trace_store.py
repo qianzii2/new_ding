@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 import msgspec
 
@@ -26,6 +26,17 @@ if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
 
 logger = get_logger(__name__)
+
+
+def _default_today() -> str:
+    """默认日期源: 返回 ``time.strftime("%Y-%m-%d")``.
+
+    单独抽出便于测试 monkeypatch 与注入点替换.
+
+    Returns:
+        str: ``YYYY-MM-DD`` 形式的本地日期串.
+    """
+    return time.strftime("%Y-%m-%d")
 
 
 def _source_to_builtins(source: Any) -> dict[str, Any] | None:
@@ -73,11 +84,19 @@ class _TraceStore:
 
     Args:
         root: 落盘根目录.
+        today: 返回 ``YYYY-MM-DD`` 日期字符串的可调用对象; 用于决定落盘子目录.
+            默认 :func:`time.strftime` ``("%Y-%m-%d")``. 测试可通过注入固定值来
+            避免对"运行当天日期"的隐式依赖.
     """
 
-    def __init__(self, root: str = "logs/traces") -> None:
+    def __init__(
+        self,
+        root: str = "logs/traces",
+        today: Callable[[], str] | None = None,
+    ) -> None:
         self._root = Path(root)
         self._active: dict[str, DispatchTrace] = {}
+        self._today: Callable[[], str] = today if today is not None else _default_today
 
     @property
     def active_count(self) -> int:
@@ -143,7 +162,7 @@ class _TraceStore:
             t,
             duration_ms=int((time.time() - t.received_at) * 1000),
         )
-        path = self._root / time.strftime("%Y-%m-%d")
+        path = self._root / self._today()
         try:
             path.mkdir(parents=True, exist_ok=True)
             fp = path / f"{finished.trace_id}.{finished.env_id}.json"

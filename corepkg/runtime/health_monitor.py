@@ -44,6 +44,9 @@ from corepkg.runtime.logging import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from enum import Enum
+
+    LifecycleGetter = Callable[[], "Enum"] | None
 
 # Phi Accrual 算法的几个关键常数.
 MIN_HISTORY_FULL: int = 10  # 进入完整均值/方差估计所需的最小样本数
@@ -313,6 +316,7 @@ class _HealthMonitor:
         peers: list[PeerHealthConfig],
         *,
         on_dead: Callable[[str, str], Awaitable[None]] | None = None,
+        lifecycle_getter: LifecycleGetter = None,
     ) -> None:
         self._config = config
         self._peers = {p.name: p for p in peers}
@@ -322,6 +326,7 @@ class _HealthMonitor:
             min_interval=0.5,
         )
         self._on_dead = on_dead  # 额外的死亡回调 (用于告警)
+        self._lifecycle_getter = lifecycle_getter
 
         self._running = False
         self._check_task: asyncio.Task[None] | None = None
@@ -340,12 +345,26 @@ class _HealthMonitor:
         """获取对端当前健康状态.
 
         Args:
-            name: 对端名称。
+            name: 对端名称.
 
         Returns:
             PeerHealthStatus | None: 指定 name 对端的 PeerHealthStatus, 未记录时返回 None.
         """
         return self._peer_status.get(name)
+
+    def find_peer(self, name: str) -> PeerHealthConfig | None:
+        """查找对端的配置 (公开 API, 替代戳私有 _peers).
+
+        供 ``App._on_peer_dead`` 等需要在死亡事件中回填
+        ``restart_command`` 的调用方使用.
+
+        Args:
+            name: 对端名称.
+
+        Returns:
+            PeerHealthConfig | None: 对端配置, 未找到返回 None.
+        """
+        return self._peers.get(name)
 
     def all_peer_status(self) -> dict[str, PeerHealthStatus]:
         """获取所有对端健康状态.
@@ -408,25 +427,55 @@ class _HealthMonitor:
     async def _run_server(self) -> None:
         """运行 HTTP /health 服务器."""
 
+        def _lifecycle_ok() -> bool:
+            """判断 App 是否处于 READY 状态供 /health/ready 使用."""
+            if self._lifecycle_getter is None:
+                return True  # 旧调用方不传 lifecycle_getter，恒返 200（向后兼容）
+            lc = self._lifecycle_getter()
+            return getattr(lc, "name", None) == "READY"
+
         async def handler(request: web.Request) -> web.Response:
             """处理 health/live/ready 探针请求.
 
+            探针语义（对齐 K8s 三层探针）:
+            - /health/live: 事件循环能响应即 200；STOPPED 时因服务器已关闭而无响应。
+            - /health/ready: 仅当 App 处于 READY 状态时 200；其余状态（STARTING /
+              STOPPING / STOPPED）均 503，watchdog 据此判断是否应该重启。
+            - /health: JSON 摘要，含 lifecycle、uptime、phi 等字段。
+
             Returns:
-                200 OK for /health, /health/live, /health/ready; 404 otherwise.
+                200/503/404 + JSON body.
             """
             await asyncio.sleep(0)
             path = str(request.path)
 
-            if path in {"/health", "/health/live", "/health/ready"}:
+            if path == "/health/live":
+                return web.Response(text="OK", content_type="text/plain", status=200)
+
+            if path == "/health/ready":
+                if _lifecycle_ok():
+                    return web.Response(text="OK", content_type="text/plain", status=200)
+                lc = self._lifecycle_getter()
+                lc_name = getattr(lc, "name", "UNKNOWN") if lc else "NONE"
                 return web.Response(
-                    text="OK",
+                    text=f"NOT_READY ({lc_name})",
                     content_type="text/plain",
-                    status=200,
+                    status=503,
                 )
-            return web.Response(
-                text="Not Found",
-                status=404,
-            )
+
+            if path == "/health":
+                lc = self._lifecycle_getter() if self._lifecycle_getter else None
+                peers = self.all_peer_status()
+                body: dict[str, Any] = {
+                    "lifecycle": getattr(lc, "name", "NONE") if lc else "NONE",
+                    "peers": {
+                        name: {"phi": p.phi, "status": p.status.name}
+                        for name, p in peers.items()
+                    },
+                }
+                return web.json_response(body, status=200)
+
+            return web.Response(text="Not Found", status=404)
 
         app = web.Application()
         app.router.add_get("/health", handler)
@@ -644,6 +693,7 @@ def create_health_monitor_from_config(
     peers: list[PeerHealthConfig],
     *,
     on_dead: Callable[[str, str], Awaitable[None]] | None = None,
+    lifecycle_getter: LifecycleGetter = None,
 ) -> HealthMonitor:
     """从配置创建健康监控器.
 
@@ -651,6 +701,8 @@ def create_health_monitor_from_config(
         config: 健康监控配置。
         peers: 待监控的对端列表。
         on_dead: 可选的对端死亡回调。
+        lifecycle_getter: 返回 App lifecycle 枚举值的无参回调，
+            缺省时 /health/ready 恒返 200（向后兼容）。
 
     Returns:
         HealthMonitor: 已配置但未启动的 HealthMonitor 实例.
@@ -659,6 +711,7 @@ def create_health_monitor_from_config(
         config=config,
         peers=peers,
         on_dead=on_dead,
+        lifecycle_getter=lifecycle_getter,
     )
 
 

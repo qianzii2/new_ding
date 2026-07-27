@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -199,29 +200,29 @@ class _TestTraceStoreRecord:
 
 
 class _TestTraceStoreEnd:
+    _FROZEN_DATE = "2026-07-23"
+
     @staticmethod
     def test_end_persists_to_file(tmp_path: Path) -> None:
-        store = TraceStore(root=str(tmp_path))
+        store = TraceStore(root=str(tmp_path), today=lambda: _TestTraceStoreEnd._FROZEN_DATE)
         env = _env(trace_id="")
         tid = store.begin(env)
         store.record(tid, kind="match", spec="handler1")
         store.end(tid)
         expect_equal(store.active_count, 0, "trace removed from active")
-        date_dir = tmp_path / "2026-07-23"
+        date_dir = tmp_path / _TestTraceStoreEnd._FROZEN_DATE
         assert date_dir.exists(), "date directory created"
         files = list(date_dir.glob("*.json"))
         expect_len(files, 1, "one trace file created")
 
     @staticmethod
     def test_end_calculates_duration(tmp_path: Path) -> None:
-        store = TraceStore(root=str(tmp_path))
+        store = TraceStore(root=str(tmp_path), today=lambda: _TestTraceStoreEnd._FROZEN_DATE)
         env = _env(trace_id="")
         tid = store.begin(env)
-        import time
-
         time.sleep(0.01)
         store.end(tid)
-        date_dir = tmp_path / "2026-07-23"
+        date_dir = tmp_path / _TestTraceStoreEnd._FROZEN_DATE
         content = (date_dir / f"{tid}.{env.id}.json").read_text()
         parsed = json.loads(content)
         expect_true(parsed["duration_ms"] >= 10, "duration_ms >= 10ms")
@@ -234,12 +235,12 @@ class _TestTraceStoreEnd:
 
     @staticmethod
     def test_end_uses_existing_trace_id(tmp_path: Path) -> None:
-        store = TraceStore(root=str(tmp_path))
+        store = TraceStore(root=str(tmp_path), today=lambda: _TestTraceStoreEnd._FROZEN_DATE)
         env = _env(trace_id="preset456")
         tid = store.begin(env)
         expect_equal(tid, "preset456")
         store.end(tid)
-        date_dir = tmp_path / "2026-07-23"
+        date_dir = tmp_path / _TestTraceStoreEnd._FROZEN_DATE
         expect_true(
             (date_dir / f"preset456.{env.id}.json").exists(), "preset456.{env_id}.json exists"
         )

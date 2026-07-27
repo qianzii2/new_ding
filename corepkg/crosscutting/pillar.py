@@ -169,6 +169,33 @@ class Container:
         if (audit := pillars.get("audit")) is not None:
             audit.register(self.bus)
 
+    def uninstall(self, *names: str) -> None:
+        """卸载已安装的 pillar, 置回 None.
+
+        与 ``install`` 对称, 避免调用方直接 ``container.topic = None`` 这种
+        戳属性写法 (历史 bug: yaml loader 早期版本在
+        ``pillars.topic_router.enabled=False`` 时直接给 ``container.topic``
+        赋值, 绕开了 audit.register 之类的副作用 hook, 也会让自定义子类
+        在 __setattr__ 旁的 invariant 失效).
+
+        Args:
+            *names: pillar 名. 传入未知名抛 ``KeyError``, 已有 None 的 pillar
+                重复卸载是 no-op.
+
+        Raises:
+            KeyError: 传入了未知的 pillar 名称.
+        """
+        for name in names:
+            if not hasattr(self, name):
+                msg = f"unknown pillar {name!r}"
+                raise KeyError(msg)
+            current = getattr(self, name)
+            if current is None:
+                continue
+            # audit 类 pillar 的 unregister 留作扩展点: 当前没消费侧 hook,
+            # 后续若 Pillar 自带反注册语义, 在此分支处理.
+            setattr(self, name, None)
+
     def require(self, name: str) -> Any:
         """取出已安装的 pillar; 未安装抛 RuntimeError.
 

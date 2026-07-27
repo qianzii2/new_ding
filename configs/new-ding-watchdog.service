@@ -1,0 +1,18 @@
+[Unit]
+Description=NewDing Watchdog - process supervisor for Python App
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/watchdog -config /opt/new-ding/configs/watchdog.json
+Restart=no
+StandardOutput=journal
+StandardError=journal
+
+# Allow watchdog to outlive the service start, preventing systemd from
+# killing it when the startup command completes. The watchdog itself manages
+# Python restarts.
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

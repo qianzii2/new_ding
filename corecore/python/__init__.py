@@ -22,6 +22,7 @@ try:
         # 类（Rust 导出不带 Py 前缀；别名去掉前缀以保持 API 一致）
         PyRuleEngine as _RustRuleEngine,
         PySlidingWindowRateLimiter as _RustRateLimiter,
+        PyTokenBucketRateLimiter as _RustTokenBucket,
         PyIdempotencyStore as _RustIdempotencyStore,
         PyCircuitBreaker as _RustCircuitBreaker,
         PyCircuitBreakerRegistry as _RustCircuitBreakerRegistry,
@@ -30,12 +31,14 @@ try:
         PyMatchResult as _RustMatchResult,
         PyClaimResult as _RustClaimResult,
         PyRateLimitResult as _RustRateLimitResult,
+        PyTokenBucketResult as _RustTokenBucketResult,
         PyCircuitState as _RustCircuitState,
         PyCircuitOpenError as _RustCircuitOpenError,
         # 工厂函数
         create_rule_engine,
         create_idempotency_store,
         create_rate_limiter,
+        create_token_bucket,
         create_circuit_breaker,
         create_circuit_breaker_registry,
     )
@@ -52,6 +55,7 @@ if _RUST_AVAILABLE:
     RuleEngine = _RustRuleEngine
     IdempotencyStore = _RustIdempotencyStore
     RateLimiter = _RustRateLimiter
+    TokenBucketRateLimiter = _RustTokenBucket
     CircuitBreaker = _RustCircuitBreaker
     CircuitBreakerRegistry = _RustCircuitBreakerRegistry
     Envelope = _RustEnvelope
@@ -59,6 +63,7 @@ if _RUST_AVAILABLE:
     MatchResult = _RustMatchResult
     ClaimResult = _RustClaimResult
     RateLimitResult = _RustRateLimitResult
+    TokenBucketResult = _RustTokenBucketResult
     CircuitState = _RustCircuitState
     CircuitOpenError = _RustCircuitOpenError
     RUST_AVAILABLE = True
@@ -81,6 +86,7 @@ else:
     RuleEngine = None  # type: ignore[assignment]
     IdempotencyStore = _PythonIdempotency
     RateLimiter = _PythonRateLimiter
+    TokenBucketRateLimiter = None  # type: ignore[assignment]
     CircuitBreaker = _PythonCircuitBreaker
     CircuitBreakerRegistry = None  # type: ignore[assignment]
     Envelope = None  # type: ignore[assignment]
@@ -89,6 +95,7 @@ else:
     MatchResult = None  # type: ignore[assignment]
     ClaimResult = None  # type: ignore[assignment]
     RateLimitResult = None  # type: ignore[assignment]
+    TokenBucketResult = None  # type: ignore[assignment]
     CircuitOpenError = None  # type: ignore[assignment]
     RUST_AVAILABLE = False
 
@@ -98,6 +105,7 @@ __all__ = [
     "RuleEngine",
     "IdempotencyStore",
     "RateLimiter",
+    "TokenBucketRateLimiter",
     "CircuitBreaker",
     "CircuitBreakerRegistry",
     "Envelope",
@@ -105,6 +113,7 @@ __all__ = [
     "MatchResult",
     "ClaimResult",
     "RateLimitResult",
+    "TokenBucketResult",
     "CircuitState",
     "CircuitOpenError",
     "RUST_AVAILABLE",
@@ -112,6 +121,7 @@ __all__ = [
     "create_rule_engine",
     "create_idempotency_store",
     "create_rate_limiter",
+    "create_token_bucket",
     "create_circuit_breaker",
     "create_circuit_breaker_registry",
 ]

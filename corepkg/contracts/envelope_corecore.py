@@ -14,6 +14,11 @@ Corecore 适配层 - envelope 模块
 
 Usage:
     from corepkg.contracts.envelope_corecore import Envelope, from_dict, RUST_AVAILABLE
+
+FlatBuffers 序列化:
+    from corepkg.contracts.envelope_corecore import flatbuffers_serializer
+    data = flatbuffers_serializer.dumps(envelope)
+    env = flatbuffers_serializer.loads(data)
 """
 
 from __future__ import annotations
@@ -27,6 +32,15 @@ try:
     _RUST_AVAILABLE = True
 except ImportError:
     pass
+
+# FlatBuffers 支持
+_FB_AVAILABLE = False
+if _RUST_AVAILABLE:
+    try:
+        from corecore import envelope_to_bytes, bytes_to_envelope
+        _FB_AVAILABLE = True
+    except ImportError:
+        pass
 
 if TYPE_CHECKING:
     pass
@@ -67,6 +81,75 @@ __all__ = [
     "Envelope",
     "from_dict",
     "RUST_AVAILABLE",
+    "FB_AVAILABLE",
+    "FlatBuffersSerializer",
 ]
 
 RUST_AVAILABLE = _RUST_AVAILABLE
+FB_AVAILABLE = _FB_AVAILABLE
+
+
+class FlatBuffersSerializer:
+    """FlatBuffers 二进制序列化器.
+
+    提供比 JSON 更高性能的序列化/反序列化。
+
+    Attributes:
+        available: FlatBuffers 是否可用
+
+    Example:
+        from corepkg.contracts.envelope_corecore import FlatBuffersSerializer, Envelope
+
+        serializer = FlatBuffersSerializer()
+        if serializer.available:
+            data = serializer.dumps(envelope)
+            env = serializer.loads(data)
+    """
+
+    @classmethod
+    @property
+    def available(cls) -> bool:
+        """FlatBuffers 是否可用."""
+        return _FB_AVAILABLE
+
+    @staticmethod
+    def dumps(env: Envelope) -> bytes:
+        """将 Envelope 序列化为 FlatBuffers 二进制.
+
+        Args:
+            env: Envelope 实例
+
+        Returns:
+            二进制数据
+
+        Raises:
+            RuntimeError: FlatBuffers 不可用时
+        """
+        if not _FB_AVAILABLE:
+            raise RuntimeError(
+                "FlatBuffers 不可用。请确保 corecore 已编译且启用了 flatbuffers feature。"
+            )
+        return envelope_to_bytes(env)
+
+    @staticmethod
+    def loads(data: bytes) -> Envelope:
+        """从 FlatBuffers 二进制反序列化为 Envelope.
+
+        Args:
+            data: 二进制数据
+
+        Returns:
+            Envelope 实例
+
+        Raises:
+            RuntimeError: FlatBuffers 不可用时
+        """
+        if not _FB_AVAILABLE:
+            raise RuntimeError(
+                "FlatBuffers 不可用。请确保 corecore 已编译且启用了 flatbuffers feature。"
+            )
+        return bytes_to_envelope(data)
+
+
+# 便捷别名
+flatbuffers_serializer = FlatBuffersSerializer

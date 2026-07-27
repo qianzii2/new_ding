@@ -326,16 +326,40 @@ impl PyIdempotencyStore {
     }
 
     fn claim_batch(&self, keys: Vec<String>) -> Vec<(String, bool, u64)> {
-        let len = keys.len();
-        let mut results: Vec<(String, bool, u64)> = Vec::with_capacity(len);
-
-        // 只在批量开始时预热一次 cleanup，避免每个 key 都触发检查
+        // 只在批量开始时预热一次 cleanup
         self.maybe_cleanup();
 
+        let now = monotonic_secs();
+        let ttl = self.ttl_secs;
+        let max_size = self.max_size;
+        let entries = &self.entries;
+
+        let mut results = Vec::with_capacity(keys.len());
+
         for key in keys {
-            let r = self.claim_inner(&key);
-            results.push((key, r.claimed, r.generation));
+            // 内联 claim_inner 的核心逻辑，减少函数调用开销
+            if let Some(mut occupied) = entries.get_mut(&key) {
+                let value = occupied.value_mut();
+                if value.is_expired(ttl, now) {
+                    let new_gen = self.next_generation();
+                    *value = Entry::new(ClaimState::Processing, new_gen);
+                    results.push((key, true, new_gen));
+                } else {
+                    let gen = value.generation;
+                    results.push((key, false, gen));
+                }
+            } else {
+                let new_gen = self.next_generation();
+                entries.insert(key.clone(), Entry::new(ClaimState::Processing, new_gen));
+                results.push((key, true, new_gen));
+            }
         }
+
+        // 批量结束时统一清理
+        if entries.len() > max_size {
+            self.cleanup();
+        }
+
         results
     }
 
