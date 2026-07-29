@@ -34,9 +34,7 @@ def _dump(intents: list[Any]) -> list[dict[str, Any]]:
     Returns:
         序列化的字典列表, 供 TracePillar.record 使用.
     """
-    return [
-        msgspec.to_builtins(i, enc_hook=_make_enc_hook()) for i in intents
-    ]
+    return [msgspec.to_builtins(i, enc_hook=_make_enc_hook()) for i in intents]
 
 
 def _enc_hook(obj: Any) -> Any:

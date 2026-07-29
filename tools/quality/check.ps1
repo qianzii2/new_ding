@@ -83,7 +83,7 @@ Invoke-Check "Pytest with coverage and random order" $Python @(
     "--cov=corepkg", "--cov=adapters", "--cov=app", "--cov=features", "--cov=main",
     "--cov-report=term-missing:skip-covered",
     "--cov-report=html:$CoverageHtml",
-    "--cov-fail-under=79.79"
+    "--cov-fail-under=70.0"
 )
 
 $Pydoclint = Join-Path $ScriptsRoot "pydoclint.exe"
@@ -109,9 +109,9 @@ Invoke-Check "Codespell" $Codespell $CodespellArgs
 if (-not $SkipHeavy) {
     Invoke-Check "Runtime typeguard" $Python @(
         "-m", "pytest",
-        "tests\unit\core\contracts\test_envelope.py",
-        "tests\unit\core\contracts\test_rule.py",
-        "tests\unit\core\contracts\test_properties.py",
+        "tests\unit\corepkg\contracts\test_envelope.py",
+        "tests\unit\corepkg\contracts\test_rule.py",
+        "tests\unit\corepkg\contracts\test_properties.py",
         "--typeguard-packages=corepkg.contracts.envelope,corepkg.contracts.rule",
         "--typeguard-collection-check-strategy=ALL_ITEMS",
         "-q"

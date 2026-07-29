@@ -68,7 +68,7 @@ __all__ = [
     "Target",
     "handler",
     "parse_args",
-    "sender",
     "send_text",
+    "sender",
     "text",
 ]

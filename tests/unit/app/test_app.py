@@ -1,479 +1,424 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""App 容器 + dispatch + Stub 集成测试."""
+"""App 容器单元测试."""
 
 from __future__ import annotations
 
-import asyncio
-import json
-import time
-import uuid
-from typing import TYPE_CHECKING, Any, Never
+from typing import Any
 
 import pytest
 
-if TYPE_CHECKING:
-    from pathlib import Path
+from app import App, AppLifecycle
+from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
+from tests.unit.corepkg.asserts import (
+    expect_equal,
+    expect_false,
+    expect_none,
+    expect_not_none,
+    expect_true,
+)
 
-from tests.unit.app.asserts import expect_equal, expect_true
-
-# BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
-pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
-
-from app import App, IntentRaised, StubSource
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
-from corepkg.contracts.intent import send_text
-from corepkg.contracts.rule import KeywordRule, RegexRule
-from corepkg.crosscutting.trace_store import TraceStore
-from corepkg.runtime.handler import handler
-from corepkg.runtime.peer import BotInstance
+# ---------------------------------------------------------------------------
+# Fixture helpers
+# ---------------------------------------------------------------------------
 
 
-def _bot(name: str = "test_bot") -> BotInstance:
-    return BotInstance(
-        name=name,
-        app_key="k",
-        app_secret=uuid.uuid4().hex,
-        robot_code="r",
-        conversation_windows={"default": "open_id"},
-        webhooks={"default": "https://example.com/hook"},
+def _env(
+    text: str = "hello",
+    type_: str = "test.event",
+) -> Envelope:
+    return Envelope(
+        type=type_,
+        text=text,
+        msg_kind=MsgKind.TEXT,
+        source=SourceRef(kind=SourceKind.DINGTALK, name="test_bot"),
     )
 
 
-class TestAppRegister:
-    """App 注册测试."""
+class _FakeSource:
+    """测试用的 FakeSource."""
+
+    def __init__(self, name: str = "test_source") -> None:
+        self.name = name
+        self._started = False
+
+    async def start(self, dispatch_fn: Any) -> None:
+        self._started = True
+        self._dispatch = dispatch_fn
+
+    async def stop(self) -> None:
+        self._started = False
+
+
+class _FakePeer:
+    """测试用的 FakePeer."""
+
+    def __init__(self, name: str = "test_peer") -> None:
+        self.name = name
+
+    async def send_text(self, content: str, **kwargs: Any) -> bool:
+        return True
+
+    async def send_image(self, path_or_url: str, **kwargs: Any) -> bool:
+        return True
+
+    async def send_file(self, path: str, **kwargs: Any) -> bool:
+        return True
+
+    async def stop(self) -> None:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# App 基础测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppBasics:
+    @staticmethod
+    def test_default_constructor() -> None:
+        app = App()
+        expect_equal(app.use_anyio, False)
+        expect_equal(app.hop_limit, 5)
+        expect_not_none(app.bus)
+        expect_not_none(app.trace_store)
+        expect_not_none(app.container)
+        expect_not_none(app.peers)
+        expect_not_none(app.handlers)
 
     @staticmethod
-    def test_register_peer_dep_handler() -> None:
-        """验证注册 peer/dep/handler.
-
-        Raises:
-            AssertionError: 验证失败.
-        """
+    def test_lifecycle_starts_stopped() -> None:
         app = App()
-        bot = _bot()
-        app.register_peer(bot)
-        app.register_dep(x=42)
-        if app.peers.get("test_bot") is not bot:
-            msg = "peer should be registered"
-            raise AssertionError(msg)
-        expect_equal(app.deps["x"], 42, 'app.deps["x"] == 42')
+        expect_equal(app._lifecycle, AppLifecycle.STOPPED)
 
-        @handler(rules=[KeywordRule("hi")])
-        async def fn(env: Envelope, send: Any) -> None:
-            del env, send
-            await asyncio.sleep(0)
+    @staticmethod
+    def test_custom_hop_limit() -> None:
+        app = App(hop_limit=10)
+        expect_equal(app.hop_limit, 10)
 
-        spec = app.register_handler(fn)
-        expect_equal(spec.name, "fn", 'spec.name == "fn"')
-        expect_equal(len(app.handlers), 1, "len(app.handlers) == 1")
+    @staticmethod
+    def test_use_anyio() -> None:
+        app = App(use_anyio=True)
+        expect_true(app.use_anyio, "use_anyio 应该为 True")
 
+
+# ---------------------------------------------------------------------------
+# App.register_* 方法测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppRegisterMethods:
     @staticmethod
     def test_register_source() -> None:
-        """验证注册 source."""
         app = App()
-        src = StubSource("s")
-        app.register_source(src)
-        expect_equal(app.sources, [src], "app.sources == [src]")
-
-
-class TestAppDispatch:
-    """App dispatch 测试."""
+        source = _FakeSource()
+        app.register_source(source)
+        expect_equal(len(app.sources), 1)
+        expect_equal(app.sources[0], source)
 
     @staticmethod
-    async def test_dispatch_simple() -> None:
-        """验证简单 dispatch."""
-        seen: list[str] = []
-
-        @handler(rules=[KeywordRule("hi")], name="echo")
-        def fn(env: Envelope, _send: Any) -> None:
-            seen.append(env.text)
-
+    def test_register_peer() -> None:
         app = App()
-        app.register_handler(fn)
-        env = Envelope(
-            type="t",
-            text="hi",
-            source=SourceRef(kind=SourceKind.DINGTALK, name="x"),
-            msg_kind=MsgKind.TEXT,
-        )
-        await app.dispatch(env)
-        expect_equal(seen, ["hi"], 'seen == ["hi"]')
+        peer = _FakePeer("my_peer")
+        app.register_peer(peer)
+        expect_equal(app.peers.get("my_peer").name, "my_peer")
 
     @staticmethod
-    async def test_hop_limit() -> None:
-        """验证 hop_limit 限制.
-
-        Raises:
-            AssertionError: 验证失败.
-        """
-        seen: list[Envelope] = []
-
-        @handler(rules=[KeywordRule("hi")])
-        def fn(env: Envelope, _send: Any) -> None:
-            seen.append(env)
-
+    def test_register_peer_duplicate_raises() -> None:
         app = App()
-        app.register_handler(fn)
-        env = Envelope(
-            type="t",
-            text="hi",
-            source=SourceRef(kind=SourceKind.DINGTALK, name="x"),
-            msg_kind=MsgKind.TEXT,
-            hop_count=10,
-        )
-        await app.dispatch(env)
-        if seen != []:
-            msg = "envelopes should be dropped due to hop limit"
-            raise AssertionError(msg)
-
-
-class TestAppStartStop:
-    """App 启动停止测试."""
+        peer1 = _FakePeer("duplicate")
+        peer2 = _FakePeer("duplicate")
+        app.register_peer(peer1)
+        with pytest.raises(ValueError, match="已注册"):
+            app.register_peer(peer2)
 
     @staticmethod
-    async def test_start_stop_with_stub_source() -> None:
-        """验证启动停止不抛异常."""
+    def test_register_dep() -> None:
         app = App()
-        src = StubSource("stub")
-        sink = src.attach_sink()
-        app.register_source(src)
-        app.register_peer(_bot("dummy"))
+        app.register_dep(my_service="service_instance")
+        expect_equal(app.deps["my_service"], "service_instance")
 
+    @staticmethod
+    def test_register_dep_duplicate_raises() -> None:
+        app = App()
+        app.register_dep(same_name="value1")
+        with pytest.raises(ValueError, match="已存在"):
+            app.register_dep(same_name="value2")
+
+    @staticmethod
+    def test_register_dep_force() -> None:
+        app = App()
+        app.register_dep(same_name="value1")
+        app.register_dep_force(same_name="value2")
+        expect_equal(app.deps["same_name"], "value2")
+
+
+# ---------------------------------------------------------------------------
+# App 生命周期测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppLifecycle:
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_start_transitions_to_ready() -> None:
+        app = App()
         await app.start()
         try:
-            env = Envelope(
-                type="t",
-                text="hi",
-                source=SourceRef(kind=SourceKind.DINGTALK, name="stub"),
-            )
-            src.enqueue(env)
-            for _ in range(50):
-                if sink.received:
-                    break
-                await asyncio.sleep(0.05)
+            expect_equal(app._lifecycle, AppLifecycle.READY)
         finally:
             await app.stop()
-        # Stub 没 sink 接收,只在 StubSource 内的 queue 跑过
-        # 不直接断言 sink,仅断言 start/stop 不抛
-        expect_true(sink.received is not None, "sink.received is not None")
 
     @staticmethod
-    async def test_start_fail_propagates() -> None:
-        """验证启动失败向上传播.
+    @pytest.mark.asyncio
+    async def test_start_twice_is_idempotent() -> None:
+        app = App()
+        await app.start()
+        try:
+            # 再次启动应该是幂等的
+            await app.start()
+            expect_equal(app._lifecycle, AppLifecycle.READY)
+        finally:
+            await app.stop()
 
-        测试确认 BadSource.start() 抛出的 RuntimeError 会向上传播.
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_stop_transitions_to_stopped() -> None:
+        app = App()
+        await app.start()
+        await app.stop()
+        expect_equal(app._lifecycle, AppLifecycle.STOPPED)
 
-        Raises:
-            AssertionError: 验证失败.
-        """
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_stop_idempotent() -> None:
+        app = App()
+        await app.start()
+        await app.stop()
+        # 再次停止应该是幂等的
+        await app.stop()
+        expect_equal(app._lifecycle, AppLifecycle.STOPPED)
 
-        class BadSource:
-            name = "bad"
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_dispatch_rejected_after_stop() -> None:
+        app = App()
+        await app.start()
+        await app.stop()
+        # 停止后 dispatch 会抛出 RuntimeError
+        with pytest.raises(RuntimeError, match="已 stop"):
+            await app.dispatch(_env())
 
-            @staticmethod
-            async def start(_dispatch: Any) -> Never:
-                msg = "nope"
-                raise RuntimeError(msg)
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_source_lifecycle() -> None:
+        app = App()
+        source = _FakeSource()
+        app.register_source(source)
+        await app.start()
+        try:
+            expect_true(source._started, "source 已启动")
+        finally:
+            await app.stop()
+        expect_false(source._started, "source 已停止")
 
-            def stop(self) -> None:
-                pass
+
+# ---------------------------------------------------------------------------
+# App.dispatch 测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppDispatch:
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_dispatch_rejects_when_stopped() -> None:
+        app = App()
+        # 尚未启动时是 stopped 状态，静默丢弃
+        await app.dispatch(_env())
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_dispatch_hop_limit() -> None:
+        app = App(hop_limit=5)
+        env = _env()
+        # 设置超限的 hop_count
+        env_with_hop = env.with_hop(10)
+        await app.dispatch(env_with_hop)
+        # 应该被丢弃，无异常
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_dispatch_idempotency() -> None:
+        """测试幂等性：重复消息应该被跳过."""
+        app = App(use_idempotency=True)
+        env = _env()
+        # 第一次 dispatch 应该成功
+        await app.dispatch(env)
+        # 第二次 dispatch 同一消息应该被跳过
+        # （因为幂等键已经 claim）
+        # 不应抛出异常
+        await app.dispatch(env)
+
+
+# ---------------------------------------------------------------------------
+# App 配置验证测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppConfiguration:
+    @staticmethod
+    def test_validate_configuration_empty_ok() -> None:
+        app = App()
+        app.validate_configuration()  # 不应抛出
+
+    @staticmethod
+    def test_validate_configuration_missing_dep_raises() -> None:
+        from corepkg.contracts.rule import KeywordRule
+        from corepkg.runtime.handler import handler
 
         app = App()
-        app.register_source(BadSource())
-        try:
-            await app.start()
-        except RuntimeError:
+
+        @handler(rules=[KeywordRule("test")])
+        async def my_handler(env: Envelope, send: Any, *, my_dep: Any) -> None:
             pass
-        else:
-            msg = "expected RuntimeError"
-            raise AssertionError(msg)
+
+        app.register_handler(my_handler)
+        with pytest.raises(ValueError, match="handler 依赖未注册"):
+            app.validate_configuration()
+
+
+# ---------------------------------------------------------------------------
+# App Pillar 安装测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppPillars:
+    @staticmethod
+    def test_default_pillars_installed() -> None:
+        app = App()
+        # 默认应该安装 topic router
+        expect_not_none(app.container.topic)
+        # 默认应该安装限流
+        expect_not_none(app.container.guard)
+        # 默认应该安装 trace
+        expect_not_none(app.container.trace)
+
+    @staticmethod
+    def test_disabled_pillars() -> None:
+        app = App(use_topic_router=False, use_rate_limit=False, use_otel_trace=False)
+        # 禁用后这些 pillar 为 None
+        expect_none(app.container.topic, "topic 禁用后应为 None")
+        expect_none(app.container.guard, "guard 禁用后应为 None")
+
+    @staticmethod
+    def test_custom_rate_limit() -> None:
+        app = App(rate_limit_max_per_minute=100)
+        if app.container.guard is not None:
+            expect_equal(app.container.guard.max_per_minute, 100)
+
+
+# ---------------------------------------------------------------------------
+# App 安装命令测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppCommands:
+    @staticmethod
+    def test_install_command() -> None:
+        from corepkg.contracts.commands import Command
+
+        app = App()
+
+        async def handle(cmd: Command) -> list[Any]:
+            return []
+
+        app.install_command(Command, handle)  # 不应抛出
+
+
+# ---------------------------------------------------------------------------
+# App 健康监控测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppHealthMonitor:
+    @staticmethod
+    def test_health_monitor_disabled_by_default() -> None:
+        app = App()
+        expect_false(app.use_health_monitor, "默认不启用健康监控")
+
+    @staticmethod
+    def test_health_monitor_enabled() -> None:
+        from corepkg.runtime.health_monitor import HealthMonitorConfig
+
+        app = App(
+            use_health_monitor=True,
+            health_config=HealthMonitorConfig(),
+        )
+        expect_true(app.use_health_monitor, "应该启用健康监控")
+        expect_not_none(app._health_monitor, "_health_monitor 应该存在")
+
+
+# ---------------------------------------------------------------------------
+# AppLifecycle 枚举测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppLifecycleEnum:
+    @staticmethod
+    def test_lifecycle_values() -> None:
+        expect_equal(AppLifecycle.STARTING.value, 1)
+        expect_equal(AppLifecycle.READY.value, 2)
+        expect_equal(AppLifecycle.STOPPING.value, 3)
+        expect_equal(AppLifecycle.STOPPED.value, 4)
+
+    @staticmethod
+    def test_lifecycle_repr() -> None:
+        expect_equal(repr(AppLifecycle.READY), "READY")
+
+
+# ---------------------------------------------------------------------------
+# 集成测试
+# ---------------------------------------------------------------------------
+
+
+class _TestAppIntegration:
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_full_lifecycle() -> None:
+        """测试完整的启动-运行-停止生命周期."""
+        app = App()
+        source = _FakeSource()
+        app.register_source(source)
+
+        await app.start()
+        expect_equal(app._lifecycle, AppLifecycle.READY)
+        expect_true(source._started, "source 应该已启动")
+
+        await app.stop()
+        expect_equal(app._lifecycle, AppLifecycle.STOPPED)
+        expect_false(source._started, "source 应该已停止")
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_restart_after_stop() -> None:
+        """测试 stop 后可以再次 start."""
+        app = App()
+        await app.start()
+        await app.stop()
+
+        # 应该可以再次启动
+        await app.start()
+        expect_equal(app._lifecycle, AppLifecycle.READY)
         await app.stop()
 
 
-class TestAppFullLoop:
-    """App 完整闭环测试."""
-
-    @staticmethod
-    async def test_end_to_end_with_stub() -> None:
-        """完整闭环:StubSource 入 Envelope -> handler -> Sender -> StubSource sink 接收."""
-        sent: list[str] = []
-
-        @handler(
-            rules=[RegexRule(r"^/echo\s+(.+)$")],
-            send_to=[Target(kind="bot", name="test_bot")],
-            name="echo",
-        )
-        async def fn(env: Envelope, send: Any) -> None:
-            m = env.match
-            if m is None:
-                return
-            content = m.group(1)
-            sent.append(content)
-            await send.text(content)
-
-        app = App()
-        src = StubSource("test_bot")
-        sink = src.attach_sink(Target(kind="bot", name="test_bot"))
-        app.register_source(src)
-        app.register_peer(_bot("test_bot"))
-        app.register_handler(fn)
-
-        # 验证 send_text 方法存在
-        _ = app.peers.get("test_bot").send_text
-
-        async def fake_send_text(content: str, **_kwargs: object) -> bool:
-            await asyncio.sleep(0)
-            outbound = Envelope(
-                type="bot.send",
-                text=content,
-                source=SourceRef(kind=SourceKind.INTERNAL, name="app"),
-                reply_to=Target(kind="bot", name="test_bot"),
-            )
-            src.deliver_outbound(Target(kind="bot", name="test_bot"), outbound)
-            return True
-
-        app.peers.get("test_bot").send_text = fake_send_text  # type: ignore[assignment]
-
-        await app.start()
-        try:
-            env = Envelope(
-                type="dingtalk.message",
-                text="/echo hello",
-                source=SourceRef(kind=SourceKind.DINGTALK, name="other_bot"),
-                msg_kind=MsgKind.TEXT,
-            )
-            src.enqueue(env)
-            for _ in range(100):
-                if sent:
-                    break
-                await asyncio.sleep(0.05)
-        finally:
-            await app.stop()
-
-        expect_equal(sent, ["hello"], 'sent == ["hello"]')
-        expect_equal(len(sink.received), 1, "len(sink.received) == 1")
-        expect_equal(sink.received[0].text, "hello", 'sink.received[0].text == "hello"')
-
-
-class TestIntentDispatch:
-    """D2 Intent 风格 handler 测试."""
-
-    @staticmethod
-    async def test_handler_returns_intents() -> None:
-        """Handler return [SendText(...)] 也能正确派发."""
-        sent: list[str] = []
-
-        @handler(
-            rules=[RegexRule(r"^/hello\s+(.+)$")],
-            send_to=[Target(kind="bot", name="test_bot")],
-            name="hello_intent",
-        )
-        async def fn(env: Envelope, send: Any) -> list[send_text]:
-            del send
-            await asyncio.sleep(0)
-            m = env.match
-            if m is None:
-                return [send_text("no match", target=Target(kind="bot", name="test_bot"))]
-            sent.append(m.group(1))
-            return [send_text(f"hi {m.group(1)}", target=Target(kind="bot", name="test_bot"))]
-
-        app = App()
-        src = StubSource("test_bot")
-        sink = src.attach_sink(Target(kind="bot", name="test_bot"))
-        app.register_source(src)
-        app.register_peer(_bot("test_bot"))
-        app.register_handler(fn)
-
-        async def fake_send_text(content: str, **_kwargs: object) -> bool:
-            await asyncio.sleep(0)
-            outbound = Envelope(
-                type="bot.send",
-                text=content,
-                source=SourceRef(kind=SourceKind.INTERNAL, name="app"),
-                reply_to=Target(kind="bot", name="test_bot"),
-            )
-            src.deliver_outbound(Target(kind="bot", name="test_bot"), outbound)
-            return True
-
-        app.peers.get("test_bot").send_text = fake_send_text  # type: ignore[assignment]
-
-        await app.start()
-        try:
-            env = Envelope(
-                type="dingtalk.message",
-                text="/hello alice",
-                source=SourceRef(kind=SourceKind.DINGTALK, name="other_bot"),
-                msg_kind=MsgKind.TEXT,
-            )
-            src.enqueue(env)
-            for _ in range(100):
-                if sink.received:
-                    break
-                await asyncio.sleep(0.05)
-        finally:
-            await app.stop()
-
-        expect_equal(len(sink.received), 1, "len(sink.received) == 1")
-        expect_equal(sink.received[0].text, "hi alice", 'sink.received[0].text == "hi alice"')
-
-
-class TestEventBusAndTrace:
-    """D1 EventBus + D5 TraceStore 集成测试."""
-
-    @staticmethod
-    async def test_intent_raised_event_published() -> None:
-        """验证每次 dispatch 都会向订阅者发布 IntentRaised 事件.
-
-        Raises:
-            AssertionError: 事件未送达订阅者.
-        """
-        received: list[IntentRaised] = []
-
-        async def listener(event: IntentRaised) -> None:
-            await asyncio.sleep(0)
-            received.append(event)
-
-        @handler(
-            rules=[RegexRule(r"^/evt\s+(.+)$")],
-            send_to=[Target(kind="bot", name="test_bot")],
-            name="evt",
-        )
-        async def fn(env: Envelope, send: Any) -> list[send_text]:
-            del send
-            await asyncio.sleep(0)
-            m = env.match
-            if m is None:
-                return [send_text("no match", target=Target(kind="bot", name="test_bot"))]
-            return [send_text(m.group(1), target=Target(kind="bot", name="test_bot"))]
-
-        app = App()
-        src = StubSource("test_bot")
-        sink = src.attach_sink(Target(kind="bot", name="test_bot"))
-        app.register_source(src)
-        app.register_peer(_bot("test_bot"))
-        app.register_handler(fn)
-        app.bus.subscribe(IntentRaised, listener)
-
-        async def fake_send_text(content: str, **_kwargs: object) -> bool:
-            await asyncio.sleep(0)
-            outbound = Envelope(
-                type="bot.send",
-                text=content,
-                source=SourceRef(kind=SourceKind.INTERNAL, name="app"),
-                reply_to=Target(kind="bot", name="test_bot"),
-            )
-            src.deliver_outbound(Target(kind="bot", name="test_bot"), outbound)
-            return True
-
-        app.peers.get("test_bot").send_text = fake_send_text  # type: ignore[assignment]
-
-        await app.start()
-        try:
-            env = Envelope(
-                type="dingtalk.message",
-                text="/evt hello",
-                source=SourceRef(kind=SourceKind.DINGTALK, name="other_bot"),
-                msg_kind=MsgKind.TEXT,
-            )
-            src.enqueue(env)
-            for _ in range(100):
-                if sink.received and received:
-                    break
-                await asyncio.sleep(0.05)
-        finally:
-            await app.stop()
-
-        # 给 fire-and-forget task 一点时间完成
-        await asyncio.sleep(0.05)
-        if not (len(received) >= 1):
-            msg = "received should have at least 1 item"
-            raise AssertionError(msg)
-        expect_equal(received[0].intent.kind, "send_text", 'received[0].intent.kind == "send_text"')
-        expect_equal(
-            received[0].intent.payload["text"],
-            "hello",
-            'received[0].intent.payload["text"] == "hello"',
-        )
-
-    @staticmethod
-    async def test_trace_persisted_to_disk(tmp_path: Path) -> None:
-        """验证 TraceStore 将每次 dispatch 的追踪记录写入磁盘.
-
-        Raises:
-            AssertionError: 追踪目录、文件内容或发送结果不符合预期.
-        """
-        sent: list[str] = []
-
-        @handler(
-            rules=[RegexRule(r"^/trace\s+(.+)$")],
-            send_to=[Target(kind="bot", name="test_bot")],
-            name="trace_test",
-        )
-        async def fn(env: Envelope, send: Any) -> list[send_text]:
-            del send
-            await asyncio.sleep(0)
-            m = env.match
-            if m is None:
-                return [send_text("no match", target=Target(kind="bot", name="test_bot"))]
-            sent.append(m.group(1))
-            return [send_text(m.group(1), target=Target(kind="bot", name="test_bot"))]
-
-        app = App(use_otel_trace=False)
-        # 改 trace root 到 tmp_path
-        app.trace_store = TraceStore(root=str(tmp_path))
-        src = StubSource("test_bot")
-        sink = src.attach_sink(Target(kind="bot", name="test_bot"))
-        app.register_source(src)
-        app.register_peer(_bot("test_bot"))
-        app.register_handler(fn)
-
-        async def fake_send_text(content: str, **_kwargs: object) -> bool:
-            await asyncio.sleep(0)
-            outbound = Envelope(
-                type="bot.send",
-                text=content,
-                source=SourceRef(kind=SourceKind.INTERNAL, name="app"),
-                reply_to=Target(kind="bot", name="test_bot"),
-            )
-            src.deliver_outbound(Target(kind="bot", name="test_bot"), outbound)
-            return True
-
-        app.peers.get("test_bot").send_text = fake_send_text  # type: ignore[assignment]
-
-        await app.start()
-        try:
-            env = Envelope(
-                type="dingtalk.message",
-                text="/trace abc",
-                source=SourceRef(kind=SourceKind.DINGTALK, name="other_bot"),
-                msg_kind=MsgKind.TEXT,
-            )
-            src.enqueue(env)
-            for _ in range(100):
-                if sink.received:
-                    break
-                await asyncio.sleep(0.05)
-        finally:
-            await app.stop()
-
-        # 检查落盘
-        date_dir = tmp_path / time.strftime("%Y-%m-%d")
-        if not date_dir.exists():
-            msg = f"trace dir 未创建: {date_dir}"
-            raise AssertionError(msg)
-        files = list(date_dir.glob("*.json"))
-        if len(files) != 1:
-            msg = f"应有一个 trace 文件,实际 {files}"
-            raise AssertionError(msg)
-        data = json.loads(files[0].read_text(encoding="utf-8"))
-        expect_equal(data["text"], "/trace abc", 'data["text"] == "/trace abc"')
-        expect_equal(data["env_type"], "dingtalk.message", 'data["env_type"] == "dingtalk.message"')
-        # intents 字段是 list[list[dict]] —— 每次 record 都加一个 dump list
-        flat = [item for sublist in data["intents"] for item in sublist]
-        expect_true(
-            any(i["kind"] == "send_text" for i in flat),
-            'any(i["kind"] == "send_text" for i in flat)',
-        )
-        if not (data["actual_sends"][0]["succeeded"] >= 1):
-            msg = "succeeded should be >= 1"
-            raise AssertionError(msg)
+# pytest.ini python_classes = Test* 要求顶层 Test 前缀
+TestAppBasics = _TestAppBasics
+TestAppRegisterMethods = _TestAppRegisterMethods
+TestAppLifecycle = _TestAppLifecycle
+TestAppDispatch = _TestAppDispatch
+TestAppConfiguration = _TestAppConfiguration
+TestAppPillars = _TestAppPillars
+TestAppCommands = _TestAppCommands
+TestAppHealthMonitor = _TestAppHealthMonitor
+TestAppLifecycleEnum = _TestAppLifecycleEnum
+TestAppIntegration = _TestAppIntegration

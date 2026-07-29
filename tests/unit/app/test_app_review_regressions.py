@@ -170,7 +170,7 @@ class TestYamlDepFactoryShortName:
 
     @staticmethod
     async def test_yaml_factory_without_dot_raises(tmp_path: Path) -> None:
-        """factory 缺包前缀时启动期必须 ``ConfigLoadError``.
+        """Factory 缺包前缀时启动期必须 ``ConfigLoadError``.
 
         不再依赖 "找不到模块" 的隐式失败 (那样报 ``ModuleNotFoundError``
         不含字段路径); 现在的错误显式带字段名.
@@ -199,7 +199,7 @@ class TestYamlDepFactoryShortName:
 
     @staticmethod
     async def test_yaml_factory_with_full_path_loads(tmp_path: Path) -> None:
-        """factory 完整路径应正常加载 (回归: 之前 ``rpartition`` 改不破坏正常路径)."""
+        """Factory 完整路径应正常加载 (回归: 之前 ``rpartition`` 改不破坏正常路径)."""
         body = {
             "app": {
                 "peers": [
@@ -238,7 +238,7 @@ class TestYamlPillarsRateLimitSymmetric:
 
     @staticmethod
     def test_yaml_rate_limit_not_overwrite_when_already_set(tmp_path: Path) -> None:
-        """yaml rate_limit 配置不应替换 App 已装的 guard 实例.
+        """Yaml rate_limit 配置不应替换 App 已装的 guard 实例.
 
         注: 早期实现是"强制覆盖", 即 ``App(use_rate_limit=False)`` + YAML
         显式声明都被静默忽略, 行为分叉. 现在策略是"已装则不替换实例, 但
@@ -353,7 +353,8 @@ class TestLifecycleStateTransitions:
         """构造后 App 处于 STOPPED 状态."""
         app = App()
         expect_equal(
-            app._lifecycle, AppLifecycle.STOPPED,
+            app._lifecycle,
+            AppLifecycle.STOPPED,
             "构造后 lifecycle == STOPPED",
         )
 
@@ -364,7 +365,8 @@ class TestLifecycleStateTransitions:
         await app.start()
         try:
             expect_equal(
-                app._lifecycle, AppLifecycle.READY,
+                app._lifecycle,
+                AppLifecycle.READY,
                 "start() 成功后 lifecycle == READY",
             )
         finally:
@@ -390,23 +392,28 @@ class TestLifecycleStateTransitions:
         app.configure_health_monitor(config, [])
         await app._health_monitor.start()
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
+            async with (
+                aiohttp.ClientSession() as session,
+                session.get(
                     f"http://127.0.0.1:{config.health_port}/health/ready",
-                ) as resp:
-                    expect_equal(resp.status, 200, "start 后 /health/ready 应 200")
+                ) as resp,
+            ):
+                expect_equal(resp.status, 200, "start 后 /health/ready 应 200")
 
             stop_task = asyncio.create_task(app.stop())
             await asyncio.sleep(0)  # 让 stop() 进入执行
 
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
+            async with (
+                aiohttp.ClientSession() as session,
+                session.get(
                     f"http://127.0.0.1:{config.health_port}/health/ready",
-                ) as resp:
-                    expect_equal(
-                        resp.status, 503,
-                        "stop() 调用后 /health/ready 应 503",
-                    )
+                ) as resp,
+            ):
+                expect_equal(
+                    resp.status,
+                    503,
+                    "stop() 调用后 /health/ready 应 503",
+                )
             await stop_task
         finally:
             await app._health_monitor.stop()
@@ -418,7 +425,8 @@ class TestLifecycleStateTransitions:
         await app.start()
         await app.stop()
         expect_equal(
-            app._lifecycle, AppLifecycle.STOPPED,
+            app._lifecycle,
+            AppLifecycle.STOPPED,
             "stop() 完成后 lifecycle == STOPPED",
         )
 

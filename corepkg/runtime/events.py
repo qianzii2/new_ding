@@ -9,7 +9,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import msgspec
+
+if TYPE_CHECKING:
+    from corepkg.contracts.intent import Intent
 
 
 class HandlerFailed(msgspec.Struct, frozen=True, kw_only=True):
@@ -23,7 +28,8 @@ class HandlerFailed(msgspec.Struct, frozen=True, kw_only=True):
 class IntentRaised(msgspec.Struct, frozen=True, kw_only=True):
     """每个 Intent 派发前发布。."""
 
-    intent: object  # corepkg.contracts.intent.Intent,避免循环导入
+    # 使用字符串形式 "Intent" 避免运行时循环导入
+    intent: "Intent"  # type: ignore[valid-type]
     trace_id: str = ""
 
 

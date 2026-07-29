@@ -138,7 +138,7 @@ def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载
             ).DingtalkToken
         except ImportError as exc:
             return _MissingSDK(name, exc)
-    msg = f"module {__name__!r} has no attribute {name!r}"
+    msg = f"module {__name__!r} 没有属性 {name!r}"
     raise AttributeError(msg)
 
 

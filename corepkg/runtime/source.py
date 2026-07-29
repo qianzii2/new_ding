@@ -87,7 +87,7 @@ class _StubSource(Source):
         self._use_anyio = use_anyio
         self._backpressure = backpressure
 
-        # legacy asyncio.Queue 路径
+        # 传统 asyncio.Queue 路径
         self._inbox: asyncio.Queue[Envelope] | None = None
         self._consumer_task: asyncio.Task[None] | None = None
 
@@ -115,7 +115,7 @@ class _StubSource(Source):
         """
         if self._use_anyio:
             if self._send_stream is None:
-                msg = "StubSource not started"
+                msg = "StubSource 未启动"
                 raise RuntimeError(msg)
             try:
                 self._send_stream.send_nowait(env)
@@ -144,7 +144,7 @@ class _StubSource(Source):
                     )
             return
         if self._inbox is None:
-            msg = "StubSource not started"
+            msg = "StubSource 未启动"
             raise RuntimeError(msg)
         try:
             self._inbox.put_nowait(env)
@@ -203,7 +203,7 @@ class _StubSource(Source):
             self._send_stream, self._recv_stream = anyio.create_memory_object_stream[Envelope](
                 buffer_size
             )
-            # spawn background task
+            # 启动后台任务
             self._consumer_task = asyncio.create_task(self._consume_anyio())
             return
         self._inbox = asyncio.Queue(maxsize=1024)
@@ -215,7 +215,7 @@ class _StubSource(Source):
 
     async def _consume_asyncio(self) -> None:
         if self._inbox is None or self._dispatch is None:
-            msg = "StubSource._consume_asyncio called before start"
+            msg = "StubSource._consume_asyncio 在 start 前被调用"
             raise RuntimeError(msg)
         while self._running:
             try:
@@ -228,7 +228,7 @@ class _StubSource(Source):
 
     async def _consume_anyio(self) -> None:
         if self._recv_stream is None or self._dispatch is None:
-            msg = "StubSource._consume_anyio called before start"
+            msg = "StubSource._consume_anyio 在 start 前被调用"
             raise RuntimeError(msg)
         async with self._recv_stream:
             async for env in self._recv_stream:
@@ -245,7 +245,7 @@ class _StubSource(Source):
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._consumer_task
             self._consumer_task = None
-        # anyio stream cleanup
+        # anyio 流清理
         if self._use_anyio:
             if self._send_stream is not None:
                 await self._send_stream.aclose()

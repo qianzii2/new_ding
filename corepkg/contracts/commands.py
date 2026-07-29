@@ -1,15 +1,15 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""CommandBus - 进程内命令总线.
+"""CommandBus — 进程内命令总线。
 
-设计:
-- Command 是冻结 msgspec.Struct 子类的基类, handler 注册到 bus.
-- bus.dispatch(cmd) 调用 handler, handler 返回 list[Intent].
-- 与 EventBus(D1 事件流) 解耦: Command 是命令式, Event 是观察式.
-- 与 Intent 关系: Intent.payload["command"] = cmd 是转换点,
-  handler return RaiseCommand(cmd) -> App 阶段 7 后转 bus.dispatch(cmd).
+设计：
+- Command 是冻结 msgspec.Struct 子类的基类，handler 注册到 bus。
+- bus.dispatch(cmd) 调用 handler，handler 返回 list[Intent]。
+- 与 EventBus（D1 事件流）解耦：Command 是命令式，Event 是观察式。
+- 与 Intent 关系：Intent.payload["command"] = cmd 是转换点，
+  handler return RaiseCommand(cmd) -> App 阶段 7 后转 bus.dispatch(cmd)。
 
-CancelOrder / SwapOnCall 是骨架示例 (handler 由业务方注册);
-handler 返回的 Intent 由调用方 apply_intents 落地发送.
+CancelOrder / SwapOnCall 是骨架示例（handler 由业务方注册）；
+handler 返回的 Intent 由调用方 apply_intents 落地发送。
 """
 
 from __future__ import annotations

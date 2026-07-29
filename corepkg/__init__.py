@@ -25,26 +25,45 @@ from corepkg.contracts import (
     TopicRegistry,
 )
 from corepkg.runtime import (
-    HOP_LIMIT,
+    CircuitBreaker,
+    CircuitBreakerConfig,
+    CircuitBreakerRegistry,
+    CircuitOpenError,
     EventBus,
     HandlerGroup,
     HandlerSpec,
+    NotSupportedForErpError,
+    RetryConfig,
     Sender,
+    SendResult,
     apply_intents,
     handler,
 )
+
+# HOP_LIMIT 是 HandlerGroup 的模块级回退默认值, 仅 ``Container`` 无 ``App``
+# 场景(如单元测试)需要. 业务方应通过 ``App(hop_limit=N)`` 或 yaml 配置,
+# 不应从 ``corepkg`` 顶层 import 它 — 故不在此处 re-export.
 from corepkg.runtime.peer import Peer, PeerRegistry
 
+# EnvelopeSerializer 与 SerializationFormat 由 ``corepkg.serialization`` 提供,
+# 不放在 ``corepkg`` 顶层 ``__all__`` 中(避免与 contracts/runtime 子包混淆)。
+
 __all__ = [
-    "HOP_LIMIT",
+    "CircuitBreaker",
+    "CircuitBreakerConfig",
+    "CircuitBreakerRegistry",
+    "CircuitOpenError",
     "Envelope",
     "EventBus",
     "HandlerGroup",
     "HandlerSpec",
     "Intent",
+    "NotSupportedForErpError",
     "Peer",
     "PeerRegistry",
+    "RetryConfig",
     "SemanticTopic",
+    "SendResult",
     "Sender",
     "Target",
     "TopicRegistry",

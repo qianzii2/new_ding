@@ -41,16 +41,16 @@ def expect_not_equal(actual: object, unexpected: object, label: str = "") -> Non
         _fail(f"{prefix}: actual={actual!r}")
 
 
-def expect_true(condition: object, label: str) -> None:
+def expect_true(condition: object, label: str = "") -> None:
     """检查 ``condition`` 为真值（truthy）。"""
     if not condition:
-        _fail(label)
+        _fail(label or "条件为假")
 
 
-def expect_false(condition: object, label: str) -> None:
+def expect_false(condition: object, label: str = "") -> None:
     """检查 ``condition`` 为假值（falsy）。"""
     if condition:
-        _fail(label)
+        _fail(label or "条件为真")
 
 
 def expect_is(actual: object, expected: object, label: str = "") -> None:

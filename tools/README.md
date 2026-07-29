@@ -46,15 +46,15 @@ py -3.12 -m venv .venv
 运行指定目录或文件：
 
 ```powershell
-.\tools\testing\test.ps1 -Path tests\unit\core
+.\tools\testing\test.ps1 -Path tests\unit\corepkg
 .\tools\testing\test.ps1 -Path tests\unit\app\test_enc_hook.py
 ```
 
 `-Path` 默认值为 `tests`。脚本还支持把其他参数透传给 Pytest：
 
 ```powershell
-.\tools\testing\test.ps1 -Path tests\unit\core -q -x
-.\tools\testing\test.ps1 -Path tests\unit\core -k envelope
+.\tools\testing\test.ps1 -Path tests\unit\corepkg -q -x
+.\tools\testing\test.ps1 -Path tests\unit\corepkg -k envelope
 ```
 
 脚本只负责调用 Pytest，并返回 Pytest 的退出码。Pytest 的默认配置位于项目根目录的 `pytest.ini`。
@@ -71,7 +71,7 @@ py -3.12 -m venv .venv
 
 ```powershell
 .\tools\testing\coverage.ps1 -Path tests\unit -q
-.\tools\testing\coverage.ps1 -Path tests\unit\core -k envelope
+.\tools\testing\coverage.ps1 -Path tests\unit\corepkg -k envelope
 ```
 
 覆盖率统计范围由脚本固定为 `corepkg`、`adapters`、`app`、`features` 和 `main.py`。当前覆盖率门槛由脚本中的 `--cov-fail-under` 控制，修改门槛时应同步检查 `tools\quality\check.ps1`，因为统一质量检查也会执行一次带覆盖率的测试。

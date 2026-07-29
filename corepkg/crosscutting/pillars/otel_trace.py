@@ -3,10 +3,10 @@
 
 PR-6 引入:
 - 默认装到 App;``App(use_otel_trace=False)`` 时不装,走老 TraceStore 路径。
-- begin(env) → start_span + 返回 trace_id_hex[:12](与 TraceStore.uuid4.hex[:12] 等长)。
-- record(tid, **kw) → span.add_event(把 kw 转成 attrs)。
-- end(tid) → span.end()。
-- otlp_endpoint=None → 用 ConsoleSpanExporter(本地调试可见);
+- begin(env) -> start_span + 返回 trace_id_hex[:12](与 TraceStore.uuid4.hex[:12] 等长)。
+- record(tid, **kw) -> span.add_event(把 kw 转成 attrs)。
+- end(tid) -> span.end()。
+- otlp_endpoint=None -> 用 ConsoleSpanExporter(本地调试可见);
   否则用 OTLPSpanExporter 发到 collector。
 
 PR-18 重设计:
@@ -14,11 +14,17 @@ PR-18 重设计:
   类级开关,会污染测试 / 多 App 实例)。需要显式注入 tracer_provider,或在生产
   启动期调用 ``corepkg.crosscutting.pillars.otel_trace.bootstrap_telemetry()``
   一次性配置;未配置时走 no-op TracerProvider,产生 no-op span。
+
+PR-20 采样策略:
+- 支持 TraceIdRatioBased 采样
+- 错误必留: 即使被采样丢弃,发生错误时仍会记录
+- 采样统计: 每 N 条输出一次采样率
 """
 
 from __future__ import annotations
 
 import os
+import random
 from typing import TYPE_CHECKING, Any
 
 from opentelemetry import trace
@@ -28,6 +34,11 @@ from opentelemetry.sdk.trace.export import (
     BatchSpanProcessor,
     ConsoleSpanExporter,
     SimpleSpanProcessor,
+)
+from opentelemetry.sdk.trace.sampling import (
+    ALWAYS_ON,
+    ParentBased,
+    TraceIdRatioBased,
 )
 from opentelemetry.semconv.trace import SpanAttributes
 
@@ -39,11 +50,38 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+# =============================================================================
+# 采样器工厂
+# =============================================================================
+
+
+def _create_sampler(sample_rate: float) -> ParentBased:
+    """创建采样器.
+
+    ParentBased 确保有父 span 时跟随父 span,无父 span 时按比例采样.
+
+    Args:
+        sample_rate: 采样率 (0.0-1.0),1.0 表示全采样.
+
+    Returns:
+        采样器实例.
+    """
+    if sample_rate >= 1.0:
+        return ParentBased(ALWAYS_ON)
+    return ParentBased(TraceIdRatioBased(sample_rate))
+
+
+# =============================================================================
+# bootstrap_telemetry
+# =============================================================================
+
+
 def bootstrap_telemetry(
     *,
     service_name: str = "new_ding",
     otlp_endpoint: str | None = None,
     use_console_exporter: bool = False,
+    sample_rate: float = 1.0,
 ) -> TracerProvider:
     """一次性设置全局 TracerProvider.
 
@@ -53,6 +91,7 @@ def bootstrap_telemetry(
         service_name: 服务名称.
         otlp_endpoint: OTLP 导出端点.
         use_console_exporter: 是否启用控制台导出器.
+        sample_rate: 采样率 (0.0-1.0),默认 1.0 全采样.
 
     Returns:
         TracerProvider: TracerProvider 实例,便于测试断言.
@@ -65,14 +104,16 @@ def bootstrap_telemetry(
 
     existing = trace.get_tracer_provider()
     if isinstance(existing, TracerProvider):
-        # 已有 SDK provider,不再覆盖。
         logger.debug(
             "bootstrap_telemetry: 全局 TracerProvider 已存在,跳过 | service_name=%s",
             service_name,
         )
         return existing
+
     resource = Resource.create({"service.name": service_name})
-    provider = TracerProvider(resource=resource)
+    sampler = _create_sampler(sample_rate)
+    provider = TracerProvider(resource=resource, sampler=sampler)
+
     if otlp_endpoint is not None:
         exporter = OTLPSpanExporter(
             endpoint=otlp_endpoint,
@@ -83,11 +124,17 @@ def bootstrap_telemetry(
         provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
     trace.set_tracer_provider(provider)
     logger.info(
-        "bootstrap_telemetry: 设置全局 TracerProvider | service_name=%s | otlp=%s",
+        "bootstrap_telemetry: 设置全局 TracerProvider | service_name=%s | otlp=%s | sample_rate=%.2f",
         service_name,
         otlp_endpoint,
+        sample_rate,
     )
     return provider
+
+
+# =============================================================================
+# OTelTracePillar
+# =============================================================================
 
 
 class _OTelTracePillar:
@@ -95,6 +142,7 @@ class _OTelTracePillar:
 
     - tracer_provider=None 时使用当前全局 TracerProvider(no-op 也兼容).
     - 不再负责初始化全局 provider;调用方应主动 bootstrap.
+    - 支持采样率和错误保留策略.
     """
 
     def __init__(
@@ -104,10 +152,21 @@ class _OTelTracePillar:
         otlp_endpoint: str | None = None,
         use_console_exporter: bool | None = None,
         tracer_provider: Any | None = None,
+        sample_rate: float = 1.0,
+        always_keep_errors: bool = True,
+        rng: random.Random | None = None,
     ) -> None:
-        # PR-18:如果既没传 tracer_provider 也没传 otlp_endpoint/console,
-        # 我们不主动设置全局——这会让测试在没显式 bootstrap 时退化为 no-op,
-        # 避免旧实现用 _initialized 类开关跨实例/跨测试污染的状态。
+        """初始化 OTelTracePillar.
+
+        Args:
+            service_name: 服务名称.
+            otlp_endpoint: OTLP 导出端点.
+            use_console_exporter: 是否启用控制台导出器.
+            tracer_provider: 显式注入的 TracerProvider.
+            sample_rate: 采样率 (0.0-1.0),默认 1.0 全采样.
+            always_keep_errors: 是否始终保留错误 trace,默认 True.
+            rng: 可注入的随机数生成器,用于测试.
+        """
         if tracer_provider is None and (
             otlp_endpoint is not None
             or use_console_exporter is True
@@ -117,6 +176,7 @@ class _OTelTracePillar:
                 service_name=service_name,
                 otlp_endpoint=otlp_endpoint,
                 use_console_exporter=bool(use_console_exporter),
+                sample_rate=sample_rate,
             )
 
         self._tracer = (
@@ -125,24 +185,104 @@ class _OTelTracePillar:
             else trace.get_tracer(service_name)
         )
         self._active: dict[str, Any] = {}
+        self._sample_rate = sample_rate
+        self._always_keep_errors = always_keep_errors
+        self._rng = rng or random.Random()
 
-    def begin(self, env: Envelope) -> str:
+        # 采样统计
+        self._sampled_count = 0
+        self._dropped_count = 0
+        self._error_count = 0
+        self._total_count = 0
+        self._stats_interval = 100  # 每 100 条输出一次统计
+
+    @property
+    def sample_rate(self) -> float:
+        """当前采样率."""
+        return self._sample_rate
+
+    @property
+    def sampling_stats(self) -> dict[str, int]:
+        """采样统计信息."""
+        total = self._sampled_count + self._dropped_count
+        return {
+            "total": total,
+            "sampled": self._sampled_count,
+            "dropped": self._dropped_count,
+            "errors": self._error_count,
+            "actual_rate": self._sampled_count / total if total > 0 else 0.0,
+        }
+
+    def _should_sample(self, has_error: bool = False) -> bool:
+        """决定是否采样.
+
+        Args:
+            has_error: 是否有错误发生.
+
+        Returns:
+            True 表示采样, False 表示丢弃.
+        """
+        self._total_count += 1
+
+        # 错误保留: 即使被采样丢弃,错误也要记录
+        if has_error and self._always_keep_errors:
+            self._error_count += 1
+            self._sampled_count += 1  # 错误保留计入采样
+            return True
+
+        # 全采样模式
+        if self._sample_rate >= 1.0:
+            return True
+
+        # 按概率采样
+        should_sample = self._rng.random() < self._sample_rate
+
+        if should_sample:
+            self._sampled_count += 1
+        else:
+            self._dropped_count += 1
+
+        # 定期输出统计
+        if self._total_count % self._stats_interval == 0:
+            total = self._sampled_count + self._dropped_count
+            actual_rate = self._sampled_count / total if total > 0 else 0.0
+            logger.debug(
+                "OTel trace sampling stats | total=%d | sampled=%d | dropped=%d | errors=%d | actual_rate=%.2f",
+                total,
+                self._sampled_count,
+                self._dropped_count,
+                self._error_count,
+                actual_rate,
+            )
+
+        return should_sample
+
+    def begin(self, env: Envelope) -> str | None:
         """开始 trace.
 
         Args:
             env: Envelope.
 
         Returns:
-            str: trace_id_hex[:12].
+            str: trace_id_hex[:12]; None 表示被采样丢弃 (但错误会记录).
         """
+        # 采样决策
+        has_error = env.type and "error" in env.type.lower()
+        should_sample = self._should_sample(has_error=has_error)
+
+        if not should_sample:
+            return None
+
         attrs: dict[str, Any] = {}
         if env.source is not None:
             attrs[SpanAttributes.MESSAGING_SYSTEM] = env.source.kind.value
             attrs[SpanAttributes.MESSAGING_DESTINATION_NAME] = env.source.name
         attrs[SpanAttributes.MESSAGING_OPERATION] = "process"
         attrs[SpanAttributes.MESSAGING_MESSAGE_ID] = env.id
-        # PR-8:SemConv 注入 topic.action 作为 messaging.destination_kind,
-        # 同时记录完整 kind / version / action 三元组到 span attributes
+
+        # 标记是否被采样 (用于后端识别)
+        attrs["app.sampled"] = should_sample
+
         if env.topic is not None:
             attrs[SpanAttributes.MESSAGING_DESTINATION_KIND] = env.topic.action
             attrs["semantic.kind"] = env.topic.kind
@@ -168,7 +308,13 @@ class _OTelTracePillar:
         span = self._active.get(trace_id)
         if span is None:
             return
+
         kind = kw.pop("kind", "record")
+
+        # 错误记录
+        if kind == "error" and self._always_keep_errors:
+            self._error_count += 1
+
         attrs = {k: _to_otel_value(v) for k, v in kw.items()}
         span.add_event(name=kind, attributes=attrs)
 
@@ -184,6 +330,7 @@ class _OTelTracePillar:
 
 
 def _to_otel_value(v: Any) -> str | int | bool | float:
+    """转换值为 OTel 兼容类型."""
     if isinstance(v, (str, int, bool, float)):
         return v
     return str(v)

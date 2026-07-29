@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from corepkg.contracts.semantic import IntentAction, SemanticTopic, TopicRegistry, topic_from_type
+from corepkg.contracts.semantic import SemanticTopic, TopicRegistry
 from corepkg.runtime.logging import get_logger
 
 logger = get_logger(__name__)
@@ -50,10 +50,6 @@ class _TopicRouterPillar:
             len(subs),
         )
         return subs
-
-
-_ = topic_from_type
-_ = IntentAction
 
 
 TopicRouterPillar = _TopicRouterPillar

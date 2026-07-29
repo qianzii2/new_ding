@@ -142,7 +142,7 @@ class _TestCollectIntentsWithRouter:
             deps={},
             topic_router=router,
         )
-        texts = {i.payload.get("text") for i in intents}
+        texts = {i.text for i in intents}
         expect_in("matched", texts, '"matched" in texts')
         expect_not_in("skipped", texts, '"skipped" not in texts')
 
@@ -171,7 +171,7 @@ class _TestCollectIntentsWithRouter:
             deps={},
             topic_router=None,
         )
-        texts = {i.payload.get("text") for i in intents}
+        texts = {i.text for i in intents}
         expect_equal(texts, {"h1", "h2"}, 'texts == {"h1", "h2"}')
 
     @staticmethod
@@ -194,8 +194,8 @@ class _TestCollectIntentsWithRouter:
             topic_router=TopicRouterPillar(),
         )
         expect_true(
-            any(i.payload.get("text") == "h1" for i in intents),
-            'any(i.payload.get("text") == "h1" for i in intents)',
+            any(i.text == "h1" for i in intents),
+            'any(i.text == "h1" for i in intents)',
         )
 
 

@@ -1,75 +1,108 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""SlidingWindowRateLimiter - 滑动窗口限流."""
+"""滑动窗口限流器 - 纯 Rust 实现.
+
+本模块完全依赖 corecore Rust 扩展，不包含任何 Python fallback。
+如果 corecore 未正确编译，导入此模块将失败。
+"""
 
 from __future__ import annotations
 
-import time
-from collections import deque
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+# 直接从 corecore 导入 Rust 实现
+from corecore import (
+    SlidingWindowRateLimiter as _RustRateLimiter,
+)
 
 if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
 
-# 尝试导入 Rust 加速版本
-_RUST_AVAILABLE = False
-try:
-    from corepkg.crosscutting.pillars.rate_limit_corecore import (
-        SlidingWindowRateLimiter as _RustRateLimiter,
-    )
-    _RUST_AVAILABLE = True
-except ImportError:
-    pass
 
-# 如果 Rust 可用，直接导出 Rust 版本（类名已通过适配层去除 Py 前缀）
-if _RUST_AVAILABLE:
-    SlidingWindowRateLimiter = _RustRateLimiter
+# =============================================================================
+# Rust SlidingWindowRateLimiter 适配层
+# =============================================================================
 
-else:
-    # 滑窗长度, 单位秒.
-    _WINDOW_SECONDS = 60.0
 
-    class SlidingWindowRateLimiter:  # type: ignore[no-redef]
-        """按 envelope.source.name 做 60 秒滑窗限流.
+class SlidingWindowRateLimiter:
+    """Rust SlidingWindowRateLimiter 的同步兼容包装器.
 
-        设计:
-        - 每个 (source.kind, source.name) 独立计数.
-        - 默认 N 次/分钟, 超出返回拒绝 + reason="rate_limit".
-        - 内存版, 无外部依赖; 生产可替换 Redis.
+    将 Python API (接受 Envelope) 适配到 Rust API (接受 kind, name)。
+    """
+
+    def __init__(
+        self,
+        *,
+        max_per_minute: int = 30,
+        window_seconds: float = 60.0,
+    ) -> None:
+        self._impl = _RustRateLimiter(
+            max_per_window=max_per_minute,
+            window_seconds=window_seconds,
+        )
+        self._max = max_per_minute
+        self._window_seconds = window_seconds
+
+    @property
+    def max_per_minute(self) -> int:
+        """公开读: 每分钟最大允许次数."""
+        return self._max
+
+    @max_per_minute.setter
+    def max_per_minute(self, value: int) -> None:
+        """公开写阈值."""
+        self._max = value
+
+    def check(
+        self,
+        env: Envelope,
+    ) -> tuple[bool, str | None]:
+        """判断 envelope 是否允许通过.
 
         Args:
-            max_per_minute: 每分钟最大允许次数.
+            env: 待判断的 envelope.
+
+        Returns:
+            tuple[bool, str | None]: (allow, reason); reason 在拒绝时为 "rate_limit".
         """
-
-        def __init__(self, *, max_per_minute: int = 30) -> None:
-            self._max = max_per_minute
-            self._buckets: dict[tuple[str, str], deque[float]] = {}
-            self._now = time.monotonic
-
-        @property
-        def max_per_minute(self) -> int:
-            """公开读: 每分钟最大允许次数."""
-            return self._max
-
-        @max_per_minute.setter
-        def max_per_minute(self, value: int) -> None:
-            """公开写阈值."""
-            self._max = value
-
-        def check(self, env: Envelope) -> tuple[bool, str | None]:
-            """判断 envelope 是否允许通过."""
-            if env.source is None:
-                return True, None
-            key = (env.source.kind.value, env.source.name)
-            bucket = self._buckets.setdefault(key, deque(maxlen=self._max + 5))
-            now = self._now()
-            while bucket and now - bucket[0] > _WINDOW_SECONDS:
-                bucket.popleft()
-            if len(bucket) >= self._max:
-                return False, "rate_limit"
-            bucket.append(now)
+        if env.source is None:
             return True, None
+        result = self._impl.check(env.source.kind.value, env.source.name)
+        if result.allowed:
+            return True, None
+        return False, result.reason
+
+    def apply_config(self, **kwargs: Any) -> None:
+        """应用配置更新, 实现 GuardPillar.apply_config 协议.
+
+        支持的参数:
+            max_per_minute (int): 每分钟最大请求数.
+        """
+        if "max_per_minute" in kwargs:
+            self._max = kwargs["max_per_minute"]
+
+    def get_usage(self, env: Envelope) -> int:
+        """获取当前使用量."""
+        if env.source is None:
+            return 0
+        return self._impl.get_usage(env.source.kind.value, env.source.name)
+
+    def reset_all(self) -> None:
+        """清空所有 source 的桶计数."""
+        self._impl.reset_all()
+
+def create_limiter(
+    *,
+    max_per_minute: int = 30,
+    window_seconds: float = 60.0,
+) -> SlidingWindowRateLimiter:
+    """创建限流器."""
+    return SlidingWindowRateLimiter(
+        max_per_minute=max_per_minute,
+        window_seconds=window_seconds,
+    )
 
 
-RUST_AVAILABLE = _RUST_AVAILABLE
-
-__all__ = ["SlidingWindowRateLimiter", "RUST_AVAILABLE"]
+__all__ = [
+    "SlidingWindowRateLimiter",
+    "create_limiter",
+]

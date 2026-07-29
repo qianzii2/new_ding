@@ -1,16 +1,16 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Plugin manifest.
+"""Plugin manifest。
 
-设计:
-- PluginManifest: frozen dataclass, 描述一个 plugin (模块名、可信、entry 函数)
-- load_plugin(path): 从 JSON 文件反序列化 manifest
-- install_plugin(app, manifest): 根据 trust 级别决定可做的事
+设计：
+- PluginManifest：frozen dataclass，描述一个 plugin（模块名、可信、entry 函数）
+- load_plugin(path)：从 JSON 文件反序列化 manifest
+- install_plugin(app, manifest)：根据 trust 级别决定可做的事
 
-信任模型:
-- trusted=False (默认): 仅 import handler_modules (等同在 yaml 直接写 handler_modules)
-- trusted=True: 可执行 manifest.entry 指向的 register(app) 函数, 可覆盖 pillar
+信任模型：
+- trusted=False（默认）：仅 import handler_modules（等同在 yaml 直接写 handler_modules）
+- trusted=True：可执行 manifest.entry 指向的 register(app) 函数，可覆盖 pillar
 
-任何 production 部署必须在启动期显式声明 trusted path 白名单.
+任何 production 部署必须在启动期显式声明 trusted path 白名单。
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def load_plugin(manifest_path: str | Path) -> PluginManifest:
     """
     p = Path(manifest_path)
     if not p.exists():
-        msg = f"Plugin manifest not found: {p}"
+        msg = f"Plugin manifest 未找到: {p}"
         raise FileNotFoundError(msg)
     raw = json.loads(p.read_text(encoding="utf-8"))
     if "name" not in raw:

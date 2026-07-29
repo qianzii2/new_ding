@@ -1,10 +1,10 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Prolog 推理引擎适配器 - 为 AI 场景提供一阶逻辑推理能力.
+"""Prolog 推理引擎适配器 — 为 AI 场景提供一阶逻辑推理能力。
 
 使用 SWI-Prolog 通过 pyswip 进行 Python 集成。
-可选依赖: pip install pyswip (需要系统安装 SWI-Prolog)
+可选依赖：pip install pyswip（需要系统安装 SWI-Prolog）
 
-使用方式:
+使用方式：
     from corepkg.contracts.prolog_adapter import PrologEngine
 
     engine = PrologEngine()
@@ -21,19 +21,17 @@
     if results:
         print(f"匹配结果: {results[0]['X']}")
 
-参考:
+参考：
 - SWI-Prolog: https://www.swi-prolog.org/
 - pyswip: https://github.com/yuce/pyswip
 """
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    pass
+from typing import Any
 
 _PROLOG_AVAILABLE = False
 _Prolog = None
@@ -49,8 +47,6 @@ except ImportError:
 
 class PrologError(Exception):
     """Prolog 引擎错误."""
-
-    pass
 
 
 @dataclass
@@ -194,15 +190,19 @@ class PrologEngine:
 
 
 _PROLOG_ENGINE: PrologEngine | None = None
+_PROLOG_LOCK = threading.Lock()
 
 
 def get_prolog_engine() -> PrologEngine:
-    """获取全局 Prolog 引擎实例 (单例).
+    """获取全局 Prolog 引擎实例 (单例, 线程安全).
 
     Returns:
         PrologEngine 实例
     """
     global _PROLOG_ENGINE
     if _PROLOG_ENGINE is None:
-        _PROLOG_ENGINE = PrologEngine()
+        with _PROLOG_LOCK:
+            # 双重检查: 已有其他线程在锁内创建
+            if _PROLOG_ENGINE is None:
+                _PROLOG_ENGINE = PrologEngine()
     return _PROLOG_ENGINE

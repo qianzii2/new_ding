@@ -154,7 +154,7 @@ class TestSubpackageAllResolves:
 
     @staticmethod
     def test_contracts_all_has_envelope_intent_rule_semantic() -> None:
-        """contracts 子包必须暴露核心数据类."""
+        """Contracts 子包必须暴露核心数据类."""
         from corepkg import contracts
 
         for name in ("Envelope", "Intent", "SourceRef", "SourceKind", "MsgKind"):
@@ -165,7 +165,7 @@ class TestSubpackageAllResolves:
 
     @staticmethod
     def test_runtime_all_has_eventbus_handler_peers() -> None:
-        """runtime 子包必须暴露 EventBus / handler 装饰器 / PeerRegistry."""
+        """Runtime 子包必须暴露 EventBus / handler 装饰器 / PeerRegistry."""
         from corepkg import runtime
 
         for name in ("EventBus", "HandlerGroup", "PeerRegistry"):

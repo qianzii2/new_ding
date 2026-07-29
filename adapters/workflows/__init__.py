@@ -7,17 +7,17 @@ Protocol:
 实现:
     - base.py          : SagaStore Protocol
     - memory_store.py  : 进程内 dict 实现（测试用）
-    - sqlite_store.py  : SQLite 单进程生产实现
+    - duckdb_store.py  : DuckDB 多 worker 并发生产实现（v1 首选）
 """
 
+from adapters.workflows.duckdb_store import DuckDbSagaStore
 from adapters.workflows.memory_store import MemorySagaStore
-from adapters.workflows.sqlite_store import SqliteSagaStore
 
 # re-export protocol
 from .base import SagaStore
 
 __all__ = [
+    "DuckDbSagaStore",
     "MemorySagaStore",
     "SagaStore",
-    "SqliteSagaStore",
 ]

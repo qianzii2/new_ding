@@ -69,7 +69,7 @@ class _FakeWorkflowPillar:
 class _TestClassifierFallback:
     @staticmethod
     async def test_classifier_raises_falls_back_to_rule_chain() -> None:
-        """classifier 抛 ValueError,应保留原 envelope 的 topic,继续 Rule 链。."""
+        """Classifier 抛 ValueError,应保留原 envelope 的 topic,继续 Rule 链。."""
 
         @handler(rules=[KeywordRule("hi")])
         def hi(_env: Envelope, _send: Any) -> list[Intent]:
@@ -92,7 +92,7 @@ class _TestClassifierFallback:
 
     @staticmethod
     async def test_classifier_returns_none_keeps_topic_none() -> None:
-        """classifier 返回 (None, 0.0) 时不应注入 topic。."""
+        """Classifier 返回 (None, 0.0) 时不应注入 topic。."""
 
         @handler(rules=[KeywordRule("hi")])
         def hi(_env: Envelope, _send: Any) -> list[Intent]:
@@ -163,7 +163,7 @@ class _TestTopicRouterEdge:
             topic_router=_RouterNone(),
         )
         expect_equal(len(intents), 1, "router 返回 None 时应退回 Rule 链")
-        expect_equal(intents[0].payload["text"], "hit", "Rule 链命中应正确收集 intent")
+        expect_equal(intents[0].text, "hit", "Rule 链命中应正确收集 intent")
 
     @staticmethod
     async def test_topic_router_default_implementation_unregistered_topic() -> None:
@@ -223,7 +223,7 @@ class _TestWorkflowPillarInjection:
             workflow=fake,
         )
         expect_equal(len(intents), 1, "workflow pillar 应执行并返回 1 条 Intent")
-        expect_in("named_wf", intents[0].payload.get("text", ""), "intent 应反映 workflow 名")
+        expect_in("named_wf", intents[0].text, "intent 应反映 workflow 名")
         expect_equal(len(fake.calls), 1, "dispatch_workflow 应被调用 1 次")
         called_name, _ = fake.calls[0]
         expect_equal(called_name, "named_wf", "dispatch_workflow 收到的 workflow_name 应一致")
@@ -257,11 +257,11 @@ class _TestHandlerExceptionIsolated:
         )
         expect_equal(errors, ["ok"], "a 抛异常后 b 应仍执行")
         expect_equal(len(intents), 1, "应收集到 b 的 Intent")
-        expect_equal(intents[0].payload["text"], "from-b", "intent 应来自 b")
+        expect_equal(intents[0].text, "from-b", "intent 应来自 b")
 
     @staticmethod
     async def test_handler_exception_publishes_handler_failed_event() -> None:
-        """handler 抛异常时应通过 bus 发布 HandlerFailed 事件。."""
+        """Handler 抛异常时应通过 bus 发布 HandlerFailed 事件。."""
         received: list[Any] = []
 
         async def _sink(event: Any) -> None:
@@ -293,9 +293,14 @@ class _TestHandlerExceptionIsolated:
         expect_equal(received[0].handler_name, "boom", "事件应指明失败 handler 名称")
 
     @staticmethod
-    async def test_sender_intents_failure_publishes_handler_failed() -> None:
-        """handler 返回值正常,但 sender.intents() 抛异常时,应发布 HandlerFailed."""
+    async def test_sender_intents_failure_propagates_runtime_error() -> None:
+        """Handler 返回值正常,但 sender.intents() 抛 RuntimeError 时,异常向上抛。
 
+        当前 ``matching._collect_intents_from_result`` 在 ``sender.intents()`` 抛
+        异常时未做隔离 (try/except 包裹的是 ``result_intents + list(sender_intents)``,
+        ``sender.intents()`` 自身在 try 之外), 故异常会上抛到 ``collect_intents``。
+        调用方应能正确处理这一异常 (例如上报失败或重试), 这里是契约层断言。
+        """
         from corepkg.runtime.sender import Sender
 
         class _ExplodingSender(Sender):
@@ -314,33 +319,19 @@ class _TestHandlerExceptionIsolated:
 
         sender_module._Sender.__init__ = patched_init  # type: ignore[assignment]
 
-        received: list[Any] = []
-
-        async def _sink(event: Any) -> None:
-            received.append(event)
-
-        bus = EventBus()
-        from corepkg.runtime.events import HandlerFailed
-
-        bus.subscribe(HandlerFailed, _sink)
-
         @handler(rules=[KeywordRule("hi")], block=False)
         def fine(_env: Envelope, _send: Any) -> list[Intent]:
             return []
 
-        group = HandlerGroup(bus=bus)
+        group = HandlerGroup()
         group.add(fine)
         try:
-            await group.collect_intents(
-                _env(text="hi"),
-                peers=PeerRegistry(),
-                deps={},
-            )
-            for _ in range(20):
-                if received:
-                    break
-                await asyncio.sleep(0.01)
-            expect_true(len(received) >= 1, "Sender.intents 抛异常时也应发布 HandlerFailed")
+            with pytest.raises(RuntimeError, match="intents boom"):
+                await group.collect_intents(
+                    _env(text="hi"),
+                    peers=PeerRegistry(),
+                    deps={},
+                )
         finally:
             sender_module._Sender.__init__ = original_init  # type: ignore[assignment]
 

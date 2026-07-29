@@ -8,9 +8,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from adapters.workflows import SagaStore
 
-from adapters.workflows import MemorySagaStore, SqliteSagaStore
+from adapters.workflows import DuckDbSagaStore, MemorySagaStore, SagaStore
 from tests.unit.adapters.asserts import expect_equal, expect_is_none, expect_true
 
 
@@ -25,11 +24,12 @@ class _TestStoreProtocolConformance:
         )
 
     @staticmethod
-    def test_sqlite_implements_protocol() -> None:
-        """验证 SqliteSagaStore 实现 SagaStore."""
+    def test_duckdb_implements_protocol() -> None:
+        """验证 DuckDbSagaStore 实现 SagaStore."""
         with tempfile.TemporaryDirectory() as tmp:
-            store = SqliteSagaStore(Path(tmp) / "s.db")
+            store = DuckDbSagaStore(Path(tmp) / "s.db")
             expect_true(isinstance(store, SagaStore), "isinstance(store, SagaStore)")
+            store.close()
 
 
 class _TestMemorySagaStore:
@@ -70,8 +70,8 @@ class _TestMemorySagaStore:
         expect_is_none(await store.get("nope"), 'await store.get("nope") is None')
 
 
-class _TestSqliteSagaStore:
-    """SqliteSagaStore 测试."""
+class _TestDuckDbSagaStore:
+    """DuckDbSagaStore 测试."""
 
     @staticmethod
     @pytest.mark.asyncio
@@ -83,21 +83,22 @@ class _TestSqliteSagaStore:
         """
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "saga.db"
-            store = SqliteSagaStore(db)
+            store = DuckDbSagaStore(db)
             await store.put(
                 "s1",
-                "wf_sqlite",
+                "wf_duckdb",
                 [{"name": "a", "status": "done", "error": None}],
             )
             del store
             gc.collect()
-            store2 = SqliteSagaStore(db)
+            store2 = DuckDbSagaStore(db)
             item = await store2.get("s1")
             if item is None:
                 msg = "item should not be None"
                 raise AssertionError(msg)
-            expect_equal(item["workflow_name"], "wf_sqlite", 'item["workflow_name"] == "wf_sqlite"')
+            expect_equal(item["workflow_name"], "wf_duckdb", 'item["workflow_name"] == "wf_duckdb"')
             expect_equal(item["steps"][0]["status"], "done", 'item["steps"][0]["status"] == "done"')
+            store2.close()
             del store2
             gc.collect()
 
@@ -107,11 +108,12 @@ class _TestSqliteSagaStore:
         """验证覆盖写入."""
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "s.db"
-            store = SqliteSagaStore(db)
+            store = DuckDbSagaStore(db)
             await store.put("s", "wf", [{"name": "a", "status": "pending"}])
             await store.put("s", "wf", [{"name": "a", "status": "done"}])
             item = await store.get("s")
             expect_equal(item["steps"][0]["status"], "done", 'item["steps"][0]["status"] == "done"')
+            store.close()
             del store
             gc.collect()
 
@@ -121,15 +123,16 @@ class _TestSqliteSagaStore:
         """验证按状态列表."""
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "s.db"
-            store = SqliteSagaStore(db)
+            store = DuckDbSagaStore(db)
             await store.put("s1", "wf", [{"name": "a", "status": "done"}])
             await store.put("s2", "wf", [{"name": "a", "status": "failed"}])
             done = await store.list_by_status("done")
             expect_equal(done, ["s1"], 'done == ["s1"]')
+            store.close()
             del store
             gc.collect()
 
 
 TestMemorySagaStore = _TestMemorySagaStore
-TestSqliteSagaStore = _TestSqliteSagaStore
+TestDuckDbSagaStore = _TestDuckDbSagaStore
 TestStoreProtocolConformance = _TestStoreProtocolConformance

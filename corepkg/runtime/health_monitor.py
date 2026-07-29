@@ -37,14 +37,23 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
-import aiohttp
-from aiohttp import web
+# aiohttp 是可选依赖，仅在需要健康监控功能时才加载。
+# 通过延迟导入避免强制依赖，提升模块化程度。
+# 使用方式：
+#   - 如果不需要健康监控，不导入 health_monitor 模块即可
+#   - 如果需要但 aiohttp 不可用，会在运行时抛出 ImportError
+_AIOHTTP_AVAILABLE = True
+try:
+    import aiohttp
+except ImportError:
+    _AIOHTTP_AVAILABLE = False
 
 from corepkg.runtime.logging import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
-    from enum import Enum
+
+    import aiohttp
 
     LifecycleGetter = Callable[[], "Enum"] | None
 
@@ -157,7 +166,7 @@ class _PhiAccrualMonitor:
         interval = now - self._last_heartbeat[node_id]
         self._last_heartbeat[node_id] = now
 
-        # Clamp abnormal intervals (network glitches can cause large spikes).
+        # 限制异常间隔（网络抖动可能造成尖峰）
         interval = max(interval, self._min_interval)
         if interval > self._history_size * 60:
             interval = self._min_interval
@@ -193,14 +202,14 @@ class _PhiAccrualMonitor:
             variance = sum((x - mean) ** 2 for x in history) / len(history)
             std = math.sqrt(variance) if variance > 0 else mean * 0.3
 
-        # avoid division by zero
+        # 避免除零
         if std <= 0:
             std = mean * 0.3 if mean > 0 else 1.0
 
-        # Phi computation (simplified, based on exponential distribution).
-        # P(t > elapsed | interval ~ Exp(1/mean)) = exp(-elapsed / mean).
-        # phi = -log10(P(t > elapsed)).  When phi = elapsed / mean ~= 1,
-        # and phi = 8 corresponds to elapsed / mean ~= 8 * ln(10) ~= 18.4.
+        # Phi 计算（简化版，基于指数分布）
+        # P(t > elapsed | interval ~ Exp(1/mean)) = exp(-elapsed / mean)
+        # phi = -log10(P(t > elapsed))，当 phi = elapsed / mean ~= 1 时
+        # phi = 8 对应 elapsed / mean ~= 8 * ln(10) ~= 18.4
         if mean > 0:
             raw_phi = (elapsed - mean) / std if std > 0 else elapsed / mean
             exponential_phi = elapsed / mean if mean > 0 else elapsed / 5.0
@@ -333,7 +342,7 @@ class _HealthMonitor:
         self._server_task: asyncio.Task[None] | None = None
         self._server_shutdown: asyncio.Event | None = None
 
-        # Peer health snapshots for outside observers.
+        # 对端健康状态快照，供外部观察者使用
         self._peer_status: dict[str, PeerHealthStatus] = {}
 
     @property
@@ -382,12 +391,12 @@ class _HealthMonitor:
         2. 对端检查循环
         """
         if not self._config.enabled:
-            logger.info("[HealthMonitor] disabled, not starting")
+            logger.info("健康监控已禁用, 不启动")
             return
 
         self._running = True
         logger.info(
-            "[HealthMonitor] starting | node=%s | port=%d | phi_threshold=%.1f",
+            "健康监控启动 | node=%s | port=%d | phi_threshold=%.1f",
             self._config.self_node_id,
             self._config.health_port,
             self._config.phi_threshold,
@@ -400,7 +409,7 @@ class _HealthMonitor:
         # 启动检查循环
         self._check_task = asyncio.create_task(self._check_loop())
 
-        logger.info("[HealthMonitor] started | checking %d peers", len(self._peers))
+        logger.info("健康监控已启动 | 监控 %d 个对端", len(self._peers))
 
     async def stop(self) -> None:
         """停止健康监控."""
@@ -420,12 +429,16 @@ class _HealthMonitor:
                 await self._server_task
             self._server_task = None
 
-        logger.info("[HealthMonitor] stopped")
+        logger.info("健康监控已停止")
 
     # ---- HTTP /health 服务器 ----
 
     async def _run_server(self) -> None:
         """运行 HTTP /health 服务器."""
+        if not _AIOHTTP_AVAILABLE:
+            raise ImportError("健康监控需要 aiohttp 依赖，请安装: pip install aiohttp")
+        # 延迟导入 aiohttp.web，避免模块级别依赖
+        from aiohttp import web
 
         def _lifecycle_ok() -> bool:
             """判断 App 是否处于 READY 状态供 /health/ready 使用."""
@@ -458,7 +471,7 @@ class _HealthMonitor:
                 lc = self._lifecycle_getter()
                 lc_name = getattr(lc, "name", "UNKNOWN") if lc else "NONE"
                 return web.Response(
-                    text=f"NOT_READY ({lc_name})",
+                    text=f"未就绪 ({lc_name})",
                     content_type="text/plain",
                     status=503,
                 )
@@ -469,13 +482,12 @@ class _HealthMonitor:
                 body: dict[str, Any] = {
                     "lifecycle": getattr(lc, "name", "NONE") if lc else "NONE",
                     "peers": {
-                        name: {"phi": p.phi, "status": p.status.name}
-                        for name, p in peers.items()
+                        name: {"phi": p.phi, "status": p.status.name} for name, p in peers.items()
                     },
                 }
                 return web.json_response(body, status=200)
 
-            return web.Response(text="Not Found", status=404)
+            return web.Response(text="未找到", status=404)
 
         app = web.Application()
         app.router.add_get("/health", handler)
@@ -493,7 +505,7 @@ class _HealthMonitor:
         await site.start()
 
         logger.info(
-            "[HealthMonitor] HTTP server started | port=%d",
+            "HTTP 健康服务已启动 | port=%d",
             self._config.health_port,
         )
 
@@ -507,6 +519,8 @@ class _HealthMonitor:
 
     async def _check_loop(self) -> None:
         """定时检查所有对端节点."""
+        if not _AIOHTTP_AVAILABLE:
+            raise ImportError("健康监控需要 aiohttp 依赖，请安装: pip install aiohttp")
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=5.0),
         ) as session:
@@ -536,7 +550,7 @@ class _HealthMonitor:
             self._phi_monitor.record_heartbeat(peer.name)
         if ping_error is not None:
             logger.debug(
-                "[HealthMonitor] ping failed | peer=%s | url=%s | %s: %s",
+                "健康检查失败 | peer=%s | url=%s | %s: %s",
                 peer.name,
                 url,
                 type(ping_error).__name__,
@@ -574,7 +588,7 @@ class _HealthMonitor:
         3. 重置该节点 φ 历史, 避免持续触发死亡
         """
         logger.warning(
-            "[HealthMonitor] peer DEAD | name=%s | phi=%.2f | executing restart",
+            "对端已死亡 | name=%s | phi=%.2f | 正在执行重启",
             peer.name,
             self._phi_monitor.calculate_phi(peer.name),
         )
@@ -584,7 +598,7 @@ class _HealthMonitor:
             await _HealthMonitor._run_restart(peer)
         else:
             logger.warning(
-                "[HealthMonitor] no restart_command configured for %s",
+                "对端未配置重启命令 | name=%s",
                 peer.name,
             )
 
@@ -594,7 +608,7 @@ class _HealthMonitor:
                 await self._on_dead(peer.name, peer.host)
             except Exception:
                 logger.exception(
-                    "[HealthMonitor] on_dead callback error | peer=%s",
+                    "on_dead 回调异常 | peer=%s",
                     peer.name,
                 )
 
@@ -603,7 +617,7 @@ class _HealthMonitor:
 
     @staticmethod
     async def _run_restart(peer: PeerHealthConfig) -> None:
-        """Async-execute peer.restart_command and log outcome."""
+        """执行重启命令并记录结果."""
         proc, stderr = await _spawn_restart_process(peer)
 
         if proc is None:
@@ -611,13 +625,13 @@ class _HealthMonitor:
 
         if proc.returncode == 0:
             logger.info(
-                "[HealthMonitor] restart success | peer=%s",
+                "重启成功 | peer=%s",
                 peer.name,
             )
             return
 
         logger.error(
-            "[HealthMonitor] restart failed | peer=%s | code=%d | stderr=%s",
+            "重启失败 | peer=%s | code=%d | stderr=%s",
             peer.name,
             proc.returncode,
             stderr.decode() if stderr else "",
@@ -629,11 +643,11 @@ async def _ping_peer(
     _peer: PeerHealthConfig,
     url: str,
 ) -> tuple[HealthStatus, BaseException | None]:
-    """Ping a peer and return its tentative status.
+    """Ping 对端并返回其健康状态.
 
     Returns:
-        Tuple of (status, error). status is the tentative HealthStatus;
-        error is non-None when the request raised (caller decides how to log).
+        (状态, 异常): 状态为初步判断的 HealthStatus;
+        异常在请求抛出时非 None, 调用方自行决定如何记录.
     """
     try:
         async with session.get(url) as resp:
@@ -649,11 +663,11 @@ async def _ping_peer(
 async def _spawn_restart_process(
     peer: PeerHealthConfig,
 ) -> tuple[asyncio.subprocess.Process | None, bytes | None]:
-    """Spawn restart_command subprocess and await its completion.
+    """启动重启命令子进程并等待完成.
 
     Returns:
-        (proc, stderr) on success, (None, None) on timeout/spawn error.
-        The caller inspects ``proc.returncode`` to decide success vs. failure.
+        成功时返回 (proc, stderr); 超时或启动失败时返回 (None, None).
+        调用方检查 proc.returncode 判断成功或失败.
     """
     try:
         proc = await asyncio.create_subprocess_shell(
@@ -663,7 +677,7 @@ async def _spawn_restart_process(
         )
     except Exception:
         logger.exception(
-            "[HealthMonitor] restart spawn error | peer=%s",
+            "重启进程启动失败 | peer=%s",
             peer.name,
         )
         return None, None
@@ -675,13 +689,13 @@ async def _spawn_restart_process(
         )
     except TimeoutError:
         logger.exception(
-            "[HealthMonitor] restart timeout | peer=%s",
+            "重启超时 | peer=%s",
             peer.name,
         )
         return None, None
     except Exception:
         logger.exception(
-            "[HealthMonitor] restart error | peer=%s",
+            "重启进程异常 | peer=%s",
             peer.name,
         )
         return None, None

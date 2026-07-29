@@ -129,6 +129,17 @@ class RateLimitPillarConfig(BaseModel):
     max_per_minute: int = 30
 
 
+class SerializationConfig(BaseModel):
+    """序列化配置."""
+
+    model_config = ConfigDict(extra="forbid")
+    # 消息存储序列化格式: "json" | "flatbuffers"
+    # flatbuffers 需要 corecore 编译时启用 flatbuffers feature
+    storage_format: Literal["json", "flatbuffers"] = "json"
+    # 是否在日志中记录序列化格式选择
+    log_format: bool = False
+
+
 class PillarsConfig(BaseModel):
     """Pillars 整体配置."""
 
@@ -138,6 +149,9 @@ class PillarsConfig(BaseModel):
     )
     rate_limit: RateLimitPillarConfig = Field(
         default_factory=RateLimitPillarConfig,
+    )
+    serialization: SerializationConfig = Field(
+        default_factory=SerializationConfig,
     )
 
 
@@ -248,6 +262,7 @@ __all__ = [
     "RateLimitPillarConfig",
     "RootConfig",
     "RuleSpec",
+    "SerializationConfig",
     "SourceSpec",
     "TickEntrySpec",
     "TickSourceSpec",

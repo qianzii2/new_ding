@@ -122,7 +122,7 @@ class _TestHandlerDecorator:
 
     @staticmethod
     def test_empty_rules_raises() -> None:
-        with pytest.raises(ValueError, match="rules"):
+        with pytest.raises(ValueError, match="规则"):
             handler(rules=[])
 
     @staticmethod

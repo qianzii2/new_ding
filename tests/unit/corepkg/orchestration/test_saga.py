@@ -1,45 +1,53 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Saga / Workflow / Step 单元测试 ."""
+"""Saga 编排器单元测试."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Never
+from typing import Any
 
 import pytest
 
-from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
 from corepkg.contracts.intent import Intent, send_text
-from corepkg.contracts.rule import RegexRule
-from corepkg.contracts.semantic import TopicRegistry, topic_from_type
-from corepkg.orchestration import Saga, SagaStatus, Step, StepStatus, Workflow, workflow
-from corepkg.orchestration.compensation import compensation_order
-from corepkg.runtime.handler import handler
-from tests.unit.corepkg.asserts import (
-    expect_equal,
-    expect_false,
-    expect_in,
-    expect_none,
-    expect_not_in,
-    expect_not_none,
-    expect_true,
-)
+from corepkg.contracts.semantic import SemanticTopic
+from corepkg.orchestration.saga import Saga, SagaStatus
+from corepkg.orchestration.step import Step
+from tests.unit.corepkg.asserts import expect_equal, expect_true
+
+# ---------------------------------------------------------------------------
+# Fixture helpers
+# ---------------------------------------------------------------------------
 
 
-def _env() -> Envelope:
-    return Envelope(type="order.query", source=SourceRef(kind=SourceKind.DINGTALK, name="bot1"))
+def _env(
+    text: str = "test",
+    type_: str = "test.event",
+) -> Envelope:
+    return Envelope(
+        type=type_,
+        text=text,
+        msg_kind=MsgKind.TEXT,
+        source=SourceRef(kind=SourceKind.DINGTALK, name="test_bot"),
+    )
 
 
-@dataclass
-class _NoopRunner:
-    """Saga.runner 桩,提供 saga_store 属性."""
-
-    saga_store: Any = None
+def _fake_topic() -> SemanticTopic | None:
+    return SemanticTopic(kind="intent", version=1, action="test.action")
 
 
-class _MemorySagaStore:
+class _FakeWorkflow:
+    """测试用的 FakeWorkflow."""
+
+    def __init__(self, steps: tuple[Step, ...] | None = None, name: str = "test_workflow") -> None:
+        self.steps = steps or ()
+        self.name = name
+
+
+class _FakeSagaStore:
+    """测试用的 SagaStore."""
+
     def __init__(self) -> None:
-        self._items: dict[str, dict[str, Any]] = {}
+        self._data: dict[str, list[dict[str, Any]]] = {}
 
     async def put(
         self,
@@ -47,483 +55,349 @@ class _MemorySagaStore:
         workflow_name: str,
         steps: list[dict[str, Any]],
     ) -> None:
-        self._items[saga_id] = {
-            "saga_id": saga_id,
-            "workflow_name": workflow_name,
-            "steps": steps,
-        }
+        self._data[saga_id] = steps
 
-    async def get(self, saga_id: str) -> dict[str, Any] | None:
-        return self._items.get(saga_id)
+    def get(self, saga_id: str) -> list[dict[str, Any]] | None:
+        return self._data.get(saga_id)
 
 
-class _TestStepLifecycle:
+# ---------------------------------------------------------------------------
+# Saga 基础测试
+# ---------------------------------------------------------------------------
+
+
+class _TestSagaBasics:
     @staticmethod
-    def test_step_init_status_pending() -> None:
-        def _r(_env: Envelope) -> None:
-            return None
+    def test_default_status() -> None:
+        workflow = _FakeWorkflow()
+        saga = Saga(workflow=workflow, runner=None)
+        expect_equal(saga.status, SagaStatus.RUNNING)
 
-        def _c(_env: Envelope, _result: Any) -> None:
-            return None
+    @staticmethod
+    def test_custom_saga_id() -> None:
+        workflow = _FakeWorkflow()
+        saga = Saga(workflow=workflow, runner=None, saga_id="custom_id")
+        expect_equal(saga.saga_id, "custom_id")
 
-        s = Step(name="a", topic=None, run=_r, compensate=_c)
-        expect_equal(s.status, StepStatus.PENDING, "s.status == StepStatus.PENDING")
-        expect_none(s.result, "s.result is None")
-        expect_none(s.error, "s.error is None")
+    @staticmethod
+    def test_auto_generated_saga_id() -> None:
+        workflow = _FakeWorkflow()
+        saga = Saga(workflow=workflow, runner=None)
+        expect_true(saga.saga_id is not None and len(saga.saga_id) > 0, "saga_id 非空")
 
 
-class _TestSagaSerialExecution:
+# ---------------------------------------------------------------------------
+# Saga.run() 成功流程测试
+# ---------------------------------------------------------------------------
+
+
+class _TestSagaRunSuccess:
     @staticmethod
     @pytest.mark.asyncio
-    async def test_all_steps_done() -> None:
-        log: list[str] = []
+    async def test_empty_workflow_completes() -> None:
+        workflow = _FakeWorkflow(steps=())
+        saga = Saga(workflow=workflow, runner=None)
 
-        def r1(_env: Envelope) -> str:
-            log.append("r1")
-            return "r1_res"
-
-        def r2(_env: Envelope) -> None:
-            log.append("r2")
-
-        def comp(_env: Envelope, _result: Any) -> None:
-            log.append(f"comp:{_result}")
-
-        s1 = Step(name="s1", topic=None, run=r1, compensate=comp)
-        s2 = Step(name="s2", topic=None, run=r2, compensate=comp)
-        wf = Workflow(name="all_done", steps=(s1, s2), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        await saga.run(_env())
-        expect_equal(saga.status, SagaStatus.DONE, "saga.status == SagaStatus.DONE")
-        expect_equal(log, ["r1", "r2"], 'log == ["r1", "r2"]')
+        result = await saga.run(_env())
+        expect_equal(result, [])
+        expect_equal(saga.status, SagaStatus.DONE)
 
     @staticmethod
     @pytest.mark.asyncio
-    async def test_step_fail_triggers_compensation_in_reverse() -> None:
-        log: list[str] = []
-        # Intentional failure message used by the assertion; stored in a variable
-        # so ruff EM101/TRY003 stay quiet.
-        r2_fail_msg = "r2 故意失败"
-
-        def r1(_env: Envelope) -> str:
-            log.append("r1")
-            return "r1_done"
-
-        def r2(_env: Envelope) -> Never:
-            log.append("r2")
-            raise RuntimeError(r2_fail_msg)
-
-        def r3(_env: Envelope) -> None:
-            log.append("r3")  # not expected to execute
-
-        def comp(_env: Envelope, _result: Any) -> None:
-            log.append(f"comp:{_result}")
-
-        s1 = Step(name="s1", topic=None, run=r1, compensate=comp)
-        s2 = Step(name="s2", topic=None, run=r2, compensate=comp)
-        s3 = Step(name="s3", topic=None, run=r3, compensate=comp)
-        wf = Workflow(name="reverse", steps=(s1, s2, s3), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        await saga.run(_env())
-        expect_equal(log, ["r1", "r2", "comp:r1_done"], 'log == ["r1", "r2", "comp:r1_done"]')
-        expect_equal(saga.status, SagaStatus.COMPENSATED, "saga.status == SagaStatus.COMPENSATED")
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_first_step_fail_no_compensation() -> None:
-        first_fail_msg = "first fail"
-        assertion_fail_msg = "should not compensate"
-
-        def r1(_env: Envelope) -> Never:
-            raise RuntimeError(first_fail_msg)
-
-        def comp(_env: Envelope, _result: Any) -> Never:
-            raise AssertionError(assertion_fail_msg)
-
-        s1 = Step(name="s1", topic=None, run=r1, compensate=comp)
-        wf = Workflow(name="first_fail", steps=(s1,), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        await saga.run(_env())
-        expect_equal(saga.status, SagaStatus.COMPENSATED, "首步失败后应完成补偿")
-
-
-class _TestWorkflowDecorator:
-    @staticmethod
-    def setup_method() -> None:
-        TopicRegistry.reset()
-
-    @staticmethod
-    def teardown_method() -> None:
-        TopicRegistry.reset()
-
-    @staticmethod
-    def test_workflow_decorator_collects_steps() -> None:
-        def r(_env: Envelope) -> None:
-            return None
-
-        def c(_env: Envelope, _result: Any) -> None:
-            return None
-
-        topic = topic_from_type("order.query")
-
-        @workflow(name="swap_test")
-        class W:
-            step_a = Step(name="a", topic=topic, run=r, compensate=c)
-            step_b = Step(name="b", topic=None, run=r, compensate=c)
-
-        wf = W.__workflow__
-        expect_true(isinstance(wf, Workflow), "isinstance(wf, Workflow)")
-        expect_equal(wf.name, "swap_test", 'wf.name == "swap_test"')
-        expect_equal(
-            [s.name for s in wf.steps], ["a", "b"], '[s.name for s in wf.steps] == ["a", "b"]'
+    async def test_single_step_success() -> None:
+        step = Step(
+            name="step1",
+            topic=_fake_topic(),
+            run=lambda env: None,
+            compensate=lambda env, result: None,
         )
+        workflow = _FakeWorkflow(steps=(step,))
+        saga = Saga(workflow=workflow, runner=None)
 
-    @staticmethod
-    def test_workflow_registers_topic_to_global_registry() -> None:
-        def r(_env: Envelope) -> None:
-            return None
+        result = await saga.run(_env())
+        expect_equal(result, [])
+        expect_equal(saga.status, SagaStatus.DONE)
 
-        def c(_env: Envelope, _result: Any) -> None:
-            return None
-
-        topic = topic_from_type("urgent")
-
-        @workflow(name="reg_wf")
-        class W:
-            step_a = Step(name="a", topic=topic, run=r, compensate=c)
-
-        subs = TopicRegistry.instance().subscribers(topic)
-        expect_equal(subs, [W.__workflow__], "subs == [W.__workflow__]")
-
-    @staticmethod
-    def test_workflow_register_topics_false() -> None:
-        def r(_env: Envelope) -> None:
-            return None
-
-        def c(_env: Envelope, _result: Any) -> None:
-            return None
-
-        topic = topic_from_type("oncall.today")
-
-        @workflow(name="no_reg", register_topics=False)
-        class W:
-            step_a = Step(name="a", topic=topic, run=r, compensate=c)
-
-        subs = TopicRegistry.instance().subscribers(topic)
-        expect_not_in(W.__workflow__, subs, "禁用主题注册时工作流不应成为订阅者")
-
-
-class _TestCompensationOrder:
-    @staticmethod
-    def test_picks_done_steps_reversed() -> None:
-        def r(_env: Envelope) -> None:
-            return None
-
-        def c(_env: Envelope, _result: Any) -> None:
-            return None
-
-        s1 = Step(name="a", topic=None, run=r, compensate=c, status=StepStatus.DONE)
-        s2 = Step(name="b", topic=None, run=r, compensate=c, status=StepStatus.DONE)
-        s3 = Step(name="c", topic=None, run=r, compensate=c, status=StepStatus.FAILED)
-        order = compensation_order((s1, s2, s3))
-        expect_equal([s.name for s in order], ["b", "a"], '[s.name for s in order] == ["b", "a"]')
-
-
-class _TestSagaWithMemoryStore:
     @staticmethod
     @pytest.mark.asyncio
-    async def test_saga_persists_step_status() -> None:
-        def r1(_env: Envelope) -> str:
-            return "x"
+    async def test_multiple_steps_sequential() -> None:
+        execution_order: list[str] = []
 
-        def r2(_env: Envelope) -> None:
+        async def run1(env: Envelope) -> None:
+            execution_order.append("run1")
+
+        async def run2(env: Envelope) -> None:
+            execution_order.append("run2")
+
+        async def run3(env: Envelope) -> None:
+            execution_order.append("run3")
+
+        steps = (
+            Step(name="step1", topic=_fake_topic(), run=run1, compensate=lambda env, r: None),
+            Step(name="step2", topic=_fake_topic(), run=run2, compensate=lambda env, r: None),
+            Step(name="step3", topic=_fake_topic(), run=run3, compensate=lambda env, r: None),
+        )
+        workflow = _FakeWorkflow(steps=steps)
+        saga = Saga(workflow=workflow, runner=None)
+
+        result = await saga.run(_env())
+        expect_equal(saga.status, SagaStatus.DONE)
+        expect_equal(execution_order, ["run1", "run2", "run3"])
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_step_returns_intent() -> None:
+        intent = send_text("hello", target=None)
+
+        async def run(env: Envelope) -> Intent:
+            return intent
+
+        step = Step(name="step1", topic=_fake_topic(), run=run, compensate=lambda env, r: None)
+        workflow = _FakeWorkflow(steps=(step,))
+        saga = Saga(workflow=workflow, runner=None)
+
+        result = await saga.run(_env())
+        expect_equal(len(result), 1)
+        expect_equal(result[0], intent)
+        expect_equal(saga.status, SagaStatus.DONE)
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_step_returns_intent_list() -> None:
+        intents = [send_text("a", target=None), send_text("b", target=None)]
+
+        async def run(env: Envelope) -> list[Intent]:
+            return intents
+
+        step = Step(name="step1", topic=_fake_topic(), run=run, compensate=lambda env, r: None)
+        workflow = _FakeWorkflow(steps=(step,))
+        saga = Saga(workflow=workflow, runner=None)
+
+        result = await saga.run(_env())
+        expect_equal(len(result), 2)
+        expect_equal(result, intents)
+
+
+# ---------------------------------------------------------------------------
+# Saga.run() 失败与补偿测试
+# ---------------------------------------------------------------------------
+
+
+class _TestSagaRunFailure:
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_step_failure_triggers_compensation() -> None:
+        compensation_order: list[str] = []
+
+        async def run1(env: Envelope) -> None:
             return None
 
-        def c(_env: Envelope, _result: Any) -> None:
+        async def run2(env: Envelope) -> None:
+            raise RuntimeError("Step 2 failed")
+
+        async def run3(env: Envelope) -> None:
             return None
 
-        store = _MemorySagaStore()
-        wf = Workflow(
-            name="with_store",
-            steps=(
-                Step(name="a", topic=None, run=r1, compensate=c),
-                Step(name="b", topic=None, run=r2, compensate=c),
+        async def compensate1(env: Envelope, result: Any) -> None:
+            compensation_order.append("compensate1")
+
+        async def compensate2(env: Envelope, result: Any) -> None:
+            compensation_order.append("compensate2")
+
+        async def compensate3(env: Envelope, result: Any) -> None:
+            compensation_order.append("compensate3")
+
+        steps = (
+            Step(name="step1", topic=_fake_topic(), run=run1, compensate=compensate1),
+            Step(name="step2", topic=_fake_topic(), run=run2, compensate=compensate2),
+            Step(name="step3", topic=_fake_topic(), run=run3, compensate=compensate3),
+        )
+        workflow = _FakeWorkflow(steps=steps)
+        saga = Saga(workflow=workflow, runner=None)
+
+        result = await saga.run(_env())
+        expect_equal(saga.status, SagaStatus.COMPENSATED)
+        expect_equal(result, [])
+        # 逆序补偿：只补偿 step1（step2 失败后未完成，step3 未执行）
+        expect_equal(len(compensation_order), 1)
+        expect_equal(compensation_order[0], "compensate1")
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_first_step_failure_no_compensation() -> None:
+        compensation_called: bool = False
+
+        async def run1(env: Envelope) -> None:
+            raise RuntimeError("Step 1 failed")
+
+        async def compensate1(env: Envelope, result: Any) -> None:
+            nonlocal compensation_called
+            compensation_called = True
+
+        step = Step(name="step1", topic=_fake_topic(), run=run1, compensate=compensate1)
+        workflow = _FakeWorkflow(steps=(step,))
+        saga = Saga(workflow=workflow, runner=None)
+
+        await saga.run(_env())
+        expect_equal(saga.status, SagaStatus.COMPENSATED)
+        expect_true(not compensation_called, "第一步失败不应触发补偿")
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_step_failure_marked_in_status() -> None:
+        async def run1(env: Envelope) -> None:
+            return None
+
+        async def run2(env: Envelope) -> None:
+            raise ValueError("Step 2 failed")
+
+        steps = (
+            Step(name="step1", topic=_fake_topic(), run=run1, compensate=lambda env, r: None),
+            Step(name="step2", topic=_fake_topic(), run=run2, compensate=lambda env, r: None),
+        )
+        workflow = _FakeWorkflow(steps=steps)
+        saga = Saga(workflow=workflow, runner=None)
+
+        await saga.run(_env())
+        expect_equal(saga.status, SagaStatus.COMPENSATED)
+
+
+# ---------------------------------------------------------------------------
+# Saga 持久化测试
+# ---------------------------------------------------------------------------
+
+
+class _TestSagaPersistence:
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_persistence_called() -> None:
+        store = _FakeSagaStore()
+
+        class RunnerWithStore:
+            saga_store = store
+
+        async def run1(env: Envelope) -> None:
+            return None
+
+        step = Step(name="step1", topic=_fake_topic(), run=run1, compensate=lambda env, r: None)
+        workflow = _FakeWorkflow(steps=(step,))
+        saga = Saga(workflow=workflow, runner=RunnerWithStore())
+
+        await saga.run(_env())
+        expect_equal(saga.status, SagaStatus.DONE)
+        # 验证持久化被调用
+        persisted = store.get(saga.saga_id)
+        expect_true(persisted is not None, "Saga 应该被持久化")
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_persistence_failure_ignored() -> None:
+        class FailingStore:
+            async def put(self, *args: Any, **kwargs: Any) -> None:
+                raise RuntimeError("Persistence failed")
+
+        class RunnerWithFailingStore:
+            saga_store = FailingStore()
+
+        async def run1(env: Envelope) -> None:
+            return None
+
+        step = Step(name="step1", topic=_fake_topic(), run=run1, compensate=lambda env, r: None)
+        workflow = _FakeWorkflow(steps=(step,))
+        saga = Saga(workflow=workflow, runner=RunnerWithFailingStore())
+
+        # 不应抛出异常
+        result = await saga.run(_env())
+        expect_equal(result, [])
+
+
+# ---------------------------------------------------------------------------
+# SagaStatus 测试
+# ---------------------------------------------------------------------------
+
+
+class _TestSagaStatus:
+    @staticmethod
+    def test_status_values() -> None:
+        expect_equal(SagaStatus.RUNNING.value, "running")
+        expect_equal(SagaStatus.DONE.value, "done")
+        expect_equal(SagaStatus.FAILED.value, "failed")
+        expect_equal(SagaStatus.COMPENSATED.value, "compensated")
+        expect_equal(SagaStatus.COMPENSATE_FAILED.value, "compensate_failed")
+
+
+# ---------------------------------------------------------------------------
+# 端到端测试
+# ---------------------------------------------------------------------------
+
+
+class _TestSagaEndToEnd:
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_order_processing_workflow() -> None:
+        """模拟订单处理 Saga."""
+        created_order: bool = False
+        reserved_inventory: bool = False
+        charged_payment: bool = False
+        order_id: str = ""
+
+        async def create_order(env: Envelope) -> str:
+            nonlocal order_id, created_order
+            order_id = "order-123"
+            created_order = True
+            return order_id
+
+        async def reserve_inventory(env: Envelope) -> None:
+            nonlocal reserved_inventory
+            reserved_inventory = True
+
+        async def charge_payment(env: Envelope) -> None:
+            nonlocal charged_payment
+            charged_payment = True
+
+        async def compensate_payment(env: Envelope, result: Any) -> None:
+            nonlocal charged_payment
+            charged_payment = False
+
+        async def compensate_inventory(env: Envelope, result: Any) -> None:
+            nonlocal reserved_inventory
+            reserved_inventory = False
+
+        steps = (
+            Step(
+                name="create_order",
+                topic=_fake_topic(),
+                run=create_order,
+                compensate=lambda env, r: None,
             ),
-            register_topics=False,
+            Step(
+                name="reserve_inventory",
+                topic=_fake_topic(),
+                run=reserve_inventory,
+                compensate=compensate_inventory,
+            ),
+            Step(
+                name="charge_payment",
+                topic=_fake_topic(),
+                run=charge_payment,
+                compensate=compensate_payment,
+            ),
         )
-        saga = Saga(workflow=wf, runner=_NoopRunner(saga_store=store))
-        await saga.run(_env())
-        item = await store.get(saga.saga_id)
-        expect_not_none(item, "Saga 状态应写入存储")
-        expect_equal(item["workflow_name"], "with_store", 'item["workflow_name"] == "with_store"')
-        expect_equal(
-            [s["name"] for s in item["steps"]],
-            ["a", "b"],
-            '[s["name"] for s in item["steps"]] == ["a", "b"]',
-        )
-        expect_true(
-            all(s["status"] == "done" for s in item["steps"]),
-            'all(s["status"] == "done" for s in item["steps"])',
-        )
+        workflow = _FakeWorkflow(steps=steps)
+        saga = Saga(workflow=workflow, runner=None)
+
+        result = await saga.run(_env())
+
+        expect_equal(saga.status, SagaStatus.DONE)
+        expect_true(created_order, "订单应该被创建")
+        expect_true(reserved_inventory, "库存应该被预留")
+        expect_true(charged_payment, "支付应该被扣款")
 
 
-class _TestHandlerWithWorkflowFlag:
-    @staticmethod
-    def test_handler_decorator_rejects_invalid_workflow_config() -> None:
-        with pytest.raises(ValueError, match="block=True"):
-            handler(
-                rules=[RegexRule(r".*")],
-                block=False,
-                is_workflow=True,
-                workflow_name="x",
-            )
-
-        with pytest.raises(ValueError, match="workflow_name"):
-            handler(
-                rules=[RegexRule(r".*")],
-                is_workflow=True,
-            )
-
-    @staticmethod
-    def test_handler_accepts_workflow_config() -> None:
-        @handler(
-            rules=[RegexRule(r".*")],
-            is_workflow=True,
-            workflow_name="swap_test",
-        )
-        def h(_env: Envelope, _send: Any) -> None:
-            return None
-
-        spec = h.__handler_spec__
-        expect_true(spec.is_workflow, "handler 应标记为工作流")
-        expect_equal(spec.workflow_name, "swap_test", 'spec.workflow_name == "swap_test"')
-        expect_true(spec.block, "工作流 handler 应阻断后续匹配")
-
-
-TestCompensationOrder = _TestCompensationOrder
-TestHandlerWithWorkflowFlag = _TestHandlerWithWorkflowFlag
-TestSagaSerialExecution = _TestSagaSerialExecution
-TestSagaWithMemoryStore = _TestSagaWithMemoryStore
-TestStepLifecycle = _TestStepLifecycle
-TestWorkflowDecorator = _TestWorkflowDecorator
-
-
-class _TestSagaCompensationFailure:
-    """补偿中途失败:继续补偿剩余 step,最终状态为 COMPENSATE_FAILED."""
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_compensate_midway_failure_continues_others() -> None:
-        log: list[str] = []
-        first_fail_msg = "first comp 故意失败"
-
-        def r1(_env: Envelope) -> str:
-            log.append("r1")
-            return "r1_res"
-
-        def r2(_env: Envelope) -> str:
-            log.append("r2")
-            return "r2_res"
-
-        def r3_fail(_env: Envelope) -> Never:
-            log.append("r3")
-            raise RuntimeError("r3 故意失败")
-
-        def comp1(_env: Envelope, _result: Any) -> None:
-            log.append("comp1")
-
-        def comp2_fail(_env: Envelope, _result: Any) -> None:
-            log.append("comp2")
-            raise RuntimeError(first_fail_msg)
-
-        def comp3(_env: Envelope, _result: Any) -> None:
-            log.append("comp3")
-
-        s1 = Step(name="s1", topic=None, run=r1, compensate=comp1)
-        s2 = Step(name="s2", topic=None, run=r2, compensate=comp2_fail)
-        s3 = Step(name="s3", topic=None, run=r3_fail, compensate=comp3)
-        wf = Workflow(name="comp_fail", steps=(s1, s2, s3), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        await saga.run(_env())
-        # 逆序补偿:s3 不需要补偿(它自己失败),从 s2 开始 → s2 失败 → s1 成功。
-        expect_in("comp1", log, "s1 应被补偿")
-        expect_in("comp2", log, "s2 应被尝试补偿")
-        expect_equal(
-            saga.status, SagaStatus.COMPENSATE_FAILED, "部分补偿失败后应为 COMPENSATE_FAILED"
-        )
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_compensate_exception_is_isolated() -> None:
-        """comp 抛受支持异常后,后续 step 仍应被补偿。."""
-
-        def r1(_env: Envelope) -> str:
-            return "r1"
-
-        def r2(_env: Envelope) -> Never:
-            msg = "r2 boom"
-            raise RuntimeError(msg)
-
-        def comp1_fail(_env: Envelope, _result: Any) -> None:
-            msg = "comp1 boom"
-            raise RuntimeError(msg)
-
-        def comp2(_env: Envelope, _result: Any) -> None:
-            pass
-
-        s1 = Step(name="s1", topic=None, run=r1, compensate=comp1_fail)
-        s2 = Step(name="s2", topic=None, run=r2, compensate=comp2)
-        wf = Workflow(name="isolated", steps=(s1, s2), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        await saga.run(_env())
-        expect_equal(saga.status, SagaStatus.COMPENSATE_FAILED, "comp1 抛异常也应被隔离")
-
-
-class _TestSagaSyncAsyncMixed:
-    """step.run / compensate 同步 / 异步混用."""
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_sync_run_and_async_compensate() -> None:
-        log: list[str] = []
-        comp_msg = "async comp"
-
-        def sync_run(_env: Envelope) -> str:
-            log.append("sync_run")
-            return "x"
-
-        async def async_comp(_env: Envelope, _result: Any) -> None:
-            del _env, _result
-            log.append(comp_msg)
-
-        s = Step(name="mix", topic=None, run=sync_run, compensate=async_comp)
-        wf = Workflow(name="mix", steps=(s,), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        await saga.run(_env())
-        expect_equal(saga.status, SagaStatus.DONE, "sync run + async comp 应成功")
-        expect_equal(log, ["sync_run"], "成功路径不应触发 comp")
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_async_run_and_sync_compensate() -> None:
-        log: list[str] = []
-
-        # 同步先成功,触发后续 step 失败时的补偿路径。
-        def sync_run(_env: Envelope) -> str:
-            log.append("sync_run")
-            return "x"
-
-        async def async_run(_env: Envelope) -> Never:
-            log.append("async_run")
-            msg = "boom"
-            raise RuntimeError(msg)
-
-        def sync_comp(_env: Envelope, _result: Any) -> None:
-            log.append("sync_comp")
-
-        s1 = Step(name="mix_a", topic=None, run=sync_run, compensate=sync_comp)
-        s2 = Step(name="mix_b", topic=None, run=async_run, compensate=sync_comp)
-        wf = Workflow(name="mix2", steps=(s1, s2), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        await saga.run(_env())
-        expect_equal(
-            saga.status, SagaStatus.COMPENSATED, "第一步 DONE + 第二步失败应触发第一步补偿"
-        )
-        expect_equal(
-            log, ["sync_run", "async_run", "sync_comp"], "log 应记录 s1 run + s2 run + s1 comp"
-        )
-
-
-class _TestSagaReturnsIntents:
-    """Saga.run 可以从 step.run 收集 Intent 列表(成功路径)."""
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_intent_from_step_run_returned() -> None:
-        def r1(_env: Envelope) -> Intent:
-            return send_text("ok")
-
-        def c(_env: Envelope, _result: Any) -> None:
-            pass
-
-        s = Step(name="s", topic=None, run=r1, compensate=c)
-        wf = Workflow(name="int", steps=(s,), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        intents = await saga.run(_env())
-        expect_equal(len(intents), 1, "单步返回 Intent 应被 Saga 收集")
-        expect_equal(intents[0].payload.get("text"), "ok", "Intent 内容应原样保留")
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_intent_list_from_step_run_filters_non_intent() -> None:
-        """step.run 返回 list[Intent] 应只保留 Intent 元素。."""
-
-        def r(_env: Envelope) -> list[Any]:
-            return [send_text("a"), "not-intent", send_text("b")]
-
-        def c(_env: Envelope, _result: Any) -> None:
-            pass
-
-        s = Step(name="s", topic=None, run=r, compensate=c)
-        wf = Workflow(name="mixed", steps=(s,), register_topics=False)
-        saga = Saga(workflow=wf, runner=_NoopRunner())
-        intents = await saga.run(_env())
-        expect_equal(len(intents), 2, "应只保留 Intent 元素,过滤掉其他类型")
-        expect_equal(intents[0].payload.get("text"), "a", "first intent 保留")
-        expect_equal(intents[1].payload.get("text"), "b", "second intent 保留")
-
-
-class _TestSagaStoreFailureIsolated:
-    """Saga store 抛受支持异常时,不应阻塞 Saga.run。."""
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_store_raises_does_not_break_run() -> None:
-        class _BoomStore:
-            async def put(self, *args: Any, **kw: Any) -> None:
-                del args, kw
-                msg = "store boom"
-                raise RuntimeError(msg)
-
-        def r(_env: Envelope) -> None:
-            pass
-
-        def c(_env: Envelope, _result: Any) -> None:
-            pass
-
-        wf = Workflow(
-            name="boom_store",
-            steps=(Step(name="s", topic=None, run=r, compensate=c),),
-            register_topics=False,
-        )
-        saga = Saga(workflow=wf, runner=_NoopRunner(saga_store=_BoomStore()))
-        await saga.run(_env())
-        expect_equal(saga.status, SagaStatus.DONE, "store 抛异常不应改变 Saga 状态")
-
-
-class _TestSagaCompensationOrderEmpty:
-    """所有 step 都 PENDING 时,补偿顺序应为空(无需补偿)。."""
-
-    @staticmethod
-    def test_compensation_order_picks_only_done_steps() -> None:
-        def r(_env: Envelope) -> None:
-            pass
-
-        def c(_env: Envelope, _result: Any) -> None:
-            pass
-
-        s1 = Step(name="a", topic=None, run=r, compensate=c, status=StepStatus.PENDING)
-        s2 = Step(name="b", topic=None, run=r, compensate=c, status=StepStatus.RUNNING)
-        order = compensation_order((s1, s2))
-        expect_equal(list(order), [], "无 DONE 步骤时,补偿顺序应为空")
-
-
-# pytest 类名以 Test* 暴露
-TestSagaCompensationFailure = _TestSagaCompensationFailure
-TestSagaSyncAsyncMixed = _TestSagaSyncAsyncMixed
-TestSagaReturnsIntents = _TestSagaReturnsIntents
-TestSagaStoreFailureIsolated = _TestSagaStoreFailureIsolated
-TestSagaCompensationOrderEmpty = _TestSagaCompensationOrderEmpty
-
-# 避免 ruff/pyrefly 把 false 视为 unused
-_ = expect_false
-_ = expect_in
+# pytest.ini python_classes = Test* 要求顶层 Test 前缀
+TestSagaBasics = _TestSagaBasics
+TestSagaRunSuccess = _TestSagaRunSuccess
+TestSagaRunFailure = _TestSagaRunFailure
+TestSagaPersistence = _TestSagaPersistence
+TestSagaStatus = _TestSagaStatus
+TestSagaEndToEnd = _TestSagaEndToEnd

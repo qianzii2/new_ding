@@ -10,8 +10,10 @@ src/
 ├── rule_engine.rs      # 规则匹配引擎（LRU + AC 自动机）
 ├── idempotency.rs      # 线程安全的幂等存储
 ├── rate_limiter.rs     # 滑动窗口限流器
+├── token_bucket.rs     # 令牌桶限流器
 ├── circuit_breaker.rs  # 异步熔断器
 ├── envelope.rs         # 消息信封处理（serde_json）
+├── flatbuffers_serde.rs # FlatBuffers 可选序列化
 └── utils/
     ├── mod.rs          # 工具模块统一导出
     ├── lru.rs         # LRU 缓存实现
@@ -270,6 +272,7 @@ impl PyEnvelope {
 | regex | 1 | 正则匹配 |
 | serde | 1 | 序列化 |
 | serde_json | 1 | JSON 序列化 |
+| flatbuffers | 25.12.19 | 可选高性能二进制序列化 |
 | aho-corasick | 1 | AC 自动机多模式匹配 |
 | uuid | 1 | UUID v4 生成 |
 

@@ -23,14 +23,17 @@ asyncio.run(app.run())  # 阻塞直到 SIGINT/SIGTERM
 
 ```python
 from app import (
-    App,                    # 应用容器
-    ConfigLoadError,        # YAML 校验失败的清晰错误
-    HandlerFailed,          # handler 抛异常时由 corepkg 发布
-    IntentRaised,           # 每个 Intent 进入 fan-out 前发布
-    MessageDelivered,       # 每个有 target 的 Intent 实际送达后发布
-    StubSource,             # 测试用 Source
-    apply_intents,          # 内部 fan-out 实现(暴露用于 hot-swap 测试)
-    BotInstance,            # 钉钉 Bot 对端(惰性加载)
+    App,  # 应用容器
+    AppLifecycle,  # 生命周期状态枚举
+    CommandRaised,  # 命令触发事件(从 corepkg.contracts.commands 转发)
+    ConfigLoadError,  # YAML 校验失败的清晰错误
+    HandlerFailed,  # handler 抛异常时由 corepkg 发布
+    IntentRaised,  # 每个 Intent 进入 fan-out 前发布
+    MessageDelivered,  # 每个有 target 的 Intent 实际送达后发布
+    PeerDied,  # 对端死亡事件
+    StubSource,  # 测试用 Source
+    apply_intents,  # 内部 fan-out 实现(暴露用于 hot-swap 测试)
+    BotInstance,  # 钉钉 Bot 对端(惰性加载)
 )
 ```
 
@@ -44,6 +47,7 @@ from app import (
 | --- | --- | --- | --- |
 | `use_topic_router` | bool | `True` | 自动装 TopicRouterPillar |
 | `use_rate_limit` | bool | `True` | 自动装 SlidingWindowRateLimiter |
+| `rate_limit_kind` | str | `"sliding_window"` | 限流类型：sliding_window / token_bucket |
 | `rate_limit_max_per_minute` | int | 30 | 每分钟最大消息数 |
 | `use_otel_trace` | bool | `True` | 自动装 OTelTracePillar |
 | `otel_service_name` | str | `"new_ding"` | OTel 服务名 |
@@ -58,7 +62,18 @@ from app import (
 | `retry_max_attempts` | int | 3 | 最大重试次数 |
 | `retry_base_delay` | float | 1.0 | 重试基础退避(秒) |
 | `use_health_monitor` | bool | `False` | 启用 Phi Accrual 健康监控 |
+| `health_config` | HealthMonitorConfig | `None` | 健康监控配置 |
+| `health_peers` | list[PeerHealthConfig] | `None` | 对端健康检查配置 |
 | `hop_limit` | int | 5 | 消息递归深度上限(防循环路由) |
+
+### AppLifecycle 状态机
+
+| 状态 | 说明 |
+| --- | --- |
+| `STOPPED` | App 未启动或已完全停止 |
+| `STARTING` | 启动过程中 |
+| `READY` | 运行中，接受消息 |
+| `STOPPING` | 停止过程中 |
 
 ### App 实例方法
 
@@ -67,8 +82,11 @@ app.register_source(source)  # Source 实例
 app.register_peer(peer)  # Peer 实例（BotInstance / ErpInstance）
 app.register_handler(handler_fn)  # @handler 装饰的函数
 app.register_dep(**deps)  # 依赖注入，key=名，value=实例
+app.register_dep_force(**deps)  # 强制覆盖已存在的 dep
 app.install_pillar(**pillars)  # 手动装入 Pillar（trace/guard/audit 等）
 app.install_command(cmd_type, handler_fn)  # 注册 Command handler
+app.validate_configuration()  # 启动前校验 handler 依赖
+app.configure_health_monitor(config, peers)  # 运行时配置健康监控
 ```
 
 ### App.from_yaml()
@@ -111,8 +129,21 @@ app:
       enabled: true
     rate_limit:
       max_per_minute: 30
+    serialization:
+      storage_format: json
   plugins:
     - /path/to/plugin_a/manifest.json
+  health_monitor:
+    enabled: true
+    self_node_id: "middleware"
+    health_port: 8081
+    phi_threshold: 8.0
+    check_interval: 5.0
+    peers:
+      - name: erp_primary
+        host: "192.168.1.101"
+        health_port: 8080
+        restart_command: "ssh user@192.168.1.101 'systemctl restart erp-service'"
 ```
 
 ### App.from_yaml() 失败时的清晰错误
@@ -185,7 +216,7 @@ app.bus.subscribe(IntentRaised, lambda e: print(f"Intent: {e.intent}"))
 | `pydantic` | YAML 配置 schema 校验（`schemas.py` / `config_loader.py`） |
 | `PyYAML` | YAML 文件解析（`yaml.safe_load`） |
 | `msgspec` | Intent / Envelope 等数据结构序列化（继承自 corepkg） |
-| `anyio` | 异步 I/O 调度（继承自 corepkg，App 可选启用 `use_anyio=True`） |
+| `anyio` | 异步 I/O 调度（App 可选启用 `use_anyio=True`） |
 | `aiohttp` | 健康检查 HTTP 探针（继承自 corepkg） |
 | `opentelemetry-api` / `opentelemetry-sdk` | OTel trace 上报与 span 管理（继承自 corepkg） |
 

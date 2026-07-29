@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from corepkg.contracts.semantic import TopicRegistry
@@ -130,6 +130,3 @@ def workflow(
 
 
 __all__ = ["Workflow", "workflow"]
-
-
-_ = field

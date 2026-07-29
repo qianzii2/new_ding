@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from corepkg.contracts.envelope import Target
-from corepkg.contracts.intent import Intent
+from corepkg.contracts.intent import AuditLogIntent, SendTextIntent
 from corepkg.runtime.sender import apply_intents
 from tests.unit.corepkg.asserts import expect_equal, expect_in, expect_not_none
 
@@ -55,19 +55,16 @@ class _Registry:
         return self._peers[name]
 
 
-def _send_intent(env_id: str, name: str = "bot") -> Intent:
-    return Intent(
-        kind="send_text",
+def _send_intent(env_id: str, name: str = "bot") -> SendTextIntent:
+    return SendTextIntent(
+        text="hi",
         target=Target(kind="bot", name=name),
-        payload={"text": "hi"},
         env_id=env_id,
     )
 
 
-def _audit_intent(env_id: str) -> Intent:
-    return Intent(
-        kind="audit_log",
-        target=None,
+def _audit_intent(env_id: str) -> AuditLogIntent:
+    return AuditLogIntent(
         payload={"event": "x"},
         env_id=env_id,
     )

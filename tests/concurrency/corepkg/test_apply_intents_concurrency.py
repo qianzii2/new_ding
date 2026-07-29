@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from corepkg.contracts.envelope import Target
-from corepkg.contracts.intent import Intent
+from corepkg.contracts.intent import SendTextIntent
 from corepkg.runtime.sender import apply_intents
 from tests.unit.corepkg.asserts import expect_equal, expect_true
 
@@ -46,11 +46,10 @@ class MockRegistry:
         return self._peers[name]
 
 
-def _intent(env_id: str = "e1") -> Intent:
-    return Intent(
-        kind="send_text",
+def _intent(env_id: str = "e1") -> SendTextIntent:
+    return SendTextIntent(
+        text="hi",
         target=Target(kind="bot", name="bot"),
-        payload={"text": "hi"},
         env_id=env_id,
     )
 

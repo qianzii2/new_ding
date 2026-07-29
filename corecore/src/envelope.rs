@@ -1,16 +1,4 @@
 //! 信封模块 — 与 Python msgspec Struct 字段对齐的高性能绑定。
-//!
-//! ## 修复点
-//! 1. **JSON 失败被吞**：原 `to_json` / `to_json_bytes` / `from_json_bytes`
-//!    用 `unwrap_or_default()` 把错误变成空字符串。本次改为返回 `PyResult`。
-//! 2. **`uuid_v4` 使用纳秒时间戳** — 与同名不匹配。本次使用 `uuid` crate
-//!    生成真正 v4。
-//! 3. **PyO3 0.22 API**：旧 `PyDict::new(py)` / `PyList::empty(py)` 在
-//!    0.22 中被移除；统一改用 `PyDict::new_bound` / `PyList::empty_bound`。
-//! 4. **content / raw 字段类型**：原 `HashMap<String, serde_json::Value>`
-//!    需要 `into_py_any` 才能转回 Python，但 PyO3 0.22 `Value` 未实现
-//!    `IntoPy`。改为 `HashMap<String, String>`，仅保留语义文本。
-//! 5. **HashMap → AHashMap**：使用 ahash 提升哈希性能。
 
 use std::collections::HashMap;
 
@@ -459,7 +447,8 @@ mod tests {
         let env = PyEnvelope::default();
         assert_eq!(env.msg_kind, "unknown");
         assert_eq!(env.hop_count, 0);
-        assert!(env.received_at > 0.0);
+        // monotonic_secs() >= 0.0，不一定是 > 0.0（同一时刻多次调用可能返回 0）
+        assert!(env.received_at >= 0.0);
         assert!(env.source_kind.is_none());
         assert!(env.source_name.is_none());
         assert!(env.content.is_empty());

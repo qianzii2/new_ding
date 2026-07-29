@@ -111,6 +111,20 @@ RuleKind: *"keyword" | "regex" | "msg_kind" | "source" | "type" | "all" | "any"
 	peers?: [...#PeerHealthSpec]
 }
 
+// 日志配置规格 (PR-20)
+#LoggingConfigSpec: {
+	// 控制台日志级别: DEBUG | INFO | WARNING | ERROR | CRITICAL
+	console_level?: string & >= ""
+	// 文件日志级别: DEBUG | INFO | WARNING | ERROR | CRITICAL
+	file_level?: string & >= ""
+	// trace 采样率 (0.0-1.0),默认 1.0 全采样
+	sample_rate?: float & >=0 & <=1
+	// 是否始终保留错误 trace,默认 true
+	always_keep_errors?: bool
+	// 是否启用 JSON 格式日志 (用于日志聚合系统)
+	use_json_logging?: bool
+}
+
 // ---------- 支柱配置 ----------
 
 // 主题路由支柱配置
@@ -200,6 +214,7 @@ AppConfig: {
 	pillars?: #PillarsConfig
 	plugins?: [...string]
 	health_monitor?: #HealthMonitorConfigSpec
+	logging?: #LoggingConfigSpec
 }
 
 // ---------- 根配置 ----------

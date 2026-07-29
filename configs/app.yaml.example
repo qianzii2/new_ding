@@ -98,6 +98,24 @@ app:
     #     health_port: 8080
     #     restart_command: "ssh user@192.168.1.101 'systemctl restart erp-service'"
 
+  # ---- 日志配置 (PR-20) ----
+  # 支持环境变量覆盖: APP_LOG_CONSOLE_LEVEL, APP_LOG_FILE_LEVEL
+  # 支持模块级别覆盖: APP_LOG_LEVEL_<MODULE>=DEBUG (如 APP_LOG_LEVEL_corepkg_sender=DEBUG)
+  # 日志分布:
+  #   - logs/app.log: 主日志 (所有模块)
+  #   - logs/dispatch.log: dispatch 流程
+  #   - logs/handler.log: handler 执行
+  #   - logs/saga.log: saga 编排
+  #   - logs/sender.log: 发送流程
+  #   - logs/error.log: 所有 WARNING+ (汇总)
+  #   - logs/traces/YYYY-MM-DD/: trace 落盘
+  logging:
+    console_level: INFO           # 控制台日志级别: DEBUG|INFO|WARNING|ERROR|CRITICAL
+    file_level: DEBUG             # 文件日志级别
+    sample_rate: 1.0             # trace 采样率 (0.0-1.0),1.0 全采样
+    always_keep_errors: true      # 是否始终保留错误 trace
+    use_json_logging: false       # 启用 JSON 格式日志 (用于 Loki/ELK)
+
   # ---- Plugin 清单(可选,PR-17) ----
   # plugins 是 JSON manifest 文件路径列表
   # JSON manifest 格式: {"name": "...", "version": "0.1.0", "trusted": false,

@@ -69,11 +69,9 @@ class HandlerConfigError(ValueError):
         self.code = code
 
     _messages: ClassVar[dict[str, str]] = {
-        "rules_empty": "@handler rules cannot be empty",
-        "workflow_block_must_be_true": (
-            "is_workflow=True requires block=True (a workflow manages its own lifecycle)."
-        ),
-        "workflow_name_required": "is_workflow=True requires workflow_name to be set",
+        "rules_empty": "@handler 规则不能为空",
+        "workflow_block_must_be_true": "is_workflow=True 要求 block=True（工作流自行管理生命周期）",
+        "workflow_name_required": "is_workflow=True 要求设置 workflow_name",
     }
 
 
@@ -96,16 +94,14 @@ class HandlerSignatureError(TypeError):
         self.args = (message,)
 
     _messages: ClassVar[dict[str, str]] = {
-        "missing_env_send": "handler {fn!r} signature requires at least (env, send, ...)",
-        "first_param_env": "handler {fn!r} first parameter must be env or _env",
-        "second_param_send": "handler {fn!r} second parameter must be send or _send",
-        "missing_handle": "handler class {cls_arg!r} is missing the handle method",
-        "deps_not_kwonly": (
-            "handler {fn!r} declares deps {missing!r} but kw-only parameters are: {kw_only!r}"
-        ),
+        "missing_env_send": "handler {fn!r} 签名至少需要 (env, send, ...)",
+        "first_param_env": "handler {fn!r} 第一个参数必须是 env 或 _env",
+        "second_param_send": "handler {fn!r} 第二个参数必须是 send 或 _send",
+        "missing_handle": "handler 类 {cls_arg!r} 缺少 handle 方法",
+        "deps_not_kwonly": "handler {fn!r} 声明了依赖 {missing!r}，但关键字专用参数为: {kw_only!r}",
         "deps_mismatch": (
-            "handler {fn!r} 的 deps={declared!r} 与签名推导依赖 {inferred!r} 不一致；"
-            "请删除 deps 参数，以关键字专用参数作为唯一声明"
+            "handler {fn!r} 声明的 deps={declared!r} 与签名推导的 {inferred!r} 不一致；"
+            "请移除 deps 参数，仅使用关键字专用参数"
         ),
     }
 
@@ -129,7 +125,7 @@ class HandlerDependencyError(KeyError):
     def _format(declared: list[str], available: list[str]) -> str:
         decl_repr = repr(declared)
         avail_repr = repr(available)
-        return f"handler dependency missing: {decl_repr}, deps registered: {avail_repr}"
+        return f"handler 依赖缺失: {decl_repr}，已注册的依赖: {avail_repr}"
 
 
 def handler(
@@ -409,7 +405,7 @@ def spec_from(obj: Any) -> HandlerSpec:
     """
     spec = getattr(obj, "__handler_spec__", None)
     if spec is None:
-        not_registered_msg = f"{obj!r} was not registered with @handler"
+        not_registered_msg = f"{obj!r} 未通过 @handler 注册"
         raise HandlerNotRegisteredError(not_registered_msg)
     return spec  # type: ignore[return-value]
 

@@ -12,19 +12,34 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-from app._container import App, AppLifecycle
+from app._container import (
+    App,
+    AppConfig,
+    AppLifecycle,
+    HealthConfig,
+    LoggingConfig,
+    PillarsConfig,
+    ResilienceConfig,
+)
 from app.errors import ConfigLoadError
+from corepkg.contracts.commands import CommandRaised
 from corepkg.runtime.events import HandlerFailed, IntentRaised, MessageDelivered
 from corepkg.runtime.sender import apply_intents
 from corepkg.runtime.source import StubSource
 
 __all__ = [
     "App",
+    "AppConfig",
     "AppLifecycle",
+    "CommandRaised",
     "ConfigLoadError",
     "HandlerFailed",
+    "HealthConfig",
     "IntentRaised",
+    "LoggingConfig",
     "MessageDelivered",
+    "PillarsConfig",
+    "ResilienceConfig",
     "StubSource",
     "apply_intents",
 ]
@@ -44,5 +59,5 @@ def __getattr__(name: str) -> Any:
     """
     if name == "BotInstance":
         return getattr(importlib.import_module("corepkg.runtime.peer"), name)
-    msg = f"module {__name__!r} has no attribute {name!r}"
+    msg = f"模块 {__name__!r} 没有属性 {name!r}"
     raise AttributeError(msg)

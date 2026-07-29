@@ -195,7 +195,7 @@ def _source_from_schema(spec: SourceSpec) -> Any:
     kind = spec.kind
     if kind == "dingtalk":
         if not isinstance(spec, DingtalkSourceSpec):
-            msg = f"Expected DingtalkSourceSpec, got {type(spec).__name__}"
+            msg = f"期望 DingtalkSourceSpec，实际为 {type(spec).__name__}"
             raise TypeError(msg)
         return DingtalkStreamSource(
             name=spec.name,
@@ -204,17 +204,17 @@ def _source_from_schema(spec: SourceSpec) -> Any:
         )
     if kind == "erp_server":
         if not isinstance(spec, ErpServerSourceSpec):
-            msg = f"Expected ErpServerSourceSpec, got {type(spec).__name__}"
+            msg = f"期望 ErpServerSourceSpec，实际为 {type(spec).__name__}"
             raise TypeError(msg)
         return ErpServerSource(bind_host=spec.bind_host, port=spec.port)
     if kind == "erp_client":
         if not isinstance(spec, ErpClientSourceSpec):
-            msg = f"Expected ErpClientSourceSpec, got {type(spec).__name__}"
+            msg = f"期望 ErpClientSourceSpec，实际为 {type(spec).__name__}"
             raise TypeError(msg)
         return ErpClientSource(name=spec.name, ws_url=spec.ws_url)
     if kind == "tick":
         if not isinstance(spec, TickSourceSpec):
-            msg = f"Expected TickSourceSpec, got {type(spec).__name__}"
+            msg = f"期望 TickSourceSpec，实际为 {type(spec).__name__}"
             raise TypeError(msg)
         ts = TickSource(name=spec.name)
         for t in spec.ticks:
@@ -258,22 +258,19 @@ def _install_yaml_pillars(app: App, cfg: AppConfig) -> None:
     elif tr.enabled and app.container.topic is None:
         app.container.install(topic=TopicRouterPillar())
 
-    # rate_limit 策略: 与 topic 对称; 已装则不替换实例, 但 mutate ``max_per_minute``
-    # 让 yaml 仍能调整阈值. 之前曾走"强制覆盖"导致 ``App(use_rate_limit=False)`` +
-    # yaml 显式声明都被静默忽略; 之后走"完全不替换"导致 yaml 的 ``max_per_minute``
-    # 失效. 现在 mutate 既保留用户在代码层的"完全不装"语义, 又让 yaml 显式阈值生效.
+    # rate_limit 策略: 与 topic 对称; 已装则不替换实例, 但走 apply_config
+    # 让 yaml 仍能调整阈值.
+    # 使用 hasattr 检查 apply_config 支持（GuardPillar 协议可选方法），
+    # 避免 isinstance 耦合具体实现类型.
     rl = cfg.pillars.rate_limit
     if app.container.guard is None:
         app.container.install(
             guard=SlidingWindowRateLimiter(max_per_minute=rl.max_per_minute),
         )
-    elif isinstance(app.container.guard, SlidingWindowRateLimiter):
-        # 公开 setter (见 SlidingWindowRateLimiter.max_per_minute);
-        # 内部 _max 字段是下划线开头但有公开 property 配套, 不算 private.
-        # 自定义 GuardPillar (非 SlidingWindowRateLimiter) 不在此 mutate,
-        # 因为其字段形态不固定; 后续可走 ``RateLimitPillar.install_override``
-        # 之类的协议扩展.
-        app.container.guard.max_per_minute = rl.max_per_minute
+    elif hasattr(app.container.guard, "apply_config"):
+        # 通过协议方法配置，自定义 GuardPillar 不在此 mutate，
+        # 因为其字段形态不固定.
+        app.container.guard.apply_config(max_per_minute=rl.max_per_minute)
 
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -353,9 +350,7 @@ def _handlers_from_reference(reference: str) -> tuple[Any, ...]:
 def _handlers_from_module(module: ModuleType, reference: str) -> tuple[Any, ...]:
     exported = getattr(module, "HANDLERS", None)
     if not isinstance(exported, (list, tuple)) or not exported:
-        msg = (
-            f"handler 模块 {reference!r} 必须显式导出非空 HANDLERS, 或使用 module:object"
-        )
+        msg = f"handler 模块 {reference!r} 必须显式导出非空 HANDLERS, 或使用 module:object"
         raise ValueError(msg)
     return tuple(exported)
 
@@ -385,6 +380,7 @@ def load_app_from_yaml(path: str, *, use_cue: bool = False) -> App:
                 raise ConfigLoadError(path, ValueError(f"CUE 验证失败: {errors}"))
         else:
             import warnings
+
             warnings.warn("CUE 验证已启用但 cue 库不可用, 请运行: pip install cue")
 
     try:
@@ -415,7 +411,7 @@ def load_app_from_yaml(path: str, *, use_cue: bool = False) -> App:
     # pillars
     _install_yaml_pillars(app, cfg)
 
-    # plugins manifest
+    # 插件清单
     for plugin_path in cfg.plugins:
         manifest = load_plugin(plugin_path)
         install_plugin(app, manifest)

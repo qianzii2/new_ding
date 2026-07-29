@@ -1,241 +1,327 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""YAML pydantic schema 验证测试."""
+"""YAML Schema 验证集成测试."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 import yaml
 
-from tests.integration.asserts import expect_equal, expect_in, expect_is_none
+from tests.unit.app.asserts import expect_equal, expect_true
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-# YAML 装载时构造 BotInstance;未装钉钉 SDK 时整个模块 skip。
-pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
+# 标记 integration,使 ``pytest -m integration`` 能选到。
+# 与 ``test_yaml_load.py`` 同原因补齐:本目录其他 7 个文件都在显式声明 marker,
+# 漏掉会导致 ``pytest -m integration`` 少收用例。
+pytestmark = pytest.mark.integration
 
 
 # ---------------------------------------------------------------------------
-# helpers
+# 测试 YAML 配置示例
 # ---------------------------------------------------------------------------
 
 
-def _write_yaml(tmp_path: Path, body: dict) -> Path:
-    p = tmp_path / "app.yaml"
-    p.write_text(yaml.safe_dump(body, allow_unicode=True), encoding="utf-8")
-    return p
+@pytest.fixture
+def minimal_config() -> dict:
+    return {
+        "app": {
+            "handlers": [],
+            "deps": [],
+        }
+    }
 
 
-def _minimal_app_yaml() -> dict:
+@pytest.fixture
+def full_config() -> dict:
     return {
         "app": {
             "peers": [
                 {
                     "kind": "bot",
-                    "name": "default",
-                    "app_key": "k",
-                    "app_secret": "s",
-                    "robot_code": "r",
-                    "conversation_windows": {"default": "oc"},
-                    "webhooks": {"default": "https://example.com/hook"},
-                }
+                    "name": "test_bot",
+                    "app_key": "test_key",
+                    "app_secret": "test_secret",
+                    "robot_code": "test_robot",
+                },
+                {
+                    "kind": "erp",
+                    "name": "test_erp",
+                    "ws_url": "ws://localhost:8080",
+                },
             ],
             "sources": [
                 {
+                    "kind": "dingtalk",
+                    "name": "dt_source",
+                    "app_key": "app_key",
+                    "app_secret": "app_secret",
+                },
+                {
                     "kind": "tick",
-                    "name": "tick",
-                    "ticks": [{"id": "t1", "at": "00:00"}],
-                }
+                    "name": "tick_source",
+                    "ticks": [
+                        {
+                            "id": "daily_report",
+                            "at": "08:00",
+                            "env_type": "tick.fire",
+                            "text": "Generate report",
+                        },
+                    ],
+                },
             ],
-            "handlers": [],
-            "deps": [],
-        },
+            "handlers": ["features.handlers.my_handler"],
+            "deps": [
+                {"name": "db", "value": "sqlite:///db.sqlite"},
+                {
+                    "name": "service",
+                    "factory": "app.factories.make_service",
+                },
+            ],
+            "pillars": {
+                "topic_router": {"enabled": True},
+                "rate_limit": {"max_per_minute": 50},
+                "serialization": {"storage_format": "json"},
+            },
+            "plugins": [],
+            "health_monitor": {
+                "enabled": True,
+                "self_node_id": "test_node",
+                "phi_threshold": 10.0,
+                "peers": [
+                    {
+                        "name": "peer1",
+                        "host": "192.168.1.1",
+                        "health_port": 8080,
+                    },
+                ],
+            },
+        }
     }
 
 
 # ---------------------------------------------------------------------------
-# Schema 校验失败含字段路径
+# YAML Schema 验证测试
 # ---------------------------------------------------------------------------
 
 
-class TestValidationErrors:
-    """验证错误测试."""
+class TestYamlSchemaValidation:
+    """验证 YAML 配置符合预期的 schema."""
 
     @staticmethod
-    def test_missing_app_key_reports_field_path(tmp_path: Path) -> None:
-        """验证缺少 app_key 时报错包含字段路径."""
-        from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+    def test_minimal_config_valid(minimal_config: dict) -> None:
+        """最小配置应该是有效的."""
+        from app.schemas import RootConfig
 
-        body = _minimal_app_yaml()
-        del body["app"]["peers"][0]["app_key"]
-        p = _write_yaml(tmp_path, body)
-        with pytest.raises(ConfigLoadError) as exc_info:
-            App.from_yaml(str(p))
-        # pydantic discriminated union 把子类型 tag 加进 loc
-        expect_in("app_key", str(exc_info.value), '"app_key" in str(exc_info.value)')
-        expect_in("peers.0", str(exc_info.value), '"peers.0" in str(exc_info.value)')
-        expect_in("Field required", str(exc_info.value), '"Field required" in str(exc_info.value)')
+        config = RootConfig.model_validate(minimal_config)
+        expect_equal(config.app.handlers, [])
+        expect_equal(config.app.deps, [])
 
     @staticmethod
-    def test_missing_source_ws_url_reports_field_path(tmp_path: Path) -> None:
-        """验证缺少 ws_url 时报错包含字段路径."""
-        from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+    def test_full_config_valid(full_config: dict) -> None:
+        """完整配置应该是有效的."""
+        from app.schemas import RootConfig
 
-        body = _minimal_app_yaml()
-        body["app"]["sources"] = [{"kind": "erp_client", "name": "erp"}]
-        p = _write_yaml(tmp_path, body)
-        with pytest.raises(ConfigLoadError) as exc_info:
-            App.from_yaml(str(p))
-        expect_in("ws_url", str(exc_info.value), '"ws_url" in str(exc_info.value)')
-        expect_in("sources.0", str(exc_info.value), '"sources.0" in str(exc_info.value)')
+        config = RootConfig.model_validate(full_config)
+        expect_equal(len(config.app.peers), 2)
+        expect_equal(len(config.app.sources), 2)
+        expect_equal(len(config.app.deps), 2)
+        expect_equal(config.app.pillars.rate_limit.max_per_minute, 50)
 
     @staticmethod
-    def test_wrong_kind_rejected(tmp_path: Path) -> None:
-        """验证错误的 kind 被拒绝."""
-        from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+    def test_unknown_field_rejected(minimal_config: dict) -> None:
+        """未知字段应该被拒绝（extra=forbid）."""
+        from pydantic import ValidationError
 
-        body = _minimal_app_yaml()
-        body["app"]["peers"][0]["kind"] = "wechat"
-        p = _write_yaml(tmp_path, body)
-        with pytest.raises(ConfigLoadError) as exc_info:
-            App.from_yaml(str(p))
-        expect_in("peers.0", str(exc_info.value), '"peers.0" in str(exc_info.value)')
-        expect_in("wechat", str(exc_info.value), '"wechat" in str(exc_info.value)')
+        from app.schemas import RootConfig
+
+        minimal_config["unknown_field"] = "should_fail"
+        with pytest.raises(ValidationError):
+            RootConfig.model_validate(minimal_config)
 
     @staticmethod
-    def test_extra_field_rejected(tmp_path: Path) -> None:
-        """验证额外字段被拒绝."""
-        from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+    def test_bot_peer_extra_field_rejected() -> None:
+        """Bot peer 的额外字段应该被拒绝."""
+        from pydantic import ValidationError
 
-        body = _minimal_app_yaml()
-        body["app"]["peers"][0]["unknown_field"] = "x"
-        p = _write_yaml(tmp_path, body)
-        with pytest.raises(ConfigLoadError) as exc_info:
-            App.from_yaml(str(p))
-        expect_in("unknown_field", str(exc_info.value), '"unknown_field" in str(exc_info.value)')
+        from app.schemas import RootConfig
 
-    @staticmethod
-    def test_int_port_string_rejected(tmp_path: Path) -> None:
-        """验证端口类型错误被拒绝."""
-        from app import App, ConfigLoadError  # ruff:ignore[import-outside-top-level] - 测试隔离需要
-
-        body = _minimal_app_yaml()
-        body["app"]["sources"] = [
-            {
-                "kind": "erp_server",
-                "bind_host": "0.0.0.0",  # ruff:ignore[hardcoded-bind-all-interfaces] - 测试验证错误处理
-                "port": "not_a_number",
+        config = {
+            "app": {
+                "peers": [
+                    {
+                        "kind": "bot",
+                        "name": "test_bot",
+                        "app_key": "test_key",
+                        "app_secret": "test_secret",
+                        "robot_code": "test_robot",
+                        "extra_field": "should_fail",
+                    }
+                ],
+                "deps": [],
             }
-        ]
-        p = _write_yaml(tmp_path, body)
-        with pytest.raises(ConfigLoadError) as exc_info:
-            App.from_yaml(str(p))
-        expect_in("port", str(exc_info.value), '"port" in str(exc_info.value)')
-        expect_in("sources.0", str(exc_info.value), '"sources.0" in str(exc_info.value)')
+        }
+        with pytest.raises(ValidationError):
+            RootConfig.model_validate(config)
+
+    @staticmethod
+    def test_rule_spec_validation() -> None:
+        """Rule spec 的字段验证应该正常工作."""
+        from app.schemas import RootConfig
+
+        # keyword rule 需要 keywords
+        config = {
+            "app": {
+                "handlers": [],
+                "deps": [],
+            }
+        }
+        # 这应该通过验证（rules 不在 app 顶层）
+        RootConfig.model_validate(config)
 
 
 # ---------------------------------------------------------------------------
-# 合法配置加载成功
+# YAML 配置加载测试
 # ---------------------------------------------------------------------------
 
 
-class TestValidLoading:
-    """合法配置加载测试."""
+class TestYamlConfigLoading:
+    """测试 YAML 配置文件的加载和验证."""
 
     @staticmethod
-    def test_minimal_yaml_loads(tmp_path: Path) -> None:
-        """验证最小配置能成功加载."""
-        from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+    def test_load_yaml_file(tmp_path: Path, minimal_config: dict) -> None:
+        """测试从文件加载 YAML 配置."""
+        from app.config_loader import load_yaml_text
 
-        p = _write_yaml(tmp_path, _minimal_app_yaml())
-        app = App.from_yaml(str(p))
-        expect_in("default", app.peers.all(), '"default" in app.peers.all()')
-        expect_equal(len(app.sources), 1, "len(app.sources) == 1")
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(yaml.dump(minimal_config))
 
-    @staticmethod
-    def test_pillars_topic_router_enabled_default(tmp_path: Path) -> None:
-        """验证 topic_router 启用时正确安装.
-
-        Raises:
-            AssertionError: topic_router 未安装.
-        """
-        from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
-
-        body = _minimal_app_yaml()
-        body["app"]["pillars"] = {"topic_router": {"enabled": True}}
-        p = _write_yaml(tmp_path, body)
-        app = App.from_yaml(str(p))
-        # App 默认就装了 topic_router,所以 enabled=True 时仍然有
-        if app.container.topic is None:
-            msg = "topic_router should be installed"
-            raise AssertionError(msg)
+        result = load_yaml_text(str(yaml_path))
+        expect_equal("app" in result, True)
 
     @staticmethod
-    def test_pillars_topic_router_disabled_uninstalls(tmp_path: Path) -> None:
-        """验证 topic_router 禁用时被卸载."""
-        from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+    def test_load_with_env_expansion(tmp_path: Path, monkeypatch) -> None:
+        """测试环境变量展开."""
+        monkeypatch.setenv("TEST_VALUE", "expanded_value")
 
-        body = _minimal_app_yaml()
-        body["app"]["pillars"] = {"topic_router": {"enabled": False}}
-        p = _write_yaml(tmp_path, body)
-        app = App.from_yaml(str(p))
-        # enabled=False → 卸载默认 topic_router
-        expect_is_none(app.container.topic, "app.container.topic is None")
+        from app.config_loader import load_yaml_text
+
+        yaml_content = {
+            "app": {
+                "key": "${TEST_VALUE}",
+            }
+        }
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(yaml.dump(yaml_content))
+
+        result = load_yaml_text(str(yaml_path))
+        expect_equal(result["app"]["key"], "expanded_value")
 
     @staticmethod
-    def test_pillars_omitted_keeps_default(tmp_path: Path) -> None:
-        """验证省略 pillars 时保留默认实现.
+    def test_missing_env_var_raises(tmp_path: Path, monkeypatch) -> None:
+        """缺失的环境变量应该抛出明确的错误."""
+        monkeypatch.delenv("MISSING_VAR", raising=False)
 
-        Raises:
-            AssertionError: topic_router 未保留.
-        """
-        from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+        from app.config_loader import load_yaml_text
 
-        p = _write_yaml(tmp_path, _minimal_app_yaml())
-        app = App.from_yaml(str(p))
-        if app.container.topic is None:
-            msg = "topic_router should be kept by default"
-            raise AssertionError(msg)
+        yaml_content = {
+            "app": {
+                "key": "${MISSING_VAR}",
+            }
+        }
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(yaml.dump(yaml_content))
+
+        with pytest.raises(ValueError, match="MISSING_VAR"):
+            load_yaml_text(str(yaml_path))
+
+    @staticmethod
+    def test_load_app_from_yaml(tmp_path: Path, minimal_config: dict) -> None:
+        """测试从 YAML 加载完整的 App."""
+        from app.config_loader import load_app_from_yaml
+
+        yaml_path = tmp_path / "config.yaml"
+        yaml_path.write_text(yaml.dump(minimal_config))
+
+        app = load_app_from_yaml(str(yaml_path))
+        expect_true(app is not None, "app 应该被加载")
 
 
 # ---------------------------------------------------------------------------
-# Error message 包含 loc 路径
+# Schema 边界条件测试
 # ---------------------------------------------------------------------------
 
 
-class TestConfigLoadError:
-    """ConfigLoadError 测试."""
+class TestSchemaEdgeCases:
+    """测试 schema 的边界条件."""
 
     @staticmethod
-    def test_error_message_has_header() -> None:
-        """验证错误消息包含配置路径."""
-        from pydantic import (  # ruff:ignore[import-outside-top-level] - 测试隔离需要
-            ValidationError,
-        )
+    def test_empty_handlers_list() -> None:
+        """空 handlers 列表应该是有效的."""
+        from app.schemas import RootConfig
 
-        from app.config_loader import (  # ruff:ignore[import-outside-top-level] - 测试隔离需要
-            ConfigLoadError,
-        )
+        config = {"app": {"handlers": [], "deps": []}}
+        result = RootConfig.model_validate(config)
+        expect_equal(result.app.handlers, [])
 
-        # 构造一个最小的 ValidationError
-        try:
-            from app.schemas import (  # ruff:ignore[import-outside-top-level] - 测试隔离需要
-                AppConfig,
+    @staticmethod
+    def test_empty_deps_list() -> None:
+        """空 deps 列表应该是有效的."""
+        from app.schemas import RootConfig
+
+        config = {"app": {"handlers": [], "deps": []}}
+        result = RootConfig.model_validate(config)
+        expect_equal(result.app.deps, [])
+
+    @staticmethod
+    def test_tick_source_empty_ticks() -> None:
+        """Tick source 可以有空 ticks 列表."""
+        from app.schemas import RootConfig
+
+        config = {
+            "app": {
+                "sources": [
+                    {
+                        "kind": "tick",
+                        "name": "empty_tick",
+                        "ticks": [],
+                    }
+                ],
+                "deps": [],
+            }
+        }
+        result = RootConfig.model_validate(config)
+        expect_equal(len(result.app.sources), 1)
+
+    @staticmethod
+    def test_serialization_format_values() -> None:
+        """测试 serialization.storage_format 的有效值."""
+        from app.schemas import RootConfig
+
+        for fmt in ["json", "flatbuffers"]:
+            config = {
+                "app": {
+                    "pillars": {"serialization": {"storage_format": fmt}},
+                    "deps": [],
+                }
+            }
+            result = RootConfig.model_validate(config)
+            expect_equal(
+                result.app.pillars.serialization.storage_format,
+                fmt,
             )
 
-            AppConfig.model_validate({"peers": [{"kind": "bot"}]})
-        except ValidationError as e:
-            err = ConfigLoadError("test.yaml", e)
-            expect_in("配置加载失败: test.yaml", str(err), '"配置加载失败: test.yaml" in str(err)')
-            expect_in(".", str(err), '"." in str(err)')
-        else:
-            pytest.fail("expected ValidationError")
+    @staticmethod
+    def test_invalid_serialization_format() -> None:
+        """无效的 serialization.storage_format 应该被拒绝."""
+        from pydantic import ValidationError
 
+        from app.schemas import RootConfig
 
-__all__ = [
-    "TestConfigLoadError",
-    "TestValidLoading",
-    "TestValidationErrors",
-]
+        config = {
+            "app": {
+                "pillars": {"serialization": {"storage_format": "invalid_format"}},
+                "deps": [],
+            }
+        }
+        with pytest.raises(ValidationError):
+            RootConfig.model_validate(config)

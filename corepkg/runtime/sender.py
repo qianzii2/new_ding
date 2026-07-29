@@ -17,20 +17,28 @@ resilience 支持:
 from __future__ import annotations
 
 import asyncio
-import inspect
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import anyio
 import msgspec
 
-from corepkg.contracts.intent import Intent, send_file, send_image, send_text
+from corepkg._utils import maybe_await
+from corepkg.contracts.intent import (
+    AnyIntent,
+    Intent,
+    SendFileIntent,
+    SendImageIntent,
+    SendTextIntent,
+    send_file,
+    send_image,
+    send_text,
+)
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.resilience import (
     CircuitBreaker,
     CircuitBreakerConfig,
     CircuitOpenError,
-    CircuitState,
     RetryConfig,
     with_retry,
 )
@@ -122,9 +130,9 @@ class IntentExecutionError(RuntimeError):
 
 @dataclass(frozen=True)
 class DeliveryResult:
-    """单条 Intent 的执行结果。"""
+    """单条 Intent 的执行结果."""
 
-    intent: Intent
+    intent: AnyIntent
     success: bool
     error: str | None = None
 
@@ -195,7 +203,7 @@ class _Sender:
 
     # ----- 旧 API:把 send.* 翻译成 Intent 并累积(向后兼容)-------------
 
-    def _record(self, intent: Intent) -> Intent:
+    def _record(self, intent: AnyIntent) -> AnyIntent:
         """把 Intent 注入 env_id + trace_id 并累积.
 
         使用 msgspec.structs.replace 替换 dataclasses.replace.
@@ -273,86 +281,7 @@ class _Sender:
             self._record(send_file(path, target=t))
         return SendResult()
 
-    # ----- 新 API:按 target 显式声明 Intent(给 D2 风格 handler)--------
-
-    def send_text_to(
-        self,
-        target: Target,
-        content: str,
-        *,
-        at: list[str] | None = None,
-        is_at_all: bool = False,
-    ) -> Intent:
-        """按 target 显式声明一条文本 Intent.
-
-        Args:
-            target: 显式目标。
-            content: 文本内容。
-            at: @ 提及的手机号列表。
-            is_at_all: 是否 @所有人。
-
-        Returns:
-            Intent: 已 stamp 的 Intent.
-        """
-        intent = send_text(content, target=target, at=at, is_at_all=is_at_all)
-        return self._record(intent)
-
-    def send_image_to(self, target: Target, path_or_url: str) -> Intent:
-        """按 target 显式声明一条图片 Intent.
-
-        Args:
-            target: 显式目标。
-            path_or_url: 本地路径或图片 URL。
-
-        Returns:
-            Intent: 已 stamp 的 Intent.
-        """
-        intent = send_image(path_or_url, target=target)
-        return self._record(intent)
-
-    def send_file_to(self, target: Target, path: str) -> Intent:
-        """按 target 显式声明一条文件 Intent.
-
-        Args:
-            target: 显式目标。
-            path: 本地文件路径。
-
-        Returns:
-            Intent: 已 stamp 的 Intent.
-        """
-        intent = send_file(path, target=target)
-        return self._record(intent)
-
     # ----- 内部 --------------------------------------------------------
-
-
-def _maybe_await(value: Any) -> Any:
-    """返回一个 coroutine,等待完 sync/async 值.
-
-    ``peer.send_text`` 在生产里是 ``async def``,但测试 stub 经常用 sync ``def``.
-    调用方统一写::
-
-        ok = await _maybe_await(peer.send_text(...))
-
-    sync 情况下,coroutine 立即返回 ``value``;async 情况下会传播到事件循环.
-
-    Returns:
-        可 await 的 coroutine 对象.
-    """
-    if inspect.isawaitable(value):
-
-        async def _await_then() -> Any:
-            return await value
-
-        return _await_then()
-
-    async def _return_value() -> Any:
-        # 无 awaitable 的情况下,显式让出事件循环以保证 await 行为一致
-        # (避免同步 peer.send_text 实现直接返回时上下文的奇怪之处).
-        await asyncio.sleep(0)
-        return value
-
-    return _return_value()
 
 
 def _resolve_targets(
@@ -410,31 +339,31 @@ def _kind_specific_kwargs(
 
 async def _dispatch_intent(
     peer: Any,
-    intent: Intent,
+    intent: AnyIntent,
     target: Target | None,
 ) -> Any:
-    """根据 intent.kind 分派到对应的 peer.* 发送方法.
+    """根据 intent 类型分派到对应的 peer.* 发送方法.
 
-    发送类 Intent (send_text/send_image/send_file) 交给 peer 执行；
-    非发送类 Intent (audit_log/remember/raise_command) 不走 peer，
+    发送类 Intent (SendTextIntent/SendImageIntent/SendFileIntent) 交给 peer 执行；
+    非发送类 Intent (AuditLogIntent/RememberIntent/RaiseCommandIntent) 不走 peer，
     通过 IntentRaised 事件通知订阅者处理。
 
     Returns:
         peer 返回值(bool 标志成功),发送类返回 True.
     """
-    if intent.kind == "send_text":
+    if isinstance(intent, SendTextIntent):
         return await _do_send_text(peer, intent, target)
-    if intent.kind == "send_image":
+    if isinstance(intent, SendImageIntent):
         return await _do_send_image(peer, intent, target)
-    if intent.kind == "send_file":
+    if isinstance(intent, SendFileIntent):
         return await _do_send_file(peer, intent, target)
-    # audit_log/remember 等非发送类 Intent 不走 peer，
+    # AuditLogIntent/RememberIntent/RaiseCommandIntent 不走 peer,
     # 由 IntentRaised 事件订阅者处理。
     logger.debug("非发送类 intent 跳过 peer fan-out | kind=%s", intent.kind)
     return True
 
 
-async def _handle_intent(peer: Any, intent: Intent, target_name: str) -> DeliveryResult:
+async def _handle_intent(peer: Any, intent: AnyIntent, target_name: str) -> DeliveryResult:
     """执行单次发送；失败必须抛出，才能进入重试器。"""
     try:
         ok = await _dispatch_intent(peer, intent, intent.target)
@@ -447,36 +376,40 @@ async def _handle_intent(peer: Any, intent: Intent, target_name: str) -> Deliver
     return DeliveryResult(intent=intent, success=True)
 
 
-async def _do_send_text(peer: Any, intent: Intent, target: Target | None) -> Any:
+async def _do_send_text(peer: Any, intent: SendTextIntent, target: Target | None) -> Any:
     kwargs = _kind_specific_kwargs(target)
-    return await _maybe_await(
+    return await maybe_await(
         peer.send_text(
-            intent.payload.get("text", ""),
-            at=intent.payload.get("at"),
-            is_at_all=intent.payload.get("is_at_all", False),
+            intent.text,
+            at=intent.at,
+            is_at_all=intent.is_at_all,
             **kwargs,
         ),
     )
 
 
-async def _do_send_image(peer: Any, intent: Intent, target: Target | None) -> Any:
+async def _do_send_image(peer: Any, intent: SendImageIntent, target: Target | None) -> Any:
+    """调度 send_image Intent.
+
+    与 _do_send_text 对称地走 maybe_await: 生产侧的 BotInstance.send_image / ErpInstance.send_image
+    是 async def, 但测试桩 / 内存 repo 经常用同步 def. 早期实现忘了 maybe_await, 调用方传同步
+    peer 时 TypeError('object dict can't be used in await expression'), 现在与 text 路径对齐.
+    """
     kwargs = _kind_specific_kwargs(target)
-    return await peer.send_image(
-        intent.payload.get("path_or_url", ""),
-        **kwargs,
-    )
+    return await maybe_await(peer.send_image(intent.path_or_url, **kwargs))
 
 
-async def _do_send_file(peer: Any, intent: Intent, target: Target | None) -> Any:
+async def _do_send_file(peer: Any, intent: SendFileIntent, target: Target | None) -> Any:
+    """调度 send_file Intent.
+
+    同 _do_send_image: 必须 maybe_await, 详见 _do_send_text.
+    """
     kwargs = _kind_specific_kwargs(target)
-    return await peer.send_file(
-        intent.payload.get("path", ""),
-        **kwargs,
-    )
+    return await maybe_await(peer.send_file(intent.path, **kwargs))
 
 
 async def _run_with_retry(
-    intent: Intent,
+    intent: AnyIntent,
     *,
     target_name: str,
     peer: Any,
@@ -547,7 +480,7 @@ async def _fanout_group(
     if use_anyio:
         results: list[DeliveryResult] = []
 
-        async def _collect(intent: Intent) -> None:
+        async def _collect(intent: AnyIntent) -> None:
             results.append(
                 await _run_with_retry(
                     intent,
@@ -701,7 +634,6 @@ __all__ = [
     "CircuitBreakerConfig",
     "CircuitBreakerRegistry",
     "CircuitOpenError",
-    "CircuitState",
     "DeliveryResult",
     "IntentExecutionError",
     "NotSupportedForErpError",

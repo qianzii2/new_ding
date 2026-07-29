@@ -8,8 +8,10 @@ import importlib
 import os
 import signal
 import sys
-from enum import Enum, auto
-from typing import TYPE_CHECKING, Callable, Any
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import TYPE_CHECKING, Any
 
 import msgspec
 
@@ -28,7 +30,7 @@ from corepkg.crosscutting.pillars.otel_trace import (
 from corepkg.crosscutting.pillars.rate_limit import (
     SlidingWindowRateLimiter as _DefaultRateLimiter,
 )
-from corepkg.crosscutting.pillars.token_bucket_corecore import (
+from corepkg.crosscutting.pillars.token_bucket import (
     TokenBucketRateLimiter as _TokenBucketRateLimiter,
 )
 from corepkg.crosscutting.pillars.topic_router import (
@@ -93,6 +95,84 @@ def _stamp_intent(intent: Intent, *, env_id: str, trace_id: str) -> Intent:
     return msgspec.structs.replace(intent, **updates)
 
 
+# =============================================================================
+# AppConfig - 配置分组, 简化 App 构造函数
+# =============================================================================
+
+
+@dataclass
+class PillarsConfig:
+    """Pillar 相关配置分组."""
+
+    use_topic_router: bool = True
+    use_rate_limit: bool = True
+    rate_limit_kind: str = "sliding_window"
+    rate_limit_max_per_minute: int = 30
+    use_otel_trace: bool = True
+    otel_service_name: str = "new_ding"
+    otlp_endpoint: str | None = None
+    use_idempotency: bool = True
+    use_router_hook: bool = False
+    router_threshold: float = 0.7
+
+
+@dataclass
+class ResilienceConfig:
+    """Resilience 相关配置分组."""
+
+    enabled: bool = True
+    circuit_failure_threshold: int = 5
+    circuit_recovery_timeout: float = 30.0
+    retry_max_attempts: int = 3
+    retry_base_delay: float = 1.0
+
+
+@dataclass
+class LoggingConfig:
+    """日志相关配置分组."""
+
+    console_level: str = "INFO"
+    file_level: str = "DEBUG"
+    sample_rate: float = 1.0
+    always_keep_errors: bool = True
+    use_json_logging: bool = False
+
+
+@dataclass
+class HealthConfig:
+    """健康监控相关配置."""
+
+    enabled: bool = False
+    config: HealthMonitorConfig | None = None
+    peers: list[PeerHealthConfig] = field(default_factory=list)
+
+
+@dataclass
+class AppConfig:
+    """App 配置统一入口.
+
+    使用示例::
+
+        config = AppConfig(
+            pillars=PillarsConfig(use_otel_trace=True, otlp_endpoint="http://otel:4317"),
+            resilience=ResilienceConfig(retry_max_attempts=5),
+            logging=LoggingConfig(console_level="DEBUG"),
+        )
+        app = App.from_config(config)
+
+    所有字段都有默认值, App() 等价于 App(config=AppConfig()).
+    """
+
+    pillars: PillarsConfig = field(default_factory=PillarsConfig)
+    resilience: ResilienceConfig = field(default_factory=ResilienceConfig)
+    logging: LoggingConfig = field(default_factory=LoggingConfig)
+    health: HealthConfig = field(default_factory=HealthConfig)
+
+    # 核心行为配置 (不在分组中)
+    use_anyio: bool = False
+    hop_limit: int = 5
+
+
 class AppLifecycle(Enum):
     STARTING = 1
     READY = 2
@@ -132,12 +212,37 @@ class _App:
         health_peers: list[PeerHealthConfig] | None = None,
         # hop_limit: 控制消息递归深度, 防止循环路由
         hop_limit: int = 5,
+        # 日志配置
+        log_console_level: str = "INFO",
+        log_file_level: str = "DEBUG",
+        log_sample_rate: float = 1.0,
+        log_always_keep_errors: bool = True,
+        use_json_logging: bool = False,
     ) -> None:
         self.use_anyio = use_anyio
         self.hop_limit = hop_limit
         self.bus = EventBus()
-        self.trace_store = TraceStore()
+        # 日志配置
+        self._log_config = {
+            "console_level": log_console_level,
+            "file_level": log_file_level,
+            "sample_rate": log_sample_rate,
+            "always_keep_errors": log_always_keep_errors,
+            "use_json_logging": use_json_logging,
+        }
+        # 采样配置传递给 TraceStore
+        self.trace_store = TraceStore(
+            sample_rate=log_sample_rate,
+            always_keep_errors=log_always_keep_errors,
+        )
+        # 关键: 把 ``App._emit`` 注入 ``HandlerGroup``, 让 handler 抛错时
+        # 发出的 ``HandlerFailed`` 事件**走 App 统一的任务生命周期跟踪**,
+        # 而不是直接 ``bus.dispatch`` (那条路绕过 ``_stopped`` 守卫和
+        # ``_bg_tasks`` 集合, stop 后仍能 ``asyncio.create_task`` 出来
+        # fire-and-forget 事件, 触发 GC 警告 + 审计订阅方丢失告警).
         self.container = Container(bus=self.bus)
+        # post-init: 把 ``App._emit`` 注入 ``HandlerGroup``.
+        self.container.handlers._dispatch_evt = self._emit
         self.peers = self.container.peers
         self.sources: list[Source] = []
         self.handlers = self.container.handlers
@@ -183,7 +288,14 @@ class _App:
             # self.bus.subscriber_count (PeerDied) 检查).
             self.bus.subscribe(PeerDied, self._handle_peer_died_event)
         if use_router_hook:
-            self.container.classifier = RegexClassifier(threshold=router_threshold)
+            # 走 install() 而不是直接 setattr; 白名单在 corepkg.crosscutting.pillar.Container
+            # 显式列了 classifier (与 _ALLOWED_PILLARS 对齐), 任何后续 __setattr__ 上的
+            # invariant / audit hook 在这里与业务方一致生效 —— 历史教训: 之前 setattr
+            # container.classifier 是把 Container 自身当成了第一个破窗者, 与
+            # ``install(_ALLOWED_PILLARS)`` 收紧动机背道而驰.
+            self.container.install(
+                classifier=RegexClassifier(threshold=router_threshold),
+            )
         if use_topic_router:
             self.container.install(topic=_DefaultTopicRouter())
         if use_rate_limit:
@@ -202,17 +314,76 @@ class _App:
                 bootstrap_telemetry(
                     service_name=otel_service_name,
                     otlp_endpoint=otlp_endpoint,
+                    sample_rate=log_sample_rate,
                 )
             self.container.install(
                 trace=OTelTracePillar(
                     service_name=otel_service_name,
                     otlp_endpoint=otlp_endpoint,
+                    sample_rate=log_sample_rate,
+                    always_keep_errors=log_always_keep_errors,
                 ),
             )
         if use_idempotency:
             self.idempotency_cache: InMemoryIdempotencyCache | None = InMemoryIdempotencyCache()
         else:
             self.idempotency_cache = None
+
+    @classmethod
+    def from_config(cls, config: AppConfig) -> _App:
+        """从 AppConfig 创建 App.
+
+        这是推荐的创建方式, 比直接传 20+ 参数更清晰::
+
+            config = AppConfig(
+                pillars=PillarsConfig(use_otel_trace=True, otlp_endpoint="http://otel:4317"),
+                resilience=ResilienceConfig(retry_max_attempts=5),
+            )
+            app = App.from_config(config)
+
+        Args:
+            config: AppConfig 实例.
+
+        Returns:
+            App: 配置好的 App 实例.
+        """
+        pillars = config.pillars
+        resilience = config.resilience
+        logging = config.logging
+        health = config.health
+
+        return cls(
+            # Pillars
+            use_topic_router=pillars.use_topic_router,
+            use_rate_limit=pillars.use_rate_limit,
+            rate_limit_kind=pillars.rate_limit_kind,
+            rate_limit_max_per_minute=pillars.rate_limit_max_per_minute,
+            use_otel_trace=pillars.use_otel_trace,
+            otel_service_name=pillars.otel_service_name,
+            otlp_endpoint=pillars.otlp_endpoint,
+            use_idempotency=pillars.use_idempotency,
+            use_router_hook=pillars.use_router_hook,
+            router_threshold=pillars.router_threshold,
+            # Resilience
+            use_resilience=resilience.enabled,
+            circuit_failure_threshold=resilience.circuit_failure_threshold,
+            circuit_recovery_timeout=resilience.circuit_recovery_timeout,
+            retry_max_attempts=resilience.retry_max_attempts,
+            retry_base_delay=resilience.retry_base_delay,
+            # Health
+            use_health_monitor=health.enabled,
+            health_config=health.config,
+            health_peers=health.peers,
+            # Core
+            use_anyio=config.use_anyio,
+            hop_limit=config.hop_limit,
+            # Logging
+            log_console_level=logging.console_level,
+            log_file_level=logging.file_level,
+            log_sample_rate=logging.sample_rate,
+            log_always_keep_errors=logging.always_keep_errors,
+            use_json_logging=logging.use_json_logging,
+        )
 
     def register_source(self, source: Source) -> None:
         """注册 source.
@@ -304,12 +475,16 @@ class _App:
     def install_command(self, cmd_type: type, handler: Any) -> None:
         """便捷 API, 注册 command handler.
 
-        调用示例::
+        调用示例(``YourCommand`` 是你继承 ``corepkg.contracts.commands.Command``
+        的真实命令类型; ``corepkg`` 自带的 ``CancelOrder`` / ``SwapOnCall`` 仅
+        作为 ``CommandBus`` 的骨架参考, 业务方通常在 ``features/`` 中定义自己的
+        命令类型)::
 
-            async def handle_cancel(cmd: CancelOrder) -> list[Intent]:
+            async def handle_cancel(cmd: YourCommand) -> list[Intent]:
                 return [send_text("cancelled", ...)]
 
-            app.install_command(CancelOrder, handle_cancel)
+
+            app.install_command(YourCommand, handle_cancel)
 
         .. note::
             建议在 ``App.start()`` 之前调用. 在 App 已运行时调用时,
@@ -583,7 +758,9 @@ class _App:
 
             # 4. 处理 RaiseCommand Intent → CommandBus → 产出额外 Intent
             intents, raised_intents = await self._process_raise_commands(
-                raw_intents, tid, env_id=env.id,
+                raw_intents,
+                tid,
+                env_id=env.id,
             )
             # 4b. 同步发布 CommandBus 派生 Intent 的 IntentRaised,
             #     保持 "每个被 fan-out 的 Intent 都先经过 IntentRaised" 的语义.
@@ -784,10 +961,10 @@ class _App:
         self._bg_tasks.add(task)
 
         def _safe_discard(t: asyncio.Task[Any]) -> None:
-            """task 完成后安全移除, 即使 done_callback 本身抛异常也不蔓延."""
+            """Task 完成后安全移除, 即使 done_callback 本身抛异常也不蔓延."""
             try:
                 self._bg_tasks.discard(t)
-            except Exception:  # ruff:ignore[blind-except] - 防御性清理,日志已足够
+            except Exception:
                 logger.debug("task cleanup discarded failed", exc_info=True)
 
         task.add_done_callback(_safe_discard)
@@ -854,4 +1031,12 @@ class _App:
 App = _App
 
 
-__all__ = ["App", "AppLifecycle"]
+__all__ = [
+    "App",
+    "AppConfig",
+    "AppLifecycle",
+    "HealthConfig",
+    "LoggingConfig",
+    "PillarsConfig",
+    "ResilienceConfig",
+]

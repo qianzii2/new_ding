@@ -51,6 +51,8 @@ fn corecore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // FlatBuffers 序列化
     m.add_function(wrap_pyfunction!(flatbuffers_serde::envelope_to_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(flatbuffers_serde::bytes_to_envelope, m)?)?;
+    m.add_function(wrap_pyfunction!(flatbuffers_serde::envelopes_to_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(flatbuffers_serde::bytes_to_envelopes, m)?)?;
 
     Ok(())
 }

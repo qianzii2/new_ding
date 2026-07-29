@@ -25,8 +25,10 @@ from corepkg.contracts.envelope import (
     replace,
 )
 from corepkg.contracts.intent import (
-    Intent,
+    AuditLogIntent,
     IntentKind,
+    RememberIntent,
+    SendTextIntent,
     audit_log,
     raise_command,
     remember,
@@ -109,17 +111,17 @@ class _TestIntentRoundtrip:
     def test_send_text_roundtrip() -> None:
         i = send_text("hi", target=Target(kind="bot", name="x"))
         raw = msgspec.json.encode(i)
-        i2 = msgspec.json.decode(raw, type=Intent)
+        i2 = msgspec.json.decode(raw, type=SendTextIntent)
         expect_equal(i2.kind, "send_text", 'i2.kind == "send_text"')
         expect_not_none(i2.target, "i2.target is not None")
         expect_equal(i2.target.name, "x", 'i2.target.name == "x"')
-        expect_equal(i2.payload["text"], "hi", 'i2.payload["text"] == "hi"')
+        expect_equal(i2.text, "hi", 'i2.text == "hi"')
 
     @staticmethod
     def test_audit_log_roundtrip() -> None:
         i = audit_log("order.cancel", order_id="O1", reason="user")
         raw = msgspec.json.encode(i)
-        i2 = msgspec.json.decode(raw, type=Intent)
+        i2 = msgspec.json.decode(raw, type=AuditLogIntent)
         expect_equal(i2.kind, "audit_log", 'i2.kind == "audit_log"')
         expect_equal(i2.payload["action"], "order.cancel", 'i2.payload["action"] == "order.cancel"')
         expect_equal(i2.payload["order_id"], "O1", 'i2.payload["order_id"] == "O1"')
@@ -128,7 +130,7 @@ class _TestIntentRoundtrip:
     def test_remember_roundtrip() -> None:
         i = remember("k", [1, 2, 3], ttl=60)
         raw = msgspec.json.encode(i)
-        i2 = msgspec.json.decode(raw, type=Intent)
+        i2 = msgspec.json.decode(raw, type=RememberIntent)
         expect_equal(i2.kind, "remember", 'i2.kind == "remember"')
         expect_equal(i2.payload["ttl"], 60, 'i2.payload["ttl"] == 60')
         expect_equal(i2.payload["value"], [1, 2, 3], 'i2.payload["value"] == [1, 2, 3]')
@@ -285,8 +287,9 @@ class _TestIntentLiteral(PR12):
     def test_invalid_kind_constructs_without_strict_check() -> None:
         # msgspec 默认不在构造期校验 Literal 字符串。
         # 这是已知限制:Literal 的保护由静态类型检查(pyright/mypy)提供。
-        i = Intent(kind="send_text")  # 合法
+        i = SendTextIntent(text="hello")  # 合法: 默认 kind="send_text"
         expect_equal(i.kind, "send_text", 'i.kind == "send_text"')
+        expect_equal(i.text, "hello", 'i.text == "hello"')
 
 
 TestDispatchTraceRoundtrip = _TestDispatchTraceRoundtrip

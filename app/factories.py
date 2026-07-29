@@ -16,18 +16,16 @@ from typing import TYPE_CHECKING
 
 # 延迟导入 features 模块, 允许 features 不存在时只影响 factories, 不阻塞 app 包本身
 if TYPE_CHECKING:
-    from features.order.repository import InMemoryOrderRepository
     from features.order.usecase import OrderUseCase
-    from features.schedule.repository import InMemoryScheduleRepository
     from features.schedule.usecase import ScheduleUseCase
 
 
 def _import_features_or_raise() -> None:
     """确认 features 模块可用, 否则抛出 ImportError 并提供清晰的错误信息."""
-    import features.order.repository  # noqa: F401
-    import features.order.usecase  # noqa: F401
-    import features.schedule.repository  # noqa: F401
-    import features.schedule.usecase  # noqa: F401
+    import features.order.repository  # ruff:ignore[unused-import]
+    import features.order.usecase  # ruff:ignore[unused-import]
+    import features.schedule.repository  # ruff:ignore[unused-import]
+    import features.schedule.usecase  # ruff:ignore[unused-import]
 
 
 # 模块加载时即验证, 避免运行时找不到才报错
@@ -44,7 +42,7 @@ except ImportError as e:
     del _import_features_or_raise  # 删除辅助函数, 避免污染模块命名空间
 
 
-def make_order_usecase() -> "OrderUseCase":
+def make_order_usecase() -> OrderUseCase:
     """默认内存实现. 生产用 DB repository 替换.
 
     Returns:
@@ -60,7 +58,7 @@ def make_order_usecase() -> "OrderUseCase":
     return OrderUseCase(InMemoryOrderRepository())
 
 
-def make_schedule_usecase() -> "ScheduleUseCase":
+def make_schedule_usecase() -> ScheduleUseCase:
     """默认内存实现. 生产用 DB repository 替换.
 
     Returns:

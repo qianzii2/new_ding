@@ -7,8 +7,16 @@ license = "Apache-2.0"
 description = "为 corepkg 提供的高性能 Rust 扩展"
 
 [features]
-default = ["flatbuffers"]
-flatbuffers = []
+# flatbuffers: 启用高性能二进制序列化（需要安装 flatc 编译器）
+#   macOS: brew install flatbuffers
+#   Linux: apt install flatbuffers
+#   Windows: https://github.com/google/flatbuffers/releases
+# 构建命令: cargo build --features flatbuffers
+default = []
+flatbuffers = ["dep:flatbuffers"]
+
+[build-dependencies]
+# build.rs 中查找 flatc 使用标准库，不引入额外依赖
 
 [lib]
 # 名称固定为 `corecore`，让 Python 适配层与构建产物一致。
@@ -16,13 +24,11 @@ name = "corecore"
 crate-type = ["cdylib"]
 
 [dependencies]
-# PyO3 的 `async` feature 在 0.21 之后被移除；PyO3 0.22 已把异步支持拆分到
-# pyo3-async-runtimes crate。引用 pyo3 时只启用 Python 模块特性即可。
+# PyO3 0.22: 异步支持已拆分到 pyo3-async-runtimes。
 pyo3 = { version = "0.22", default-features = false, features = ["extension-module", "macros", "multiple-pymethods"] }
-# 与 pyo3 主版本对齐的 tokio 桥；attributes 让我们可以写出 async fn。
 pyo3-async-runtimes = { version = "0.22", features = ["tokio-runtime"] }
 
-# 异步运行时（仅作为依赖；运行时实际由 Python event loop 提供）。
+# 异步运行时
 tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "time", "macros"] }
 
 # 并发原语
@@ -33,39 +39,37 @@ dashmap = "5"
 lru = "0.12"
 ahash = "0.8"
 
-# 正则（高度优化版）
+# 正则
 regex = "1"
 
 # 序列化
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# FlatBuffers 高性能序列化
-flatbuffers = { version = "0.25", optional = true }
+# FlatBuffers (CalVer: 25.12.19)
+flatbuffers = { version = "25.12.19", optional = true }
 
-# 多模式字符串匹配（用于关键词规则优化）
+# 多模式匹配
 aho-corasick = "1"
 
 # 错误处理
 thiserror = "1"
 anyhow = "1"
 
-# 时间处理 - 当前依赖仅用于获取 Unix 时间戳；保持原状。
+# 时间处理
 time = { version = "0.3", features = ["macros"] }
 
-# UUID v4 用于生成稳定且不可预测的 envelope id。
+# UUID v4
 uuid = { version = "1", default-features = false, features = ["v4"] }
 
 [profile.release]
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-# PyO3 会把 `panic!` 翻译为 Python 异常；保持 unwind。
 panic = "unwind"
 strip = true
 overflow-checks = false
 
-# 针对 PyO3 扩展模块的额外优化
 [profile.dev]
 opt-level = 0
 

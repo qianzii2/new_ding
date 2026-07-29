@@ -108,5 +108,5 @@ from corepkg.orchestration import (
 
 # SagaStore 实现（如需要持久化）
 from corepkg.orchestration import SagaStore
-from adapters.workflows import MemorySagaStore, SqliteSagaStore
+from adapters.workflows import MemorySagaStore, DuckDbSagaStore
 ```

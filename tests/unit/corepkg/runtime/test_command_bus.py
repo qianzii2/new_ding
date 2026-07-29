@@ -17,7 +17,7 @@ from corepkg.contracts.commands import (
     SwapOnCall,
 )
 from corepkg.contracts.envelope import Envelope
-from corepkg.contracts.intent import Intent, audit_log, raise_command, send_text
+from corepkg.contracts.intent import audit_log, raise_command, send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.runtime.handler import handler as _handler
 from tests.unit.corepkg.asserts import expect_equal, expect_in, expect_is, expect_true
@@ -75,7 +75,7 @@ class _TestCommandBusBasics:
         intents = await bus.dispatch(CancelOrder(order_id="O1"))
         expect_equal(len(intents), 1, "len(intents) == 1")
         expect_equal(intents[0].kind, "send_text", 'intents[0].kind == "send_text"')
-        expect_in("O1", intents[0].payload["text"], '"O1" in intents[0].payload["text"]')
+        expect_in("O1", intents[0].text, '"O1" in intents[0].text')
 
     @pytest.mark.asyncio
     @staticmethod

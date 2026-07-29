@@ -61,6 +61,7 @@ breaker = create_breaker(
 ```python
 import asyncio
 
+
 async def make_request():
     # 检查是否可以继续（返回 (bool, str) 元组）
     can_proceed, state = await breaker.can_proceed()
@@ -75,6 +76,7 @@ async def make_request():
     except Exception as e:
         await breaker.record_failure()
         raise
+
 
 # 获取状态（返回 PyCircuitState 对象，包含 state/failure_count/success_count/last_failure_elapsed）
 state = await breaker.get_state()

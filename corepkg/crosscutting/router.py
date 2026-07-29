@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Agentic Router hook.
+"""智能路由钩子。
 
 只搭 Protocol + 默认 regex 实现. 不实装 LLM (原 LLMRouterStub 已删除,
 如需接入 LLM, 直接实现 IntentClassifier Protocol 即可).

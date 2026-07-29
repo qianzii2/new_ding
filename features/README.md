@@ -174,7 +174,7 @@ async def new_create_handler(
 ```yaml
 # configs/app.yaml
 app:
-  handler_modules:
+  handlers:
     - features.new_feature.handlers.cmd_a
   deps:
     - name: new_uc
@@ -345,14 +345,3 @@ app.register_source(source)
 source.enqueue(test_envelope)  # 不是 emit，是 enqueue
 ```
 
----
-
-## 与旧目录的映射
-
-| 旧路径 | 新路径 |
-| --- | --- |
-| `domain.model.Order` | `features.order.model.Order` |
-| `application.factories.make_order_usecase` | `app.factories.make_order_usecase` |
-| `application.OrderUseCase` | `features.order.usecase.OrderUseCase` |
-| `handlers.urgent` | `features.schedule.handlers.urgent.urgent` |
-| `handlers.order_query` | `features.order.handlers.query.order_query` |

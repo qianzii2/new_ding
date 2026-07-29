@@ -61,7 +61,6 @@ class Step:
     topic: SemanticTopic | None
     run: RunFn
     compensate: CompensateFn
-    saga_id: str = ""
     status: StepStatus = StepStatus.PENDING
     result: Any = None
     error: str | None = None

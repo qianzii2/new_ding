@@ -1,17 +1,5 @@
 //! 异步熔断器 — 基于 tokio 的状态机。
 //!
-//! ## 关键修复点
-//! 1. **`get_state` 报的是“当前时间”而非上次失败时间** — 原来转换时直接读取
-//!    `SystemTime::now()`，错误的语义。本次改为记录 `Instant`，并把上次失败
-//!    时间作为 elapsed 秒数返回。
-//! 2. **Half-open 探测无限放行**：之前只要进入 HALF_OPEN 就不限流，本次引入
-//!    `half_open_limit`，并行探针超额时返回 (false, "TOO_MANY_PROBES")。
-//! 3. **`get_or_create` 先读后写**：竞态下可能短暂产生多个 breaker。本次改用
-//!    `tokio::sync::Mutex` 在写入端一次性获取与检查。
-//! 4. **`stat` 仍然用 `unused _i` 闭包把 Instant 解释成 SystemTime**：已
-//!    删除这层绕路，直接记录 elapsed。
-//!
-//! 状态机与 Python `_CircuitBreaker` 保持完全一致，避免上下游混用时出岔。
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -411,7 +399,7 @@ impl PyCircuitBreakerRegistry {
 }
 
 #[pyclass(module = "corecore", name = "CircuitOpenError")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct PyCircuitOpenError {
     #[pyo3(get)]
     pub breaker_name: String,
@@ -419,12 +407,22 @@ pub struct PyCircuitOpenError {
     pub message: String,
 }
 
+#[pymethods]
 impl PyCircuitOpenError {
-    pub fn new(name: &str) -> Self {
+    #[new]
+    fn py_new(breaker_name: String, message: String) -> Self {
         Self {
-            breaker_name: name.to_string(),
-            message: format!("熔断器 '{name}' 当前处于 OPEN 状态"),
+            breaker_name,
+            message,
         }
+    }
+
+    fn __str__(&self) -> String {
+        format!("CircuitOpenError: {}", self.message)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("CircuitOpenError(breaker_name={}, message={})", self.breaker_name, self.message)
     }
 }
 

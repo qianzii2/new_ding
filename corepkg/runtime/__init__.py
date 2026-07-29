@@ -9,7 +9,7 @@ import 时通过 ``from corepkg.crosscutting import Container`` 显式声明.
 
 from typing import Any
 
-from corepkg.runtime.event import EventBus
+from corepkg.runtime.event import EventBus, Subscription
 from corepkg.runtime.events import (
     HandlerFailed,
     IntentRaised,
@@ -51,10 +51,9 @@ from corepkg.runtime.sender import (
     DEFAULT_RETRY_CONFIG,
     CircuitBreaker,
     CircuitBreakerConfig,
-    # resilience
+    # 弹性（容错）
     CircuitBreakerRegistry,
     CircuitOpenError,
-    CircuitState,
     NotSupportedForErpError,
     RetryConfig,
     Sender,
@@ -86,7 +85,7 @@ def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载兼容旧�
         from corepkg.runtime import peer as _peer  # ruff:ignore[import-outside-top-level]
 
         return getattr(_peer, name)
-    msg = f"module {__name__!r} has no attribute {name!r}"
+    msg = f"模块 {__name__!r} 没有属性 {name!r}"
     raise AttributeError(msg)
 
 
@@ -96,10 +95,9 @@ __all__ = [
     "Cache",
     "CircuitBreaker",
     "CircuitBreakerConfig",
-    # resilience
+    # 弹性（容错）
     "CircuitBreakerRegistry",
     "CircuitOpenError",
-    "CircuitState",
     "CrawlerClient",
     "DispatchFn",
     "EventBus",
@@ -122,7 +120,7 @@ __all__ = [
     "PeerHealthConfig",
     "PeerHealthStatus",
     "PeerRestarted",
-    # health monitor
+    # 健康监控
     "PhiAccrualMonitor",
     "ReconnectFSM",
     "RetryConfig",
@@ -132,6 +130,7 @@ __all__ = [
     "Storage",
     "StubSink",
     "StubSource",
+    "Subscription",
     "TraceContext",
     "apply_intents",
     "call_handler",

@@ -17,10 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    pass
+from typing import Any
 
 _CUE_AVAILABLE = True
 try:
@@ -34,7 +31,9 @@ class CueLoadError(Exception):
 
     def __init__(self, errors: list[str]) -> None:
         self.errors = errors
-        super().__init__(f"CUE 验证失败 ({len(errors)} 个错误):\n" + "\n".join(f"  - {e}" for e in errors))
+        super().__init__(
+            f"CUE 验证失败 ({len(errors)} 个错误):\n" + "\n".join(f"  - {e}" for e in errors)
+        )
 
 
 @dataclass

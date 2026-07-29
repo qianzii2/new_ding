@@ -12,7 +12,7 @@ from app._msgspec_serializer import (
     _make_enc_hook,
 )
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
-from corepkg.contracts.intent import Intent, send_text
+from corepkg.contracts.intent import send_text
 from tests.unit.app.asserts import expect_equal, expect_in, expect_true
 
 
@@ -71,7 +71,9 @@ def test_dump_propagates_unsupported_type_error() -> None:
     class Unknown:
         pass
 
-    bad_intent = Intent(kind="send_text", payload={"bad": Unknown()})
+    from corepkg.contracts.intent import AuditLogIntent
+
+    bad_intent = AuditLogIntent(payload={"bad": Unknown()})
     with pytest.raises(NotImplementedError):
         _dump([bad_intent])
 
@@ -101,15 +103,20 @@ def test_make_enc_hook_returns_isolated_instance() -> None:
 
 
 def test_enc_hook_circular_reference_via_enc_hook_call() -> None:
-    """通过 ``EncHook`` 实例显式制造环: 第一个对象把自己塞进 seen 后再调一次。
+    """通过 ``EncHook`` 实例显式制造环: 第一次调用把对象加入栈, 第二次再遇到触发 ``RecursionError``。
 
     之前的全局计数器实现里这种用例会受其他测试干扰; 现在 per-call 实例
     应当独立抛出 RecursionError.
     """
     hook = EncHook()
-    hook._seen_ids.add(id(send_text("any")))  # 预占用
+    obj = send_text("any")
+    # 第一次进入 EncHook, 会把 obj 加入 _seen_ids; 返回基础类型后自动清理.
+    first = hook(obj)
+    expect_true(isinstance(first, dict), "第一次调用应返回 dict")
+    # 现在再次占用 _seen_ids 并强制 hook 再处理同一对象, 此时 seen 不为空且 id 命中, 触发 RecursionError.
+    hook._seen_ids.add(id(obj))
     with pytest.raises(RecursionError):
-        hook(send_text("any"))
+        hook(obj)
 
 
 def test_dump_nested_intents_isolated_per_call() -> None:
@@ -118,8 +125,8 @@ def test_dump_nested_intents_isolated_per_call() -> None:
     旧实现把 _depth_counter 当模块全局, 第二次 ``_dump`` 会复用第一次的
     ``seen`` 状态, 导致深度被算成两次之和。per-call 栈应当各自 0 起步。
     """
-    payloads: list[list[Intent]] = [[send_text("a"), send_text("b")], [send_text("c")]]
+    payloads = [[send_text("a"), send_text("b")], [send_text("c")]]
     first = _dump(payloads[0])
     second = _dump(payloads[1])
-    expect_equal(first[0]["payload"]["text"], "a", 'first[0]["payload"]["text"] == "a"')
-    expect_equal(second[0]["payload"]["text"], "c", 'second[0]["payload"]["text"] == "c"')
+    expect_equal(first[0]["text"], "a", 'first[0]["text"] == "a"')
+    expect_equal(second[0]["text"], "c", 'second[0]["text"] == "c"')

@@ -1,361 +1,275 @@
 """
 Corecore 性能基准测试
 
-用于测量和跟踪核心模块的性能改进。
-运行: python -m pytest corecore/benchmarks/benchmark.py -v --benchmark-min=100
+运行: python -m corecore.benchmarks.benchmark
 """
 
+from __future__ import annotations
+
+import gc
 import time
-import asyncio
-from typing import List, Tuple
-from statistics import mean, stdev
+from dataclasses import dataclass
+
+import pytest
 
 
-def benchmark(name: str, func, iterations: int = 1000, warmup: int = 100) -> dict:
-    """运行基准测试并返回统计结果"""
-    # 预热
+@dataclass
+class BenchmarkResult:
+    """基准测试结果"""
+    name: str
+    mean_us: float
+    ops_per_sec: float
+    improvement_pct: float | None = None
+
+
+def run_benchmark(name: str, func, iterations: int = 5, warmup: int = 2) -> BenchmarkResult:
+    """运行基准测试并返回结果"""
+    # Warmup
     for _ in range(warmup):
         func()
 
-    # 实际测量
+    gc.collect()
+    gc.disable()
     times = []
     for _ in range(iterations):
-        start = time.perf_counter()
+        start = time.perf_counter_ns()
         func()
-        elapsed = (time.perf_counter() - start) * 1000  # ms
-        times.append(elapsed)
+        end = time.perf_counter_ns()
+        times.append(end - start)
+    gc.enable()
 
-    return {
-        "name": name,
-        "iterations": iterations,
-        "mean_ms": round(mean(times), 4),
-        "min_ms": round(min(times), 4),
-        "max_ms": round(max(times), 4),
-        "stdev_ms": round(stdev(times), 4) if len(times) > 1 else 0,
-        "ops_per_sec": round(iterations / (sum(times) / 1000)),
-    }
+    avg_ns = sum(times) / len(times)
+    avg_us = avg_ns / 1000
+    ops_per_sec = 1_000_000_000 / avg_ns
 
-
-def print_benchmark_result(result: dict):
-    """格式化打印基准结果"""
-    print(f"\n{'='*60}")
-    print(f"Benchmark: {result['name']}")
-    print(f"{'='*60}")
-    print(f"  Iterations:    {result['iterations']}")
-    print(f"  Mean:          {result['mean_ms']:.4f} ms")
-    print(f"  Min:           {result['min_ms']:.4f} ms")
-    print(f"  Max:           {result['max_ms']:.4f} ms")
-    print(f"  StdDev:        {result['stdev_ms']:.4f} ms")
-    print(f"  Ops/sec:       {result['ops_per_sec']:,}")
-    return result["mean_ms"]
-
-
-def benchmark_rule_engine():
-    """RuleEngine 基准测试"""
-    from corecore import RuleEngine
-
-    engine = RuleEngine(cache_capacity=10000)
-    engine.add_keyword_rule(["订单", "取消", "查询", "退款"], case_sensitive=False)
-    engine.add_keyword_rule(["紧急", "重要", "优先"], case_sensitive=False)
-    engine.add_regex_rule(r"order-\d{6,}")
-    engine.add_regex_rule(r"refund-\d+")
-    engine.add_type_rule("dingtalk.*")
-    engine.add_type_rule("erp.**")
-    engine.add_msg_kind_rule(["text", "image"])
-
-    # 预填充缓存
-    test_texts = [
-        "我想取消订单",
-        "查询订单状态",
-        "order-123456",
-        "紧急退款申请",
-        "你好世界",
-    ]
-    for t in test_texts:
-        engine.match_text(t)
-
-    def run():
-        for text in test_texts:
-            engine.match_text(text)
-
-    return run
-
-
-def benchmark_rule_engine_batch():
-    """RuleEngine 批量匹配基准测试"""
-    from corecore import RuleEngine
-
-    engine = RuleEngine(cache_capacity=50000)
-    engine.add_keyword_rule(["订单", "取消", "查询", "退款"], case_sensitive=False)
-    engine.add_keyword_rule(["紧急", "重要", "优先"], case_sensitive=False)
-    engine.add_regex_rule(r"order-\d{6,}")
-    engine.add_regex_rule(r"refund-\d+")
-    engine.add_type_rule("dingtalk.*")
-    engine.add_type_rule("erp.**")
-    engine.add_msg_kind_rule(["text", "image"])
-
-    # 生成大量测试数据
-    texts = [f"测试消息{i}取消订单{i}" for i in range(1000)]
-    types = ["dingtalk.message"] * 1000
-
-    def run():
-        engine.match_batch(texts, types)
-
-    return run
-
-
-def benchmark_idempotency():
-    """IdempotencyStore 基准测试"""
-    from corecore import IdempotencyStore
-
-    store = IdempotencyStore(max_size=10000, ttl_seconds=3600)
-
-    def run():
-        for i in range(100):
-            key = f"bench-key-{i % 500}"
-            result = store.claim(key)
-            if result.claimed:
-                store.complete(key, result.generation)
-
-    return run
-
-
-def benchmark_idempotency_batch():
-    """IdempotencyStore 批量操作基准测试"""
-    from corecore import IdempotencyStore
-
-    store = IdempotencyStore(max_size=50000, ttl_seconds=3600)
-
-    keys = [f"batch-key-{i}" for i in range(1000)]
-
-    def run():
-        results = store.claim_batch(keys)
-        for key, claimed, gen in results:
-            if claimed:
-                store.complete(key, gen)
-
-    return run
-
-
-def benchmark_rate_limiter():
-    """RateLimiter 基准测试"""
-    from corecore import RateLimiter
-
-    limiter = RateLimiter(max_per_window=1000, window_seconds=60.0)
-
-    def run():
-        for i in range(100):
-            limiter.check("dingtalk", f"user{i % 50}")
-
-    return run
-
-
-def benchmark_rate_limiter_batch():
-    """RateLimiter 批量检查基准测试"""
-    from corecore import RateLimiter
-
-    limiter = RateLimiter(max_per_window=10000, window_seconds=60.0)
-
-    requests = [(f"dingtalk", f"user{i}") for i in range(1000)]
-
-    def run():
-        limiter.check_batch(requests)
-
-    return run
-
-
-def benchmark_token_bucket():
-    """TokenBucketRateLimiter 基准测试"""
-    from corecore import TokenBucketRateLimiter
-
-    limiter = TokenBucketRateLimiter(rate=1000.0, capacity=10000)
-
-    def run():
-        for i in range(100):
-            limiter.check("dingtalk", f"user{i % 50}")
-
-    return run
-
-
-def benchmark_token_bucket_batch():
-    """TokenBucketRateLimiter 批量检查基准测试"""
-    from corecore import TokenBucketRateLimiter
-
-    limiter = TokenBucketRateLimiter(rate=1000.0, capacity=10000)
-
-    requests = [(f"dingtalk", f"user{i}") for i in range(1000)]
-
-    def run():
-        limiter.check_batch(requests)
-
-    return run
-
-
-async def benchmark_circuit_breaker_async():
-    """CircuitBreaker 异步基准测试（需用 asyncio 运行）"""
-    from corecore import CircuitBreaker
-
-    cb = CircuitBreaker(
-        name="bench",
-        failure_threshold=5,
-        success_threshold=2,
-        recovery_timeout_secs=30.0,
+    return BenchmarkResult(
+        name=name,
+        mean_us=avg_us,
+        ops_per_sec=ops_per_sec
     )
 
-    async def run_async():
-        for _ in range(100):
-            await cb.record_success()
 
-    return run_async
+class TestRuleEngineBenchmark:
+    """RuleEngine 性能基准"""
 
+    def test_match_text_simple(self):
+        """测试 match_text 性能"""
+        from corecore import RuleEngine
 
-async def run_circuit_breaker_benchmark():
-    """运行 CircuitBreaker 异步基准测试"""
-    import asyncio
-    import time
-    from statistics import mean
+        engine = RuleEngine(cache_capacity=10000)
+        engine.add_keyword_rule(["订单", "取消", "查询", "价格", "优惠"], case_sensitive=False)
+        engine.add_regex_rule(r"order-\d{6,}")
+        engine.add_regex_rule(r"order-\d{10,}")
+        engine.add_type_rule("dingtalk.*")
+        engine.add_type_rule("erp.**")
+        engine.add_msg_kind_rule(["text", "image"])
 
-    cb = CircuitBreaker(
-        name="bench",
-        failure_threshold=5,
-        success_threshold=2,
-        recovery_timeout_secs=30.0,
-    )
+        texts = ["我要取消订单123456"] * 1000
+        types = ["dingtalk.message"] * 1000
+        msg_kinds = [["text"]] * 1000
 
-    iterations = 100
-    warmup = 10
-    times = []
+        def run_match():
+            for _ in range(10):
+                engine.match_batch(texts, types, msg_kinds)
 
-    # 预热
-    for _ in range(warmup):
-        await cb.record_success()
+        result = run_benchmark("RuleEngine.match_batch (1000x10)", run_match)
+        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        return result
 
-    # 实际测量
-    for _ in range(iterations):
-        start = time.perf_counter()
-        await cb.record_success()
-        elapsed = (time.perf_counter() - start) * 1000
-        times.append(elapsed)
+    def test_cache_hit_performance(self):
+        """测试缓存命中性能"""
+        from corecore import RuleEngine
 
-    return {
-        "name": "CircuitBreaker 异步操作",
-        "iterations": iterations,
-        "mean_ms": round(mean(times), 4),
-        "min_ms": round(min(times), 4),
-        "max_ms": round(max(times), 4),
-    }
+        engine = RuleEngine(cache_capacity=10000)
+        engine.add_keyword_rule(["测试"], case_sensitive=False)
 
+        texts = ["这是测试文本"] * 100
+        types = ["type"] * 100
+        msg_kinds = [["text"]] * 100
 
-def run_async_benchmarks():
-    """运行所有异步基准测试"""
-    import asyncio
-    import time
-    from statistics import mean, stdev
+        # 预热缓存
+        engine.match_batch(texts[:10], types[:10], msg_kinds[:10])
 
-    print("\n[CircuitBreaker 异步测试]")
-    result = asyncio.run(run_circuit_breaker_benchmark())
-    print(f"  Mean:          {result['mean_ms']:.4f} ms")
-    print(f"  Min:           {result['min_ms']:.4f} ms")
-    print(f"  Max:           {result['max_ms']:.4f} ms")
-    return result
+        def run_cached():
+            engine.match_batch(texts, types, msg_kinds)
+
+        result = run_benchmark("RuleEngine (cached 100 msgs)", run_cached)
+        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        return result
 
 
-def benchmark_envelope():
-    """Envelope 序列化基准测试"""
-    from corecore import Envelope
+class TestIdempotencyBenchmark:
+    """IdempotencyStore 性能基准"""
 
-    env = Envelope(
-        id="bench-id",
-        type_="dingtalk.message",
-        source_kind="dingtalk",
-        source_name="bot1",
-        msg_kind="text",
-        text="这是一条测试消息，包含中文内容用于性能测试",
-    )
+    def test_claim_batch(self):
+        """测试批量 claim 性能"""
+        from corecore import IdempotencyStore
 
-    def run():
-        json_str = env.to_json()
-        Envelope.from_json(json_str)
+        def run_claim():
+            store = IdempotencyStore(max_size=100000, ttl_seconds=3600)
+            keys = [f"batch_key_{i}" for i in range(1000)]
+            store.claim_batch(keys)
 
-    return run
+        result = run_benchmark("IdempotencyStore.claim_batch (1000)", run_claim)
+        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        return result
+
+    def test_complete_batch(self):
+        """测试批量 complete 性能"""
+        from corecore import IdempotencyStore
+
+        def run_complete():
+            store = IdempotencyStore(max_size=100000, ttl_seconds=3600)
+            results = store.claim_batch([f"complete_key_{i}" for i in range(1000)])
+            pairs = [(key, gen) for key, claimed, gen in results if claimed]
+            store.complete_batch(pairs)
+
+        result = run_benchmark("IdempotencyStore.complete_batch (1000)", run_complete)
+        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        return result
+
+
+class TestRateLimiterBenchmark:
+    """RateLimiter 性能基准"""
+
+    def test_check_batch(self):
+        """测试批量 check 性能"""
+        from corecore import SlidingWindowRateLimiter
+
+        def run_check():
+            limiter = SlidingWindowRateLimiter(max_per_window=10000, window_seconds=60.0)
+            requests = [("dingtalk", f"user{i % 1000}") for i in range(1000)]
+            for _ in range(10):
+                limiter.check_batch(requests)
+
+        result = run_benchmark("SlidingWindowRateLimiter.check_batch (1000x10)", run_check)
+        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        return result
+
+
+class TestEnvelopeBenchmark:
+    """Envelope 性能基准"""
+
+    def test_to_json(self):
+        """测试序列化性能"""
+        from corecore import Envelope
+
+        env = Envelope(
+            id="test_id",
+            type_="dingtalk.message",
+            source_kind="dingtalk",
+            source_name="bot",
+            msg_kind="text",
+            text="测试消息内容" * 10,
+        )
+
+        def run_to_json():
+            for _ in range(10000):
+                env.to_json()
+
+        result = run_benchmark("Envelope.to_json (10000)", run_to_json)
+        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        return result
+
+    def test_from_json(self):
+        """测试反序列化性能"""
+        from corecore import Envelope
+
+        json_str = '{"id":"test_id","type":"dingtalk.message","source_kind":"dingtalk","source_name":"bot","msg_kind":"text","text":"测试消息"}'
+
+        def run_from_json():
+            for _ in range(10000):
+                Envelope.from_json(json_str)
+
+        result = run_benchmark("Envelope.from_json (10000)", run_from_json)
+        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        return result
+
+
+class TestIntegrationBenchmark:
+    """集成场景基准测试"""
+
+    def test_message_processing_pipeline(self):
+        """模拟消息处理管道性能"""
+        from corecore import RuleEngine, IdempotencyStore, SlidingWindowRateLimiter
+
+        def run_pipeline():
+            engine = RuleEngine(cache_capacity=10000)
+            engine.add_keyword_rule(["订单", "取消"], case_sensitive=False)
+            engine.add_regex_rule(r"order-\d{6,}")
+            engine.add_msg_kind_rule(["text"])
+
+            store = IdempotencyStore(max_size=100000, ttl_seconds=3600)
+            limiter = SlidingWindowRateLimiter(max_per_window=1000, window_seconds=60.0)
+
+            texts = [f"我要取消订单order-{i:06d}" for i in range(100)]
+            types = ["dingtalk.message"] * 100
+            msg_kinds = [["text"]] * 100
+
+            for i in range(100):
+                limiter.check("dingtalk", f"user_{i % 50}")
+                result = store.claim(f"msg_{i}")
+                if result.claimed:
+                    matches = engine.match_batch([texts[i]], [types[i]], [msg_kinds[i]])
+                    if matches and matches[0]:
+                        store.complete(f"msg_{i}", result.generation)
+
+        result = run_benchmark("Message pipeline (100 msgs)", run_pipeline)
+        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} runs/s)")
+        return result
 
 
 def run_all_benchmarks():
     """运行所有基准测试"""
-    print("\n" + "=" * 60)
+    print("=" * 70)
     print("Corecore 性能基准测试")
-    print("=" * 60)
+    print("=" * 70)
 
-    results = {}
+    results = []
 
-    # RuleEngine 测试
-    print("\n[1/8] RuleEngine 单次匹配...")
-    results["rule_engine_single"] = print_benchmark_result(
-        benchmark("RuleEngine 单次匹配", benchmark_rule_engine())
-    )
+    # RuleEngine
+    print("\n\nRuleEngine 基准测试")
+    print("-" * 70)
+    t = TestRuleEngineBenchmark()
+    results.append(("RuleEngine.match", t.test_match_text_simple()))
+    results.append(("RuleEngine.cache", t.test_cache_hit_performance()))
 
-    print("\n[2/8] RuleEngine 批量匹配 (1000条)...")
-    results["rule_engine_batch"] = print_benchmark_result(
-        benchmark("RuleEngine 批量匹配", benchmark_rule_engine_batch(), iterations=100)
-    )
+    # Idempotency
+    print("\n\nIdempotencyStore 基准测试")
+    print("-" * 70)
+    t = TestIdempotencyBenchmark()
+    results.append(("Idempotency.claim_batch", t.test_claim_batch()))
+    results.append(("Idempotency.complete_batch", t.test_complete_batch()))
 
-    # Idempotency 测试
-    print("\n[3/8] IdempotencyStore 操作...")
-    results["idempotency_ops"] = print_benchmark_result(
-        benchmark("IdempotencyStore 操作", benchmark_idempotency())
-    )
+    # RateLimiter
+    print("\n\nSlidingWindowRateLimiter 基准测试")
+    print("-" * 70)
+    t = TestRateLimiterBenchmark()
+    results.append(("RateLimiter.check_batch", t.test_check_batch()))
 
-    print("\n[4/8] IdempotencyStore 批量 (1000条)...")
-    results["idempotency_batch"] = print_benchmark_result(
-        benchmark("IdempotencyStore 批量", benchmark_idempotency_batch(), iterations=50)
-    )
+    # Envelope
+    print("\n\nEnvelope 基准测试")
+    print("-" * 70)
+    t = TestEnvelopeBenchmark()
+    results.append(("Envelope.to_json", t.test_to_json()))
+    results.append(("Envelope.from_json", t.test_from_json()))
 
-    # RateLimiter vs TokenBucket 对比测试
-    print("\n[5/7] SlidingWindow RateLimiter 检查...")
-    results["rate_limiter_check"] = print_benchmark_result(
-        benchmark("SlidingWindow RateLimiter 检查", benchmark_rate_limiter())
-    )
+    # Integration
+    print("\n\n集成场景基准测试")
+    print("-" * 70)
+    t = TestIntegrationBenchmark()
+    results.append(("Pipeline.100msgs", t.test_message_processing_pipeline()))
 
-    print("\n[6/7] TokenBucket RateLimiter 检查...")
-    results["token_bucket_check"] = print_benchmark_result(
-        benchmark("TokenBucket RateLimiter 检查", benchmark_token_bucket())
-    )
-
-    print("\n[7/7] SlidingWindow 批量检查 (1000条)...")
-    results["rate_limiter_batch"] = print_benchmark_result(
-        benchmark("SlidingWindow 批量检查", benchmark_rate_limiter_batch(), iterations=50)
-    )
-
-    print("\n[8/8] TokenBucket 批量检查 (1000条)...")
-    results["token_bucket_batch"] = print_benchmark_result(
-        benchmark("TokenBucket 批量检查", benchmark_token_bucket_batch(), iterations=50)
-    )
-
-    # Envelope 测试
-    print("\n[9/9] Envelope 序列化...")
-    results["envelope_serialize"] = print_benchmark_result(
-        benchmark("Envelope 序列化", benchmark_envelope(), iterations=5000)
-    )
-
-    # 总结
-    print("\n" + "=" * 60)
-    print("基准测试总结")
-    print("=" * 60)
-    for name, ms in results.items():
-        print(f"  {name:35s}: {ms:.4f} ms/iter")
-
-    # TokenBucket vs SlidingWindow 对比
-    if "rate_limiter_check" in results and "token_bucket_check" in results:
-        sw = results["rate_limiter_check"]
-        tb = results["token_bucket_check"]
-        ratio = sw / tb if tb > 0 else 0
-        print(f"\n  TokenBucket vs SlidingWindow (单次): {ratio:.2f}x {'快' if ratio > 1 else '慢'}")
-
-    return results
+    # 摘要
+    print("\n\n" + "=" * 70)
+    print("基准测试结果摘要")
+    print("=" * 70)
+    print(f"{'名称':<30} {'平均(µs)':<12} {'Ops/sec':<15}")
+    print("-" * 70)
+    for name, result in sorted(results, key=lambda x: x[1].mean_us):
+        print(f"{name:<30} {result.mean_us:>10.2f} µs  {result.ops_per_sec:>12.0f}")
+    print("=" * 70)
 
 
 if __name__ == "__main__":
-    results = run_all_benchmarks()
-    # 运行异步基准测试
-    async_result = run_async_benchmarks()
-    print("\n基准测试完成!")
+    run_all_benchmarks()

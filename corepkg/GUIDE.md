@@ -37,8 +37,8 @@ flowchart LR
 
 | 概念               | 文件位置                        | 作用                                   |
 | ---------------- | --------------------------- | ------------------------------------ |
-| **Envelope**     | `contracts/envelope.py`     | 统一消息包装（type/text/source/sender_id）   |
-| **Envelope.fbs** | `contracts/envelope.fbs`    | FlatBuffers schema（与 Rust corecore 对齐） |
+| **Envelope**     | `contracts/envelope.py` | 统一消息包装（type/text/source/sender_id） |
+| **Envelope (Rust)** | `corecore/src/envelope.rs` | FlatBuffers schema（与 corecore 对齐） |
 | **Rule**         | `contracts/rule.py`         | 匹配规则（6种基础 + 2种组合）                    |
 | **Intent**       | `contracts/intent.py`       | 意图声明（SendText/SendImage/调用 Workflow） |
 | **Handler**      | `runtime/handler.py`        | `@handler` 装饰的业务处理函数                 |
@@ -60,7 +60,7 @@ flowchart LR
 corepkg/
 ├── contracts/          # 数据结构定义（不变契约）
 │   ├── envelope.py     # Envelope / SourceRef / Target / MsgKind
-│   ├── envelope.fbs    # FlatBuffers schema（与 Rust corecore 对齐）
+│   ├── envelope_corecore.py # Envelope 适配层（Rust 后端 + Python 回退）
 │   ├── rule.py         # 6种规则 + AllRule/AnyRule 组合
 │   ├── prolog_rule.py  # PrologRule（Prolog 知识规则）
 │   ├── prolog_adapter.py # PrologEngine（SWI-Prolog 推理引擎，可选）
@@ -142,6 +142,7 @@ engine.load("business.pl")  # 相对于 corepkg/rules/
 
 # 创建 Prolog 规则
 prolog_rule = PrologRule(engine, rule_id="matches(X)", query="intent:order")
+
 
 # 在 Handler 中使用
 @handler(rules=[prolog_rule])
@@ -341,6 +342,45 @@ class MyGuard:
 
 container.install(guard=MyGuard())
 ```
+
+### 7.3 使用 PillarContext 自动注入
+
+如果 Pillar 需要访问 Container 的核心依赖 (`bus`, `peers`, `deps`, `trace`)，
+可以实现 `AutoInjectable` 协议。Container.install() 会自动注入上下文:
+
+```python
+from corepkg.crosscutting.pillar import AuditPillar, PillarContext, AutoInjectable
+
+
+class MyAuditLogger(AuditPillar, AutoInjectable):
+    """支持自动注入的审计日志."""
+
+    def inject_context(self, ctx: PillarContext) -> None:
+        """Container.install() 会自动调用此方法注入上下文."""
+        self.bus = ctx.bus
+        self.peers = ctx.peers
+        self._env = ctx.deps.get("env", "production")
+
+    def register(self, bus) -> None:
+        """订阅事件, 此时 self.bus 已通过 inject_context 注入."""
+        self.bus.subscribe(IntentRaised, self._on_intent)
+        self.bus.subscribe(HandlerFailed, self._on_failure)
+
+    def _on_intent(self, event):
+        ...
+
+    def _on_failure(self, event):
+        ...
+
+
+# 使用
+container.install(audit=MyAuditLogger())  # 自动注入 + 注册
+```
+
+注意:
+- `inject_context` 在 `register` 之前调用, 此时 `bus` 已在 Container 中
+- 不实现 `AutoInjectable` 的 Pillar 仍可正常工作, 只是需要手动传入依赖
+- AuditPillar 的 `register(bus)` 仍会被调用, 但 `self.bus` 已通过注入可用
 
 ---
 
@@ -641,37 +681,31 @@ cue eval -c -d AppConfig configs/schema/app.cue
 
 ```yaml
 app:
-  handler_modules:
+  handlers:
     - features.order.handlers
     - features.help.handlers
 
   pillars:
-    trace:
+    topic_router:
       enabled: true
-      root: logs/traces
-    guard:
-      enabled: true
-      rate_limit:
-        max_per_minute: 60
-        max_per_hour: 1000
-    audit:
-      enabled: true
-      path: logs/audit
-
-  health:
+    rate_limit:
+      max_per_minute: 60
+    serialization:
+      storage_format: json
+  health_monitor:
     enabled: true
-    port: 8080
+    self_node_id: "middleware"
+    health_port: 8080
     phi_threshold: 8.0
+    check_interval: 5.0
     peers: []
 
   resilience:
-    retry:
-      max_attempts: 3
-      base_delay: 1.0
-      backoff_factor: 2.0
-    circuit_breaker:
-      failure_threshold: 5
-      recovery_timeout: 30.0
+    use_resilience: true
+    circuit_failure_threshold: 5
+    circuit_recovery_timeout: 30.0
+    retry_max_attempts: 3
+    retry_base_delay: 1.0
 ```
 
 ---
@@ -764,7 +798,7 @@ engine.add_msg_kind_rule(["text", "image"])
 # 批量匹配 - 高性能（支持 msg_kinds / sources 过滤）
 texts = ["我想取消订单", "hello world"]
 types = ["dingtalk.message", "erp.order"]
-msg_kinds = [["text"], ["text"]]       # 每条消息可指定多个 msg_kind
+msg_kinds = [["text"], ["text"]]  # 每条消息可指定多个 msg_kind
 sources = [{"kind": "dingtalk", "name": "bot1"}, None]  # 每条消息的来源
 results = engine.match_batch(texts, types, msg_kinds=msg_kinds, sources=sources)
 # results: list[list[bool]] — 外层 len=消息数，内层 len=规则数
@@ -802,6 +836,7 @@ if not ok:
 
 # 方式二：直接使用 Rust API（接受 kind, name）
 from corecore import SlidingWindowRateLimiter as RustLimiter
+
 limiter = RustLimiter(max_per_window=60, window_seconds=60.0)
 result = limiter.check("dingtalk", "user123")
 if not result.allowed:
@@ -818,6 +853,7 @@ if not result.allowed:
 from corepkg.runtime.resilience_corecore import CircuitBreaker
 
 cb = CircuitBreaker(name="dingtalk", failure_threshold=5, success_threshold=2)
+
 
 async def call_api():
     if not await cb.can_proceed():
@@ -844,7 +880,7 @@ print(f"Rust 加速: {RUST_AVAILABLE}")
 
 # 创建信封（Rust 版本字段名使用 snake_case：type_）
 env = Envelope(
-    type_="dingtalk.message",   # 注意是 type_，不是 type
+    type_="dingtalk.message",  # 注意是 type_，不是 type
     msg_kind="text",
     text="Hello, World!",
 )

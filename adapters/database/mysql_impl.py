@@ -70,9 +70,7 @@ class MySqlClient(DbClient):
             )
         return self._pool
 
-    async def query(
-        self, sql: str, params: tuple[Any, ...] | None = None
-    ) -> DbResult:
+    async def query(self, sql: str, params: tuple[Any, ...] | None = None) -> DbResult:
         """Execute a SELECT query and return results."""
         pool = await self._ensure_pool()
         async with pool.acquire() as conn, conn.cursor(aiomysql.DictCursor) as cur:

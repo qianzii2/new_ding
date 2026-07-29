@@ -11,7 +11,8 @@
 
 
     @CrawlerRegistry.register(name="my_crawler", display_name="我的爬虫")
-    class MyCrawler(BaseCrawler): ..."""
+    class MyCrawler(BaseCrawler): ...
+"""
 
 from adapters.crawlers.base import (
     BaseCrawler,
@@ -35,11 +36,11 @@ __all__ = [
     "CrawlerRegistry",
     "DispatchCrawler",
     "DispatchSession",
+    "IdentityConfig",
+    "ReportConfig",
+    "ReportDownloader",
     "fetch_daily_touch",
     "fetch_login_skill_ids",
     "fetch_queue_status",
     "fetch_touch_records",
-    "IdentityConfig",
-    "ReportConfig",
-    "ReportDownloader",
 ]

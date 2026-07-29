@@ -26,7 +26,7 @@ from .logging import get_logger
 from .sender import Sender
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from corepkg.contracts.envelope import Envelope
     from corepkg.crosscutting.pillar import TopicRouterPillar, WorkflowPillar
@@ -37,8 +37,34 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 # 模块级默认上限, 作为最后的回退值.
-# 推荐通过 App(hop_limit=N) 或 AppConfig.yaml 配置覆盖.
-HOP_LIMIT = 5
+# 已废弃：推荐通过 App(hop_limit=N) 或 AppConfig.yaml 配置覆盖.
+# 访问 HOP_LIMIT (不是 _HOP_LIMIT_DEFAULT) 时会发出 DeprecationWarning.
+
+_DEPRECATION_WARNED = False
+
+# 内部默认值，供模块内部使用，不触发警告
+_HOP_LIMIT_DEFAULT = 5
+
+
+def _get_hop_limit() -> int:
+    """获取 HOP_LIMIT 值, 触发一次性警告."""
+    global _DEPRECATION_WARNED
+    if not _DEPRECATION_WARNED:
+        import warnings
+
+        warnings.warn(
+            "HOP_LIMIT 已废弃, 请使用 App(hop_limit=...) 或 YAML 配置.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        _DEPRECATION_WARNED = True
+    return _HOP_LIMIT_DEFAULT
+
+
+def __getattr__(name: str) -> Any:
+    if name == "HOP_LIMIT":
+        return _get_hop_limit()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class _HandlerGroup:
@@ -46,11 +72,40 @@ class _HandlerGroup:
 
     Args:
         bus: 可选事件总线, handler 异常时用于发布 HandlerFailed 事件.
+        dispatch_evt: 可选的事件分发回调, 传入则用它代替 ``bus.dispatch`` 发送
+            内部事件 (例如 ``HandlerFailed``). 默认 ``None`` 时回退到 ``bus.dispatch``.
+
+            该 hook 的目的: 让宿主 (如 ``App``) 在 ``stop()`` 后统一拒绝发
+            出 fire-and-forget 事件, 避免 ``HandlerFailed`` 这类审计/告警关键
+            事件在总线已被 stop 标志关闭时仍 ``asyncio.create_task`` 出来,
+            任务泄漏进事件循环关闭期, GC warning 一片.这是**主动契约**而非
+            性能优化, 改它请同步 ``app/_container.py`` 的 ``_emit``.
     """
 
-    def __init__(self, *, bus: EventBus | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        bus: EventBus | None = None,
+        dispatch_evt: Callable[[Any], None] | None = None,
+    ) -> None:
         self._specs: list[HandlerSpec] = []
         self._bus = bus
+        self._dispatch_evt = dispatch_evt
+
+    def _emit_internal_event(self, event: Any) -> Any:
+        """发布一个内部事件 (e.g. ``HandlerFailed``).
+
+        优先走 ``dispatch_evt`` 回调; 未配置时回退到 ``bus.dispatch``.若
+        两者都没有 (例如 ``Container`` 之外的极简单元测试场景), 返回
+        ``None`` 表示"已发送/丢弃", 但实际上没发出 — 调用方需要意识到
+        这种悄默丢弃是早期 ``HandlerGroup`` 行为, 默认 ``App`` 部署中
+        不会出现.
+        """
+        if self._dispatch_evt is not None:
+            return self._dispatch_evt(event)
+        if self._bus is not None:
+            return self._bus.dispatch(event)
+        return None
 
     @property
     def bus(self) -> EventBus | None:
@@ -104,7 +159,7 @@ class _HandlerGroup:
         Returns:
             list[HandlerOutcome]: 执行结果列表.
         """
-        if env.hop_count >= HOP_LIMIT:
+        if env.hop_count >= _HOP_LIMIT_DEFAULT:
             logger.error(
                 "hop_count 超限, 丢弃 | hop=%d | type=%s | source=%s",
                 env.hop_count,
@@ -197,12 +252,12 @@ class _HandlerGroup:
             topic_router: 可选语义路由预筛器.
             workflow: 可选 workflow 调度入口.
             classifier: 可选语义分类器.
-            hop_limit: 可选跳数上限; 未提供时使用 HOP_LIMIT.
+            hop_limit: 可选跳数上限; 未提供时使用模块默认值.
 
         Returns:
             list[Intent]: 收集到的 Intent 列表 (按 priority 顺序).
         """
-        effective_limit = hop_limit if hop_limit is not None else HOP_LIMIT
+        effective_limit = hop_limit if hop_limit is not None else _HOP_LIMIT_DEFAULT
         if env.hop_count >= effective_limit:
             logger.error(
                 "hop_count 超限, 丢弃 | hop=%d | limit=%d | type=%s",
@@ -274,7 +329,7 @@ class _HandlerGroup:
         Returns:
             Any | bool: 匹配成功返回 match, 不匹配返回 False.
         """
-        m = _HandlerGroup._first_match(spec, env)
+        m = _HandlerGroup._match_spec(spec, env)
         if m is False:
             return False
         if allowed is not None and spec.fn not in allowed:
@@ -344,14 +399,13 @@ class _HandlerGroup:
             )
         except Exception as exc:
             logger.exception("handler 异常 | name=%s | type=%s", spec.name, env.type)
-            if self._bus is not None:
-                self._bus.dispatch(
-                    HandlerFailed(
-                        handler_name=spec.name,
-                        error=f"{type(exc).__name__}: {exc}",
-                        trace_id=env.trace_id,
-                    )
-                )
+            self._emit_internal_event(
+                HandlerFailed(
+                    handler_name=spec.name,
+                    error=f"{type(exc).__name__}: {exc}",
+                    trace_id=env.trace_id,
+                ),
+            )
             return []
         return self._collect_intents_from_result(result, env, spec, sender)
 
@@ -380,18 +434,18 @@ class _HandlerGroup:
             )
         elif isinstance(result, Intent):
             result_intents.append(self._stamp(result, env, spec))
+        sender_intents = sender.intents()
         try:
-            return result_intents + sender.intents()
+            return result_intents + list(sender_intents)
         except Exception as exc:
             logger.exception("handler 异常 | name=%s | type=%s", spec.name, env.type)
-            if self._bus is not None:
-                self._bus.dispatch(
-                    HandlerFailed(
-                        handler_name=spec.name,
-                        error=f"{type(exc).__name__}: {exc}",
-                        trace_id=env.trace_id,
-                    )
-                )
+            self._emit_internal_event(
+                HandlerFailed(
+                    handler_name=spec.name,
+                    error=f"{type(exc).__name__}: {exc}",
+                    trace_id=env.trace_id,
+                ),
+            )
         return result_intents
 
     @staticmethod
@@ -416,31 +470,6 @@ class _HandlerGroup:
         if updates:
             return msgspec.structs.replace(intent, **updates)
         return intent
-
-    @staticmethod
-    def _first_match(spec: HandlerSpec, env: Envelope) -> Any | bool:
-        """返回首个 re.Match (可能是空 Match); 返回 False 表示不命中.
-
-        Args:
-            spec: HandlerSpec.
-            env: Envelope.
-
-        Returns:
-            Any | bool: re.Match 或 False.
-        """
-        if env.source is not None:
-            if spec.sources is not None and env.source.kind not in spec.sources:
-                return False
-            if spec.source_names is not None and env.source.name not in spec.source_names:
-                return False
-        first_m = None
-        for rule in spec.rules:
-            m = rule.matches(env)
-            if m is None:
-                return False
-            if first_m is None:
-                first_m = m
-        return first_m
 
     @staticmethod
     async def _invoke(

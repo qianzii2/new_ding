@@ -9,13 +9,20 @@ PR-11: DispatchTrace 由 dataclass 升级为 msgspec.Struct; 落盘序列化从
 ``dataclasses.asdict + json.dumps`` 改为 ``msgspec.json.encode``.
 record() 接收的 ``intent: dict`` / ``result: dict`` 不变 (已被 dump),
 保留 TracePillar 接口稳定 (INV-7).
+
+PR-20 采样策略:
+- 支持概率采样 (sample_rate)
+- 错误必留 (always_keep_errors): 即使被采样丢弃,发生错误的 trace 仍会落盘
+- 采样统计: 每 N 条输出一次采样率
 """
 
 from __future__ import annotations
 
+import random
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 import msgspec
 
@@ -26,6 +33,11 @@ if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
 
 logger = get_logger(__name__)
+
+
+# =============================================================================
+# 辅助函数
+# =============================================================================
 
 
 def _default_today() -> str:
@@ -51,6 +63,11 @@ def _source_to_builtins(source: Any) -> dict[str, Any] | None:
     if source is None:
         return None
     return msgspec.to_builtins(source)
+
+
+# =============================================================================
+# DispatchTrace
+# =============================================================================
 
 
 class DispatchTrace(msgspec.Struct, frozen=True, kw_only=True):
@@ -79,24 +96,52 @@ class DispatchTrace(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.json.encode(self).decode("utf-8")
 
 
+# =============================================================================
+# TraceStore
+# =============================================================================
+
+
 class _TraceStore:
     """TracePillar 默认实现.
+
+    支持采样策略:
+    - sample_rate: 采样率 (0.0-1.0),默认 1.0 全采样
+    - always_keep_errors: 是否始终保留错误 trace,默认 True
+    - rng: 可注入的随机数生成器,用于测试
 
     Args:
         root: 落盘根目录.
         today: 返回 ``YYYY-MM-DD`` 日期字符串的可调用对象; 用于决定落盘子目录.
             默认 :func:`time.strftime` ``("%Y-%m-%d")``. 测试可通过注入固定值来
             避免对"运行当天日期"的隐式依赖.
+        sample_rate: 采样率 (0.0-1.0),默认 1.0 全采样.
+        always_keep_errors: 是否始终保留错误 trace,默认 True.
+        rng: 可注入的随机数生成器,用于测试.
     """
 
     def __init__(
         self,
         root: str = "logs/traces",
         today: Callable[[], str] | None = None,
+        sample_rate: float = 1.0,
+        always_keep_errors: bool = True,
+        rng: random.Random | None = None,
     ) -> None:
         self._root = Path(root)
         self._active: dict[str, DispatchTrace] = {}
         self._today: Callable[[], str] = today if today is not None else _default_today
+
+        # 采样配置
+        self._sample_rate = sample_rate
+        self._always_keep_errors = always_keep_errors
+        self._rng = rng or random.Random()
+
+        # 采样统计
+        self._sampled_count = 0
+        self._dropped_count = 0
+        self._error_count = 0
+        self._total_count = 0
+        self._stats_interval = 100  # 每 100 条输出一次统计
 
     @property
     def active_count(self) -> int:
@@ -106,6 +151,71 @@ class _TraceStore:
             int: 活跃 trace 数量.
         """
         return len(self._active)
+
+    @property
+    def sample_rate(self) -> float:
+        """当前采样率."""
+        return self._sample_rate
+
+    @property
+    def sampling_stats(self) -> dict[str, int]:
+        """采样统计信息."""
+        total = self._sampled_count + self._dropped_count
+        return {
+            "total": total,
+            "sampled": self._sampled_count,
+            "dropped": self._dropped_count,
+            "errors": self._error_count,
+            "actual_rate": self._sampled_count / total if total > 0 else 0.0,
+        }
+
+    def _should_persist(self, trace: DispatchTrace) -> bool:
+        """决定是否落盘.
+
+        采样决策规则:
+        1. 有错误 -> 100% 保留 (always_keep_errors)
+        2. 按采样率决定
+
+        Args:
+            trace: 待检查的 trace.
+
+        Returns:
+            True 表示应该落盘, False 表示丢弃.
+        """
+        self._total_count += 1
+
+        # 规则 1: 错误必留
+        if self._always_keep_errors and trace.errors:
+            self._error_count += 1
+            self._sampled_count += 1  # 错误保留也计入采样
+            return True
+
+        # 规则 2: 全采样模式
+        if self._sample_rate >= 1.0:
+            return True
+
+        # 规则 3: 按概率采样
+        should_persist = self._rng.random() < self._sample_rate
+
+        if should_persist:
+            self._sampled_count += 1
+        else:
+            self._dropped_count += 1
+
+        # 定期输出统计
+        if self._total_count % self._stats_interval == 0:
+            total = self._sampled_count + self._dropped_count
+            actual_rate = self._sampled_count / total if total > 0 else 0.0
+            logger.debug(
+                "trace sampling stats | total=%d | sampled=%d | dropped=%d | errors=%d | actual_rate=%.2f",
+                total,
+                self._sampled_count,
+                self._dropped_count,
+                self._error_count,
+                actual_rate,
+            )
+
+        return should_persist
 
     def begin(self, env: Envelope) -> str:
         """开启一次 trace.
@@ -156,20 +266,37 @@ class _TraceStore:
         t = self._active.pop(trace_id, None)
         if t is None:
             return
-        # DispatchTrace 是 frozen msgspec.Struct; 只能在内部重建一个新对象
-        # 来写回 duration_ms (避免破坏 frozen 语义).
+
+        # 采样决策
+        if not self._should_persist(t):
+            logger.debug(
+                "trace sampled out | %s | errors=%d",
+                trace_id,
+                len(t.errors),
+            )
+            return
+
+        # 计算耗时并落盘
         finished = msgspec.structs.replace(
             t,
             duration_ms=int((time.time() - t.received_at) * 1000),
         )
+        self._persist(finished)
+
+    def _persist(self, trace: DispatchTrace) -> None:
+        """持久化 trace 到磁盘.
+
+        Args:
+            trace: 已完成的 trace.
+        """
         path = self._root / self._today()
         try:
             path.mkdir(parents=True, exist_ok=True)
-            fp = path / f"{finished.trace_id}.{finished.env_id}.json"
-            fp.write_text(finished.to_json(), encoding="utf-8")
-            logger.debug("trace persisted | %s | %dms", fp, finished.duration_ms)
+            fp = path / f"{trace.trace_id}.{trace.env_id}.json"
+            fp.write_text(trace.to_json(), encoding="utf-8")
+            logger.debug("trace persisted | %s | %dms", fp, trace.duration_ms)
         except OSError as exc:
-            logger.warning("trace 落盘失败 | %s | %s", trace_id, exc)
+            logger.warning("trace 落盘失败 | %s | %s", trace.trace_id, exc)
 
 
 TraceStore = _TraceStore

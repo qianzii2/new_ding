@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from corepkg._utils import maybe_await as _maybe_await
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef, Target
 from corepkg.contracts.intent import send_image, send_text
 from corepkg.runtime.sender import (
@@ -12,7 +13,6 @@ from corepkg.runtime.sender import (
     SendResult,
     _group_intents,
     _kind_specific_kwargs,
-    _maybe_await,
     _resolve_targets,
 )
 from tests.unit.corepkg.asserts import (

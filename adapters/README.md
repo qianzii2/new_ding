@@ -4,20 +4,23 @@
 
 ## 子模块
 
-| 目录 | 说明 | 稳定性 |
-| --- | --- | --- |
-| `crawlers/` | 外部网页爬虫：Playwright + 业务爬虫 | ★★☆ |
-| `database/` | 线上数据库查询：MySQL/PG 等 | ★☆☆ |
-| `messaging/` | 消息收发：钉钉 / ERP | ★★☆ |
-| `scheduler/` | 定时任务：本地 HH:MM 触发器 | ★★☆ |
-| `storage/` | 本地存储：Cache / File / DuckDB 快照 | ★★☆ |
-| `workflows/` | Saga 持久化 | ★☆☆ |
+
+| 目录           | 说明                            | 稳定性 |
+| ------------ | ----------------------------- | --- |
+| `crawlers/`  | 外部网页爬虫：Playwright + 业务爬虫      | ★★☆ |
+| `database/`  | 线上数据库查询：MySQL                 | ★☆☆ |
+| `messaging/` | 消息收发：钉钉 / ERP                 | ★★☆ |
+| `scheduler/` | 定时任务：本地 HH:MM 触发器             | ★★☆ |
+| `storage/`   | 本地存储：Cache / File / DuckDB 快照 | ★★☆ |
+| `workflows/` | Saga 持久化                      | ★☆☆ |
+
 
 ---
 
 ## crawlers/ — 外部网页爬虫
 
 设计参考 **Crawlee Python** 框架理念：
+
 - **CrawlerRegistry**: 爬虫注册中心，统一管理所有爬虫
 - **BaseCrawler**: 爬虫基类，统一定义接口
 
@@ -27,6 +30,8 @@ base.py          CrawlerRegistry + BaseCrawler + IdentityConfig
 dispatch.py      调度系统爬虫 (10.238.1.245) [已注册]
 reports.py       运营平台报表下载 (10.238.0.247:4035) [已注册]
 ```
+
+
 
 ### CrawlerRegistry 爬虫中心
 
@@ -44,6 +49,8 @@ for meta in CrawlerRegistry.list_by_tag("erp"):
 # 创建爬虫实例
 crawler = CrawlerRegistry.create("dispatch", identities=[...])
 ```
+
+
 
 ### 自定义爬虫
 
@@ -68,6 +75,8 @@ class MyCrawler(BaseCrawler):
 crawler = CrawlerRegistry.create("my_spider", identities=[...])
 ```
 
+
+
 ### PlaywrightCrawler
 
 ```python
@@ -78,6 +87,8 @@ html = await crawler.fetch("https://example.com")
 elements = await crawler.parse(html, ".product-item")
 screenshot = await crawler.screenshot("https://example.com")
 ```
+
+
 
 ### DispatchCrawler
 
@@ -102,6 +113,8 @@ from adapters.crawlers import DispatchCrawler
 crawler = DispatchCrawler(identities=identities)
 ```
 
+
+
 ### ReportDownloader
 
 ```python
@@ -117,6 +130,8 @@ df = await crawler.download("03客服代表工作量", days_ago=1)
 
 ---
 
+
+
 ## database/ — 线上数据库查询
 
 ```
@@ -124,6 +139,8 @@ __init__.py      统一出口
 base.py          DbClient 抽象基类（不常改动）
 mysql_impl.py    MySQL 实现
 ```
+
+
 
 ### DbClient
 
@@ -141,6 +158,8 @@ result = await client.query("SELECT * FROM users WHERE id = %s", (1,))
 
 ---
 
+
+
 ## messaging/ — 消息收发
 
 ```
@@ -153,6 +172,8 @@ erp_ws.py        ERP WebSocket Peer
 erp_client.py    ERP WebSocket 客户端消息源
 erp_server.py    ERP WebSocket 服务端消息源
 ```
+
+
 
 ### BotInstance（钉钉 SDK）
 
@@ -169,6 +190,8 @@ bot = BotInstance(
 )
 ```
 
+
+
 ### DingtalkToken（自动刷新）
 
 ```python
@@ -177,6 +200,8 @@ from adapters.messaging import DingtalkToken
 token = DingtalkToken(app_key="key", app_secret="secret")
 access_token = await token.get_token()
 ```
+
+
 
 ### ErpInstance（WebSocket 客户端）
 
@@ -191,6 +216,8 @@ erp = ErpInstance(
 
 ---
 
+
+
 ## scheduler/ — 定时任务
 
 ```
@@ -198,6 +225,8 @@ __init__.py      统一出口
 base.py          抽象基类（不常改动）
 tick.py          本地 HH:MM 定时触发器
 ```
+
+
 
 ### TickSource
 
@@ -214,6 +243,8 @@ source = TickSource(
 
 ---
 
+
+
 ## storage/ — 本地存储
 
 ```
@@ -223,6 +254,8 @@ cache.py         MemoryCache（进程内内存缓存）
 file_storage.py  JsonFileStorage（JSON 文件）
 snapshots.py     SnapshotStore（DuckDB 快照）
 ```
+
+
 
 ### Storage
 
@@ -238,6 +271,8 @@ await cache.set("key", "value")
 val = await cache.get("key")
 ```
 
+
+
 ### SnapshotStore
 
 ```python
@@ -250,20 +285,25 @@ df, meta = store.load_latest("queue_status")
 
 ---
 
+
+
 ## workflows/ — Saga 持久化
 
 ```
 __init__.py      统一出口
 base.py          SagaStore Protocol（不常改动）
 memory_store.py  MemorySagaStore（测试用）
-sqlite_store.py  SqliteSagaStore（生产用）
+duckdb_store.py  DuckDbSagaStore（多 worker 并发生产，v1 首选）
 ```
+
+
 
 ### SagaStore Protocol
 
 ```python
-from adapters.workflows import MemorySagaStore, SqliteSagaStore
+from adapters.workflows import MemorySagaStore, DuckDbSagaStore
 
 store: SagaStore = MemorySagaStore()  # 测试
-store: SagaStore = SqliteSagaStore("saga.db")  # 生产
+store: SagaStore = DuckDbSagaStore("saga.db")  # 多 worker 并发生产
 ```
+

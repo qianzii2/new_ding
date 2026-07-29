@@ -19,6 +19,13 @@ if TYPE_CHECKING:
 # 端到端 BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
 pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
 
+# 标记 integration,使 ``pytest -m integration`` 能选到。
+# 历史教训:本目录其他 7 个文件都在 ``__init__`` 或模块顶声明了 marker,
+# 只有本文件与 ``test_yaml_schema.py`` 漏了,导致 ``pytest -m integration``
+# 实际少收 7 个用例。补齐后与 ``pytest.ini::markers`` 中的 ``integration``
+# 一致。
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
 def minimal_yaml(tmp_path: Path) -> Path:

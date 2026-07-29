@@ -14,10 +14,12 @@
 # 横切关注点,各自从子模块导入,这里只汇总对外公开符号
 from corepkg.crosscutting.pillar import (
     AuditPillar,
+    AutoInjectable,
     Container,
     DispatchPillar,
     GuardPillar,
     MatchPillar,
+    PillarContext,
     SendPillar,
     TopicRouterPillar,
     TracePillar,
@@ -28,8 +30,9 @@ from corepkg.crosscutting.pillar import (
 from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
 from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
 
-# TopicRouterPillar 默认实现也叫 TopicRouterPillar(满足 pillar.Protocol),通过别名导出
-from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar as TopicRouterPillarImpl
+# 注意: TopicRouterPillar 在 pillar.py 中作为 Protocol 导出;
+# 如需默认实现，使用:
+#   from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar
 from corepkg.crosscutting.plugin import (
     PluginManifest,
     install_plugin,
@@ -42,29 +45,27 @@ from corepkg.crosscutting.router import (
 )
 from corepkg.crosscutting.trace_store import DispatchTrace, TraceStore
 
-# 与 platform.crosscutting.pillar 里 Protocol 同名;为方便老 caller(``from corepkg.crosscutting
-# import TopicRouterPillarImpl``),给一个别名。
 __all__ = [
     "AuditPillar",
+    "AutoInjectable",
     "ClassifierFn",
     "Container",
     "DispatchPillar",
-    # Trace
+    # 追踪
     "DispatchTrace",
     "GuardPillar",
-    # Router
+    # 路由器
     "IntentClassifier",
-    # Pillar Protocol + Container
+    # Pillar Protocol + 容器
     "MatchPillar",
     "OTelTracePillar",
-    # Plugin
+    # 插件
+    "PillarContext",
     "PluginManifest",
     "RegexClassifier",
     "SendPillar",
     "SlidingWindowRateLimiter",
     "TopicRouterPillar",
-    # Pillar 默认实现
-    "TopicRouterPillarImpl",
     "TracePillar",
     "TraceStore",
     "WorkflowPillar",

@@ -8,7 +8,10 @@
 
 | 文件 | 说明 |
 |------|------|
-| `rate_limit.py` | `SlidingWindowRateLimiter`（滑动窗口限流） |
+| `rate_limit.py` | `SlidingWindowRateLimiter`（滑动窗口限流，Python 实现） |
+| `rate_limit_corecore.py` | Rust 加速版 SlidingWindowRateLimiter（自动回退） |
+| `token_bucket.py` | `TokenBucketRateLimiter`（令牌桶限流，Python 实现） |
+| `token_bucket_corecore.py` | Rust 加速版 TokenBucketRateLimiter（自动回退） |
 | `otel_trace.py` | `OTelTracePillar`（OpenTelemetry 全链路追踪） |
 | `topic_router.py` | `TopicRouterPillar`（基于 SemanticTopic 的 handler 预筛） |
 

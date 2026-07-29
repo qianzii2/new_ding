@@ -1,29 +1,23 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""原子幂等 claim 状态机。"""
+"""幂等存储 - 纯 Rust 实现.
+
+本模块完全依赖 corecore Rust 扩展，不包含任何 Python fallback。
+如果 corecore 未正确编译，导入此模块将失败。
+"""
 
 from __future__ import annotations
 
-import threading
-import time
 from enum import StrEnum
 from typing import Protocol
 
-# 尝试导入 Rust 加速版本
-_RUST_AVAILABLE = False
-try:
-    from corepkg.runtime.idempotency_corecore import IdempotencyStore as _RustIdempotencyStore
-
-    _RUST_AVAILABLE = True
-except ImportError:
-    pass
+# 直接从 corecore 导入 Rust 实现
+from corecore import (
+    create_idempotency_store as _create_idempotency_store,
+)
 
 
 class ClaimState(StrEnum):
-    """幂等键状态。
-
-    注意: 这是一个纯状态枚举, 不涉及并发安全. 并发安全由 InMemoryIdempotencyCache
-    通过 threading.Lock 保证.
-    """
+    """幂等键状态。"""
 
     PROCESSING = "processing"
     COMPLETED = "completed"
@@ -32,8 +26,7 @@ class ClaimState(StrEnum):
 class IdempotencyCache(Protocol):
     """并发安全的幂等状态存储端口。
 
-    实现必须保证 claim/complete/release 的原子性, 推荐使用锁或原子操作.
-    InMemoryIdempotencyCache 使用 threading.Lock; Rust 版本使用 ArcSwap 等原语.
+    实现必须保证 claim/complete/release 的原子性。
     """
 
     def claim(self, key: str) -> bool:
@@ -49,94 +42,87 @@ class IdempotencyCache(Protocol):
         ...
 
 
-if _RUST_AVAILABLE:
-    InMemoryIdempotencyCache = _RustIdempotencyStore
-
-else:
-    class InMemoryIdempotencyCache:  # type: ignore[no-redef]
-        """带 TTL 和容量上限的进程内原子幂等存储。
-
-        线程安全: 所有操作都通过 threading.Lock 保护, 即使在 asyncio 多协程
-        并发场景下也能正确工作. 注意: asyncio 本身是单线程的, 所以这里用
-        threading.Lock 是为了防止在同步代码中调用时产生竞态.
-        """
-
-        def __init__(self, *, max_size: int = 10_000, ttl_s: int = 3600) -> None:
-            self._entries: dict[str, tuple[ClaimState, float]] = {}
-            self._max = max_size
-            self._ttl = ttl_s
-            self._lock = threading.Lock()
-
-        def claim(self, key: str) -> bool:
-            """原子检查并占用 key。"""
-            with self._lock:
-                self._gc_locked()
-                if key in self._entries:
-                    return False
-                self._entries[key] = (ClaimState.PROCESSING, time.monotonic())
-                self._enforce_size_locked()
-                return True
-
-        def complete(self, key: str) -> None:
-            """仅完成当前存在的 claim。"""
-            with self._lock:
-                if key in self._entries:
-                    self._entries[key] = (ClaimState.COMPLETED, time.monotonic())
-
-        def release(self, key: str) -> None:
-            """幂等释放 claim。"""
-            with self._lock:
-                self._entries.pop(key, None)
-
-        def is_seen(self, key: str) -> bool:
-            """兼容只读查询；新代码应使用原子 ``claim``。"""
-            with self._lock:
-                self._gc_locked()
-                return key in self._entries
-
-        def mark(self, key: str) -> None:
-            """兼容旧测试，将 key 直接标记为完成。"""
-            with self._lock:
-                self._entries[key] = (ClaimState.COMPLETED, time.monotonic())
-                self._enforce_size_locked()
-
-        def forget(self, key: str) -> None:
-            """兼容旧名称，等价于 ``release``。"""
-            self.release(key)
-
-        def __len__(self) -> int:
-            with self._lock:
-                self._gc_locked()
-                return len(self._entries)
-
-        def _gc_locked(self) -> None:
-            """必须在持有锁时调用."""
-            now = time.monotonic()
-            expired = [
-                key
-                for key, (_, timestamp) in self._entries.items()
-                if now - timestamp > self._ttl
-            ]
-            for key in expired:
-                del self._entries[key]
-
-        def _enforce_size_locked(self) -> None:
-            """必须在持有锁时调用."""
-            over = len(self._entries) - self._max
-            if over <= 0:
-                return
-            completed = [
-                (key, timestamp)
-                for key, (state, timestamp) in self._entries.items()
-                if state == ClaimState.COMPLETED
-            ]
-            candidates = completed or [
-                (key, timestamp) for key, (_, timestamp) in self._entries.items()
-            ]
-            for key, _ in sorted(candidates, key=lambda item: item[1])[:over]:
-                self._entries.pop(key, None)
+# =============================================================================
+# Rust IdempotencyStore 适配层
+# =============================================================================
 
 
-RUST_AVAILABLE = _RUST_AVAILABLE
+class InMemoryIdempotencyCache:
+    """Rust IdempotencyStore 的同步兼容包装器.
 
-__all__ = ["ClaimState", "IdempotencyCache", "InMemoryIdempotencyCache", "RUST_AVAILABLE"]
+    解决 API 差异:
+    1. Rust claim() 返回 ClaimResult，Python 协议期望 bool。
+    2. Rust complete/release 要求 caller 持有 generation，这里在进程内缓存。
+    """
+
+    __slots__ = ("_generations", "_store")
+
+    def __init__(
+        self,
+        *,
+        max_size: int = 10_000,
+        ttl_s: int = 3600,
+    ) -> None:
+        self._store = _create_idempotency_store(
+            max_size=max_size,
+            ttl_seconds=ttl_s,
+        )
+        # key -> generation. 仅缓存"当前由本进程 claim 的 key"
+        self._generations: dict[str, int] = {}
+
+    def claim(self, key: str) -> bool:
+        """原子占用 key; 已在处理或已完成时返回 False."""
+        result = self._store.claim(key)
+        if result.claimed:
+            self._generations[key] = result.generation
+            return True
+        self._generations[key] = result.generation
+        return False
+
+    def complete(self, key: str) -> None:
+        """将已占用 key 标记为成功完成."""
+        generation = self._generations.get(key)
+        if generation is None:
+            return
+        self._store.complete(key, generation)
+
+    def release(self, key: str) -> None:
+        """释放失败处理的 key, 使消息可以重试."""
+        generation = self._generations.pop(key, None)
+        if generation is None:
+            return
+        self._store.release(key, generation)
+
+    def __contains__(self, key: str) -> bool:
+        """测试用: 判断 key 是否在缓存中."""
+        return self._store.is_seen(key)
+
+    def __len__(self) -> int:
+        """测试用: 当前缓存条目数."""
+        return self._store.len()
+
+    def _gc_locked(self) -> None:
+        """测试用: 触发一次 TTL 清理."""
+        self._store.force_cleanup()
+
+
+# 向后兼容别名
+IdempotencyStore = InMemoryIdempotencyCache
+
+
+def create_store(
+    *,
+    max_size: int = 10_000,
+    ttl_seconds: int = 3600,
+) -> InMemoryIdempotencyCache:
+    """创建幂等存储."""
+    return InMemoryIdempotencyCache(max_size=max_size, ttl_s=ttl_seconds)
+
+
+__all__ = [
+    "ClaimState",
+    "IdempotencyCache",
+    "IdempotencyStore",
+    "InMemoryIdempotencyCache",
+    "create_store",
+]

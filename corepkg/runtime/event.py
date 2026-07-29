@@ -5,6 +5,7 @@
 - publish(event) 同步等待所有订阅者完成。
 - dispatch(event) fire-and-forget,给生产侧用。
 - 失败隔离:每个订阅者独立 try/except,不会传染。
+- Subscription 返回值可调用 unsubscribe() 取消订阅。
 
 注意:事件类型(如 HandlerFailed,IntentRaised)定义在同目录的 events.py 中。
 两个文件职责分明:event.py 是总线,events.py 是事件类型定义。
@@ -15,7 +16,8 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable, Coroutine
-from typing import Any, TypeVar
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from .logging import get_logger
 
@@ -25,30 +27,63 @@ Handler = Callable[[E], Coroutine[Any, Any, None]]
 logger = get_logger(__name__)
 
 
+@dataclass
+class Subscription:
+    """订阅句柄，通过 unsubscribe() 取消订阅。
+
+    示例:
+        sub = bus.subscribe(HandlerFailed, my_handler)
+        # 稍后...
+        sub.unsubscribe()
+    """
+
+    _bus: Any  # EventBus 实例，类型标注为 Any 避免循环引用
+    _event_type: type
+    _handler: Handler
+
+    def unsubscribe(self) -> None:
+        """取消订阅，幂等操作（已取消或不存在时不抛异常）。"""
+        subs = self._bus._subs
+        handlers = subs.get(self._event_type, [])
+        if self._handler in handlers:
+            handlers.remove(self._handler)
+
+
 class _EventBus:
     """进程内事件总线."""
 
     def __init__(self) -> None:
         self._subs: dict[type, list[Handler[Any]]] = defaultdict(list)
 
-    def subscribe(self, event_type: type[E], handler: Handler[E]) -> None:
+    def subscribe(self, event_type: type[E], handler: Handler[E]) -> Subscription:
         """注册事件订阅者.
 
         Args:
             event_type: 事件类型.
             handler: 处理函数.
+
+        Returns:
+            Subscription: 订阅句柄，可调用 unsubscribe() 取消订阅。
         """
         self._subs[event_type].append(handler)  # type: ignore[arg-type]
+        return Subscription(_bus=self, _event_type=event_type, _handler=handler)
 
-    def subscribe_many(self, mapping: dict[type, list[Handler[Any]]]) -> None:
+    def subscribe_many(
+        self, mapping: dict[type, list[Handler[Any]]]
+    ) -> list[Subscription]:
         """批量注册订阅者.
 
         Args:
             mapping: 事件类型到处理函数列表的映射.
+
+        Returns:
+            list[Subscription]: 订阅句柄列表。
         """
+        results = []
         for t, hs in mapping.items():
             for h in hs:
-                self.subscribe(t, h)  # type: ignore[arg-type]
+                results.append(self.subscribe(t, h))  # type: ignore[arg-type]
+        return results
 
     def subscriber_count(self, event_type: type) -> int:
         """获取订阅者数量.
@@ -107,4 +142,4 @@ class _EventBus:
 EventBus = _EventBus
 
 
-__all__ = ["EventBus"]
+__all__ = ["EventBus", "Subscription"]

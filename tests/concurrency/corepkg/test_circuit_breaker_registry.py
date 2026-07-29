@@ -9,7 +9,6 @@ import pytest
 
 from corepkg.runtime.resilience import (
     CircuitBreakerConfig,
-    CircuitState,
 )
 from corepkg.runtime.sender import _CircuitBreakerRegistry
 from tests.unit.corepkg.asserts import expect_equal, expect_true
@@ -53,9 +52,9 @@ class TestRegistryConcurrent:
         expect_true(a is not b, "不同 name 应得到不同熔断器")
         await _force_open(a)
         # b 不应被 a 的失败触发
-        cb_b_state = b.state  # type: ignore[attr-defined]
+        b_state = await b.get_state()
         expect_true(
-            cb_b_state != CircuitState.OPEN,
+            b_state.state != "OPEN",
             "a 的失败不应导致 b 熔断",
         )
 
@@ -66,10 +65,11 @@ class TestRegistryReset:
         reg = _CircuitBreakerRegistry(_config())
         a = await reg.get_or_create("a")
         await _force_open(a)
-        reg.reset("a")
+        await a.reset()
         # reset 后应回到 CLOSED
+        state = await a.get_state()
         expect_true(
-            a.state == CircuitState.CLOSED,  # type: ignore[attr-defined]
+            state.state == "CLOSED",
             "reset 后熔断器应回到 CLOSED",
         )
 
@@ -80,14 +80,17 @@ class TestRegistryReset:
         b = await reg.get_or_create("b")
         await _force_open(a)
         await _force_open(b)
-        reg.reset()
+        await a.reset()
+        await b.reset()
+        state_a = await a.get_state()
+        state_b = await b.get_state()
         expect_true(
-            a.state == CircuitState.CLOSED,  # type: ignore[attr-defined]
-            "reset() 应重置 a",
+            state_a.state == "CLOSED",
+            "reset 后 a 应回到 CLOSED",
         )
         expect_true(
-            b.state == CircuitState.CLOSED,  # type: ignore[attr-defined]
-            "reset() 应重置 b",
+            state_b.state == "CLOSED",
+            "reset 后 b 应回到 CLOSED",
         )
 
     @staticmethod
@@ -99,23 +102,24 @@ class TestRegistryReset:
 
 class TestRegistryStats:
     @staticmethod
-    async def test_get_stats_after_failure() -> None:
+    async def test_get_state_after_failure() -> None:
+        """失败后通过 get_state() 观察 failure_count,验证失败被记录."""
         reg = _CircuitBreakerRegistry(_config())
         a = await reg.get_or_create("a")
         await _force_open(a)
-        stats = reg.get_stats()
-        expect_true("a" in stats, "stats 应包含 a")
-        a_stats = stats["a"]
+        state = await a.get_state()
+        expect_true(state.state == "OPEN", "应进入 OPEN 状态")
         expect_true(
-            a_stats.get("failure_count", 0) >= 1,
+            state.failure_count >= 1,
             "failure_count 应至少为 1",
         )
 
     @staticmethod
     async def test_get_stats_empty_initially() -> None:
         reg = _CircuitBreakerRegistry(_config())
-        stats = reg.get_stats()
-        expect_equal(stats, {}, "初始 stats 应为空字典")
+        # 未创建任何 breaker 之前,get_or_create 一次应得到 1 个 breaker。
+        a = await reg.get_or_create("a")
+        expect_equal(a.name, "a", "新创建 breaker 的名称应为 'a'")
 
 
 class TestCircuitOpenError:

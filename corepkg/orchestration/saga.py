@@ -5,6 +5,7 @@
 - 任意 step.run() 抛异常 -> 标记 FAILED, 触发补偿 (逆序补偿已完成 step).
 - 全部成功 -> 返回最后一步的 result (默认空 Intent).
 - 持久化: 把每一步状态写到 SagaStore (可选; 无 store 时只跑内存版).
+- 事件: 完成后发布 SagaCompleted 事件供外部订阅.
 
 实现细节:
 - frozen dataclass 模式下, Step 状态变化必须 replace. Saga 自己存一份
@@ -14,10 +15,10 @@
 from __future__ import annotations
 
 import enum
-import inspect
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from corepkg._utils import maybe_await
 from corepkg.contracts.intent import Intent
 from corepkg.orchestration.compensation import compensation_order
 from corepkg.orchestration.step import Step, StepStatus
@@ -31,23 +32,27 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-async def _maybe_await(value: Any) -> Any:
-    """Await ``value`` only when it is awaitable, otherwise return as-is.
+# =============================================================================
+# Saga 事件
+# =============================================================================
 
-    Tests frequently supply synchronous ``step.run``/``step.compensate`` stubs;
-    production callers usually supply ``async def``.  Normalising here keeps both
-    supported without requiring tests to wrap every callback in ``async def``.
 
-    Returns:
-        The awaited result when ``value`` is awaitable, otherwise ``value`` itself.
-    """
-    if inspect.isawaitable(value):
-        return await value
-    return value
+@dataclass(frozen=True, kw_only=True)
+class SagaCompleted:
+    """Saga 执行完成时发布 (无论成功还是补偿后完成)."""
+
+    saga_id: str
+    workflow_name: str
+    status: str  # SagaStatus.value
+    trace_id: str = ""
+
+
+# 导出事件类型供外部订阅
+__all__ = ["Saga", "SagaStatus", "SagaCompleted"]
 
 
 class SagaStatus(enum.StrEnum):
-    """Lifecycle states for a Saga: from running to terminal outcomes."""
+    """Saga 生命周期状态枚举：运行中 -> 终态。"""
 
     RUNNING = "running"
     DONE = "done"
@@ -58,16 +63,38 @@ class SagaStatus(enum.StrEnum):
 
 @dataclass
 class Saga:
-    """Saga coordinator: drives a Workflow's Steps and handles compensation.
+    """Saga 编排器：驱动 Workflow 的 Step 执行，处理补偿逻辑。
 
-    ``status`` mutates over the Saga's lifetime, so the dataclass is intentionally
-    non-frozen; everything else is treated as immutable from callers' perspective.
+    ``status`` 在 Saga 生命周期内会变化，因此 dataclass 是非 frozen 的；
+    从调用方的视角看，其他字段都是不可变的。
+
+    事件发布:
+    - Saga 完成时发布 SagaCompleted 事件到 runner 的 EventBus (如果有).
+    - 调用方可通过订阅 SagaCompleted 事件做审计/告警/监控.
     """
 
     workflow: Workflow
-    runner: Any  # WorkflowPillar or test stub; provides SagaStore
+    runner: Any  # WorkflowPillar 或测试桩；提供 EventBus 和 SagaStore
     saga_id: str = field(default_factory=new_envelope_id)
     status: SagaStatus = SagaStatus.RUNNING
+
+    def _get_trace_id(self, env: Envelope) -> str:
+        """从 envelope 获取 trace_id."""
+        return getattr(env, "trace_id", "") or ""
+
+    async def _publish_event(self, event: SagaCompleted) -> None:
+        """发布 Saga 事件到 EventBus."""
+        bus = getattr(self.runner, "bus", None)
+        if bus is None:
+            return
+        try:
+            await bus.publish(event)
+        except Exception:
+            logger.debug(
+                "Saga 事件发布失败 | saga=%s | event=%s",
+                self.saga_id,
+                type(event).__name__,
+            )
 
     async def run(self, env: Envelope) -> list[Intent]:
         """顺序执行 step; 失败触发逆序补偿.
@@ -86,6 +113,14 @@ class Saga:
             if self._failed_in(current):
                 return await self._compensate(env, current)
         self._mark_status(SagaStatus.DONE)
+        await self._publish_event(
+            SagaCompleted(
+                saga_id=self.saga_id,
+                workflow_name=self.workflow.name,
+                status=self.status.value,
+                trace_id=self._get_trace_id(env),
+            ),
+        )
         return intents
 
     async def _run_step(
@@ -99,7 +134,7 @@ class Saga:
         steps = tuple(running if s.name == step.name else s for s in steps)
         await self._persist(steps)
         try:
-            result = await _maybe_await(step.run(env))
+            result = await maybe_await(step.run(env))
         except Exception as exc:
             logger.exception(
                 "Saga step failed | saga=%s | step=%s",
@@ -134,7 +169,7 @@ class Saga:
             )
             await self._persist(steps)
             try:
-                await _maybe_await(step.compensate(env, step.result))
+                await maybe_await(step.compensate(env, step.result))
             except Exception:
                 any_failed = True
                 logger.exception(
@@ -153,8 +188,15 @@ class Saga:
                 for s in steps
             )
             await self._persist(steps)
-        self._mark_status(
-            SagaStatus.COMPENSATE_FAILED if any_failed else SagaStatus.COMPENSATED,
+        final_status = SagaStatus.COMPENSATE_FAILED if any_failed else SagaStatus.COMPENSATED
+        self._mark_status(final_status)
+        await self._publish_event(
+            SagaCompleted(
+                saga_id=self.saga_id,
+                workflow_name=self.workflow.name,
+                status=self.status.value,
+                trace_id=self._get_trace_id(env),
+            ),
         )
         return []
 
@@ -181,4 +223,4 @@ class Saga:
             logger.warning("Saga 持久化失败 | saga=%s | %s", self.saga_id, exc)
 
 
-__all__ = ["Saga", "SagaStatus"]
+__all__ = ["Saga", "SagaStatus", "SagaCompleted"]

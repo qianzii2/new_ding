@@ -74,7 +74,7 @@ class _TestStubSourceSink:
     @staticmethod
     def test_enqueue_without_start_raises() -> None:
         src = StubSource()
-        with pytest.raises(RuntimeError, match="not started"):
+        with pytest.raises(RuntimeError, match="未启动"):
             src.enqueue(Envelope())
 
 
@@ -125,7 +125,7 @@ class _TestStubSourceAnyioFlag:
     @staticmethod
     async def test_use_anyio_enqueue_without_start_raises() -> None:
         src = StubSource("s", use_anyio=True)
-        with pytest.raises(RuntimeError, match="not started"):
+        with pytest.raises(RuntimeError, match="未启动"):
             src.enqueue(Envelope())
 
     @staticmethod

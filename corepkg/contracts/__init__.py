@@ -8,6 +8,14 @@
 不持有副作用、不引用 SDK、不依赖 platform/runtime/。
 """
 
+from .commands import (
+    CancelOrder,
+    Command,
+    CommandBus,
+    CommandHandler,
+    CommandRaised,
+    SwapOnCall,
+)
 from .envelope import (
     Envelope,
     MsgKind,
@@ -46,9 +54,23 @@ from .semantic import (
     topic_from_type,
 )
 
+# 设计说明:`commands` 在根 README 的 ``from corepkg.contracts import ...``
+# 公共 API 块中被承诺,但 ``corepkg/contracts/__init__.py`` 历史上只暴露
+# envelope/intent/rule/semantic/prolog。 ``app/__init__`` 通过显式
+# ``from corepkg.contracts.commands import CommandRaised`` 绕过,导致文档与
+# re-export 表面对齐但用户照 README 复制粘贴即 ImportError。
+# 这里把 ``commands`` 的公共类型提到 ``corepkg.contracts`` 顶层,既修复
+# 文档承诺,又保留 ``commands.py`` 作为实现细节模块 ——
+# ``corepkg.contracts.commands`` 仍然可显式导入。
+
 __all__ = [
     "AllRule",
     "AnyRule",
+    "CancelOrder",
+    "Command",
+    "CommandBus",
+    "CommandHandler",
+    "CommandRaised",
     "Envelope",
     "EventAction",
     "Intent",
@@ -65,6 +87,7 @@ __all__ = [
     "SourceKind",
     "SourceRef",
     "SourceRule",
+    "SwapOnCall",
     "Target",
     "TopicRegistry",
     "TypeRule",

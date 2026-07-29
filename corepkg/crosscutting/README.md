@@ -13,7 +13,10 @@ crosscutting/
 ├── plugin.py           # 插件机制
 ├── trace_store.py      # DispatchTrace + TraceStore（进程内 trace）
 └── pillars/            # 默认 Pillar 实现
-    ├── rate_limit.py       # SlidingWindowRateLimiter
+    ├── rate_limit.py       # SlidingWindowRateLimiter（滑动窗口）
+    ├── rate_limit_corecore.py  # Rust 加速版（自动回退）
+    ├── token_bucket.py     # TokenBucketRateLimiter（令牌桶）
+    ├── token_bucket_corecore.py # Rust 加速版（自动回退）
     ├── otel_trace.py       # OTelTracePillar（OpenTelemetry）
     └── topic_router.py     # TopicRouterPillar
 ```
@@ -50,6 +53,26 @@ container.install(
 )
 ```
 
+### PillarContext 自动注入
+
+Container 支持通过 `PillarContext` 自动向 Pillar 注入上下文：
+
+```python
+from corepkg.crosscutting.pillar import PillarContext, AutoInjectable
+
+class MyPillar(AutoInjectable):
+    def inject_context(self, ctx: PillarContext) -> None:
+        self.bus = ctx.bus
+        self.peers = ctx.peers
+        self.deps = ctx.deps
+        self.trace = ctx.trace
+
+container.install(my_pillar=MyPillar())  # 自动注入
+```
+
+- `inject_context` 在 `register` 之前调用
+- 不实现 `AutoInjectable` 的 Pillar 仍可正常工作
+
 ## 插件机制
 
 ```python
@@ -62,16 +85,27 @@ install_plugin(plugin)
 
 ## 默认 Pillar 实现
 
-### SlidingWindowRateLimiter
+### 限流器
 
-滑动窗口限流器：
+项目提供两种限流算法：
 
+**SlidingWindowRateLimiter（滑动窗口）**：
 ```python
-from corepkg.crosscutting import SlidingWindowRateLimiter
+from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
 
 limiter = SlidingWindowRateLimiter(max_per_minute=30)
-is_allowed = limiter.check("user_123")
+ok, reason = limiter.check(envelope)
 ```
+
+**TokenBucketRateLimiter（令牌桶）**：
+```python
+from corepkg.crosscutting.pillars.token_bucket import TokenBucketRateLimiter
+
+limiter = TokenBucketRateLimiter(rate=0.5, capacity=30)
+ok, reason = limiter.check(envelope)
+```
+
+两种限流器都有 Rust 加速版本（自动回退到 Python 实现）。
 
 ### OTelTracePillar
 
@@ -88,7 +122,11 @@ trace_pillar = OTelTracePillar(service_name="new_ding")
 语义话题路由：
 
 ```python
+# TopicRouterPillar Protocol（用于类型标注和 container.install）
 from corepkg.crosscutting import TopicRouterPillar
+
+# 默认实现（用于实例化）
+from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar
 
 router = TopicRouterPillar()
 topic = router.resolve(envelope)

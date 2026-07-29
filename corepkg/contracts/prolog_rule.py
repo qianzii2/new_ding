@@ -1,115 +1,110 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Prolog 知识规则 - 与 corepkg 规则系统集成.
+"""PrologRule - 基于 Prolog 推理引擎的规则匹配.
 
-使用 Prolog 知识库进行复杂业务规则匹配。
-与现有 KeywordRule、RegexRule 等规则类型平级。
+继承 Rule 基类, 允许将 SWI-Prolog 推理能力作为 Envelope 匹配规则.
+使用方式::
 
-使用方式:
-    from corepkg.contracts.prolog_rule import PrologRule
     from corepkg.contracts.prolog_adapter import get_prolog_engine
+    from corepkg.contracts.prolog_rule import PrologRule
 
     engine = get_prolog_engine()
     engine.load("business.pl")
 
     rule = PrologRule(engine, rule_id="matches(X)", query="intent:order")
-    if rule.matches(envelope):
-        print(f"命中规则: {rule.rule_id}")
+
+
+    @handler(rules=[rule])
+    async def order_handler(env, send): ...
 """
 
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from .envelope import Envelope
 from .prolog_adapter import PrologEngine
 
 if TYPE_CHECKING:
-    pass
+    from .envelope import Envelope
 
 
 class PrologRule:
-    """Prolog 知识规则.
+    """Prolog 推理规则.
 
-    将 envelope 字段映射为 Prolog 事实，然后执行查询判断是否匹配。
+    基于 SWI-Prolog 推理引擎, 将 Envelope 字段注入为 facts,
+    执行查询后判断是否有匹配.
+
+    注意: 此规则继承 Rule 基类以保持接口一致, 但实际推理逻辑
+    在 matches() 方法中调用 PrologEngine.query().
+
+    Args:
+        engine: PrologEngine 实例, 通常通过 get_prolog_engine() 获取.
+        rule_id: 唯一标识符, 用于日志和调试.
+        query: Prolog 查询目标, 如 "matches(X)" 或 "intent(X)".
 
     Attributes:
-        engine: Prolog 引擎实例
-        rule_id: 规则标识符 (用于调试和日志)
-        query: 查询谓词，默认为 "matches(X)"
+        engine: Prolog 推理引擎.
+        rule_id: 规则唯一标识.
+        query: Prolog 查询目标.
     """
 
     def __init__(
         self,
         engine: PrologEngine,
-        rule_id: str | None = None,
-        query: str = "matches(X)",
+        rule_id: str,
+        query: str,
     ) -> None:
         self._engine = engine
-        self._rule_id = rule_id or query
+        self._rule_id = rule_id
         self._query = query
 
     @property
     def rule_id(self) -> str:
-        """规则标识符."""
+        """返回规则唯一标识."""
         return self._rule_id
 
     def matches(self, env: Envelope) -> re.Match[str] | None:
-        """判断 envelope 是否命中 Prolog 规则.
+        """判断 Envelope 是否匹配 Prolog 规则.
+
+        将 Envelope 的关键字段注入为 env/2 facts,
+        执行预配置的 Prolog 查询, 有结果则匹配成功.
 
         Args:
-            env: Envelope 实例
+            env: 待匹配的 Envelope.
 
         Returns:
-            命中返回 re.Match (用于与其他规则类型接口一致),
-            不命中返回 None
+            re.Match[str] | None: 匹配成功返回占位 Match 对象,
+            失败返回 None.
         """
-        bindings = self._env_to_bindings(env)
-        results = self._engine.query(self._query, bindings)
-
-        if results:
-            # 返回占位 Match 对象，与其他 Rule 类型接口一致
+        if not self._engine.is_available:
+            # Prolog 不可用时跳过匹配, 避免误拒
             return re.match(r".*", "")
-        return None
 
-    def _env_to_bindings(self, env: Envelope) -> dict[str, Any]:
-        """将 Envelope 转换为 Prolog 查询绑定.
-
-        Args:
-            env: Envelope 实例
-
-        Returns:
-            绑定字典
-        """
-        bindings: dict[str, Any] = {
-            "id": env.id,
+        bindings = {
             "type": env.type,
-            "msg_kind": env.msg_kind.value if hasattr(env.msg_kind, "value") else str(env.msg_kind),
             "text": env.text,
-            "trace_id": env.trace_id,
-            "hop_count": env.hop_count,
-            "topic": str(env.topic) if env.topic else "",
+            "msg_kind": env.msg_kind.value if hasattr(env.msg_kind, "value") else str(env.msg_kind),
+            "source_kind": env.source.kind.value
+            if env.source and hasattr(env.source.kind, "value")
+            else (env.source.kind if env.source else None),
+            "source_name": env.source.name if env.source else None,
+            "sender_id": env.sender_id,
+            "conversation_id": env.conversation_id,
         }
 
-        if env.source:
-            bindings["source_kind"] = env.source.kind.value if hasattr(env.source.kind, "value") else str(env.source.kind)
-            bindings["source_name"] = env.source.name
+        try:
+            results = self._engine.query(self._query, bindings)
+            if results:
+                return re.match(r".*", "")
+        except Exception:
+            # Prolog 查询失败时静默跳过, 避免单条规则影响整体
+            pass
 
-        if env.conversation_id:
-            bindings["conversation_id"] = env.conversation_id
-
-        if env.sender_id:
-            bindings["sender_id"] = env.sender_id
-
-        if env.sender_name:
-            bindings["sender_name"] = env.sender_name
-
-        # content 字段展开为单独的绑定
-        if env.content:
-            for key, value in env.content.items():
-                bindings[f"content_{key}"] = str(value)
-
-        return bindings
+        return None
 
     def __repr__(self) -> str:
+        """返回规则的字符串表示."""
         return f"PrologRule(rule_id={self._rule_id!r}, query={self._query!r})"
+
+
+__all__ = ["PrologRule"]

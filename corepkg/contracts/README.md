@@ -13,7 +13,7 @@
 | 文件 | 说明 |
 |------|------|
 | `envelope.py` | `Envelope`（统一消息体）、`SourceRef`（来源）、`Target`（目标）、`MsgKind`、`SourceKind` |
-| `envelope.fbs` | FlatBuffers schema（与 Rust corecore/src/envelope.rs 对齐，用于高性能序列化） |
+| `envelope_corecore.py` | Envelope 适配层（Rust 后端 + Python 回退 + FlatBuffers 序列化） |
 | `intent.py` | `Intent`（声明式意图）、`IntentKind` + 工厂函数 `send_text/send_image/send_file/audit_log/remember/raise_command` |
 | `rule.py` | `Rule`（协议）+ `RegexRule/KeywordRule/AllRule/AnyRule/MsgKindRule/SourceRule/TypeRule` 等实现 |
 | `prolog_rule.py` | `PrologRule`（Prolog 知识规则） |
@@ -21,17 +21,20 @@
 | `semantic.py` | `SemanticTopic`（语义话题）、`TopicRegistry`（话题注册表）、`topic_from_type()`、`topic_from_event()`、`EventAction`、`IntentAction` |
 | `commands.py` | `Command`（命令协议）、`CommandBus`（命令总线）、`CommandRaised` 事件 |
 
-## FlatBuffers Schema
+## FlatBuffers 序列化
 
-`envelope.fbs` 定义了 `Envelope` 的二进制序列化格式，与 Rust `corecore` 实现对齐：
+高性能二进制序列化通过 `envelope_corecore.py` 提供（可选，需启用 Rust corecore 的 `flatbuffers` feature）：
 
 ```bash
-# 生成 Python 代码
-flatc --python -o corepkg/contracts/python/ corepkg/contracts/envelope.fbs
+# 安装 flatc 编译器
+brew install flatbuffers  # macOS
+apt install flatbuffers  # Linux
 
-# 生成 Rust 代码
-flatc --rust -o corecore/src/ corepkg/contracts/envelope.fbs
+# 构建时启用
+cargo build --features flatbuffers
 ```
+
+详细文档见 `corecore/src/flatbuffers_serde.rs`。
 
 ## Prolog 知识库
 

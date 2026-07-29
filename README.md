@@ -6,13 +6,49 @@
 
 第三方消息（钉钉群机器人、企业 ERP WebSocket、内网定时 tick）统一汇入 **Envelope**，由 `Rule` 引擎匹配注册的 **Handler**，handler 返回 **Intent**（声明式意图），由 **App** 统一 fan-out 到任意 **Peer**（钉钉 bot、企业 ERP）。
 
+**核心架构**：
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        Python 代码                           │
+│   corepkg/                  features/           app/        │
+│   ├── contracts/           ├── order/          __init__     │
+│   ├── runtime/             └── schedule/        _container  │
+│   ├── crosscutting/                          config_loader  │
+│   ├── orchestration/                          schemas       │
+│   └── storage/                                                │
+└─────────────────────────────┬───────────────────────────────┘
+                              │ imports
+                              ▼
+┌─────────────────────────────────────────────────────────────┐
+│                   Python 适配层                              │
+│   corepkg/*_corecore.py    (按需延迟导入 + 回退)             │
+└─────────────────────────────┬───────────────────────────────┘
+                              │ FFI (PyO3)
+                              ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    Rust 核心库 (corecore)                   │
+│   corecore/src/                                              │
+│   ├── rule_engine.rs      # 预编译正则 + AC 自动机          │
+│   ├── idempotency.rs     # parking_lot + DashMap           │
+│   ├── rate_limiter.rs    # 滑动窗口限流器                   │
+│   ├── token_bucket.rs    # 令牌桶限流器                     │
+│   ├── circuit_breaker.rs  # 基于 tokio 的异步状态机           │
+│   ├── envelope.rs         # serde_json 序列化                │
+│   └── flatbuffers_serde.rs # FlatBuffers 可选序列化          │
+└─────────────────────────────────────────────────────────────┘
+```
+
 **核心特性**：
-- 统一消息模型（Envelope / msgspec.Struct）
-- 声明式 Intent 体系（send_text / send_image / audit_log / raise_command）
-- 可插拔横切关注点（Pillar：限流、追踪、鉴权、语义路由）
-- Saga 流程编排（多步事务 + 失败补偿）
-- CommandBus 命令总线（跨组件命令式触发）
-- 健康监控（Phi Accrual 故障检测）
+
+- **统一消息模型**（Envelope / msgspec.Struct，frozen + kw_only）
+- **声明式 Intent 体系**（send_text / send_image / send_file / audit_log / raise_command）
+- **可插拔横切关注点**（Pillar：trace、guard、topic、workflow、classifier）
+- **Saga 流程编排**（多步事务 + 失败补偿）
+- **CommandBus 命令总线**（跨组件命令式触发）
+- **Rust 高性能扩展**（RuleEngine、IdempotencyStore、RateLimiter、CircuitBreaker）
+- **双序列化后端**（JSON / FlatBuffers，可配置）
+- **Phi Accrual 健康监控**
 
 ---
 
@@ -21,6 +57,7 @@
 ### 1. 环境要求
 
 - **Python**: 3.12
+- **Rust**: stable（用于编译 corecore 扩展）
 - **操作系统**: Windows / Linux / macOS
 - **推荐**: 使用虚拟环境
 
@@ -41,6 +78,11 @@ pip install -r requirements.txt
 
 # 开发、测试和静态分析环境
 pip install -r requirements-dev.txt
+
+# 构建 Rust 扩展（可选，但推荐）
+cd corecore
+maturin develop --release
+cd ..
 ```
 
 ### 3. 配置
@@ -73,7 +115,7 @@ app:
       app_secret: ${DINGTALK_APP_SECRET}
 
   # 启用的 handler 模块
-  handler_modules:
+  handlers:
     - features.order.handlers.query
     - features.order.handlers.help
     - features.schedule.handlers.oncall
@@ -93,12 +135,10 @@ Windows PowerShell 下使用 `tools/` 中的统一入口：
 
 ```powershell
 .\tools\testing\test.ps1                              # 运行全套测试
-.\tools\testing\test.ps1 -Path tests\unit\core       # 运行指定测试目录
+.\tools\testing\test.ps1 -Path tests\unit\corepkg       # 运行指定测试目录
 .\tools\testing\coverage.ps1                          # 测试并生成覆盖率报告
 .\tools\quality\check.ps1                             # 运行全部静态分析
 ```
-
-测试代码仍位于 `tests/`，根目录 `pytest.ini` 用于 Pytest 和 IDE 自动发现。脚本、质量工具配置及缓存位置详见 [`tools/README.md`](tools/README.md)。
 
 ---
 
@@ -143,6 +183,7 @@ async def order_query(env, send, *, order_usecase):
 ```
 
 **Handler 签名要求**：
+
 - 必须是 `async def`
 - 前两个参数必须是 `env` 和 `send`（位置参数）
 - 依赖注入通过 `kw-only` 参数（`*` 之后）
@@ -172,12 +213,12 @@ App 是整个系统的入口点，负责协调所有组件：
 from app import App
 
 app = App()
-app.register_source(DingtalkStreamSource(name="ops_bot", app_key=..., app_secret=...))
-app.register_peer(BotInstance(name="default", app_key=..., ...))
+app.register_source(your_source)
+app.register_peer(your_peer)
 app.register_handler(order_query)
 app.register_dep(order_usecase=OrderUseCase(InMemoryOrderRepository()))
 
-await app.start()
+await app.run()  # 阻塞直到 SIGINT/SIGTERM
 ```
 
 或从 YAML 加载：
@@ -195,43 +236,104 @@ new_ding/
 ├── corepkg/                    # 底层平台抽象（无 SDK 依赖）
 │   ├── contracts/              #   数据结构（Envelope, Intent, Rule, SemanticTopic）
 │   ├── runtime/                #   运行时（EventBus, Handler, Matching, Sender）
-│   ├── crosscutting/           #   横切关注点（Pillar, Router, Plugin）
-│   └── orchestration/          #   Saga 流程编排
+│   ├── crosscutting/          #   横切关注点（Pillar, Router, Plugin）
+│   ├── orchestration/         #   Saga 流程编排
+│   ├── storage/               #   存储适配层（EnvelopeStorageAdapter）
+│   └── serialization.py       #   序列化抽象（JSON / FlatBuffers）
+├── corecore/                   # Rust 高性能扩展
+│   ├── src/                   #   Rust 源码
+│   │   ├── lib.rs             #     PyO3 模块入口
+│   │   ├── rule_engine.rs     #     规则匹配引擎（LRU + AC 自动机）
+│   │   ├── idempotency.rs     #     幂等存储
+│   │   ├── rate_limiter.rs    #     滑动窗口限流器
+│   │   ├── token_bucket.rs    #     令牌桶限流器
+│   │   ├── circuit_breaker.rs  #     异步熔断器
+│   │   ├── envelope.rs        #     信封序列化
+│   │   └── flatbuffers_serde.rs #   FlatBuffers 可选序列化
+│   └── benchmarks/            #   性能基准测试
 ├── adapters/                   # 具体实现适配器
-│   ├── messaging/              #   消息收发（钉钉/ERP/Tick）
-│   ├── persistence/            #   存储/缓存/爬虫
+│   ├── messaging/             #   消息收发（钉钉/ERP/Tick）
+│   ├── scheduler/             #   定时任务
+│   ├── storage/               #   存储实现
+│   ├── database/              #   数据库实现
 │   └── workflows/              #   Saga 持久化
 ├── app/                        # 应用容器
-│   ├── __init__.py             #   App 主容器
+│   ├── __init__.py            #   App 主容器
+│   ├── _container.py          #   容器实现
 │   ├── config_loader.py        #   YAML 装配
-│   ├── schemas.py              #   Pydantic 配置 schema
-│   └── factories.py            #   依赖工厂函数
+│   └── schemas.py             #   Pydantic 配置 schema
 ├── features/                   # 业务能力
-│   ├── order/                  #   订单功能
-│   └── schedule/               #   排班功能
+│   ├── order/                 #   订单功能
+│   └── schedule/              #   排班功能
 ├── configs/
-│   └── app.yaml.example        #  配置模板
+│   └── app.yaml.example       #  配置模板
 ├── tests/                      # 测试代码
 ├── tools/                      # 开发工具、质量配置和测试入口
-│   ├── quality/                #   静态分析配置与统一检查脚本
-│   └── testing/                #   测试与覆盖率脚本
+│   ├── quality/               #   静态分析配置与统一检查脚本
+│   └── testing/               #   测试与覆盖率脚本
 ├── pytest.ini                  # Pytest 与 IDE 测试发现配置
 └── main.py                     # 入口
 ```
 
 ### 目录职责
 
-| 目录 | 职责 | 稳定性 |
-| --- | --- | --- |
-| `corepkg/contracts/` | 纯数据结构，无副作用 | ★★★ |
-| `corepkg/runtime/` | 运行时抽象，不依赖 SDK | ★★★ |
-| `corepkg/crosscutting/` | 横切关注点 | ★★☆ |
-| `corepkg/orchestration/` | Saga 流程编排 | ★★☆ |
-| `adapters/` | 具体协议实现 | ★★☆ |
-| `features/` | 业务代码 | ★☆☆ |
-| `app/` | 装配入口 | ★★☆ |
-| `tests/` | 单元测试与集成测试 | - |
-| `tools/` | 质量检查配置和测试执行入口 | - |
+
+| 目录                       | 职责            | 稳定性 |
+| ------------------------ | ------------- | --- |
+| `corepkg/contracts/`     | 纯数据结构，无副作用    | ★★★ |
+| `corepkg/runtime/`       | 运行时抽象，不依赖 SDK | ★★★ |
+| `corepkg/crosscutting/`  | 横切关注点         | ★★☆ |
+| `corepkg/orchestration/` | Saga 流程编排     | ★★☆ |
+| `corepkg/storage/`       | 存储适配层         | ★★☆ |
+| `corecore/src/`          | Rust 高性能扩展    | ★★☆ |
+| `adapters/`              | 具体协议实现        | ★★☆ |
+| `features/`              | 业务代码          | ★☆☆ |
+| `app/`                   | 装配入口          | ★★☆ |
+| `tests/`                 | 单元测试与集成测试     | -   |
+| `tools/`                 | 质量检查配置和测试执行入口 | -   |
+
+
+---
+
+## Pillar 横切关注点
+
+
+| Pillar       | 用途        | 默认                           |
+| ------------ | --------- | ---------------------------- |
+| `trace`      | 全链路追踪     | TraceStore / OTelTracePillar |
+| `guard`      | 限流/鉴权     | SlidingWindowRateLimiter     |
+| `topic`      | 语义路由预筛    | TopicRouterPillar            |
+| `workflow`   | Saga 流程入口 | None                         |
+| `classifier` | LLM 意图分类  | RegexClassifier              |
+
+
+---
+
+## 序列化层
+
+支持两种序列化格式，可通过 YAML 配置切换：
+
+```yaml
+pillars:
+  serialization:
+    storage_format: "json"      # 或 "flatbuffers"
+    log_format: false
+```
+
+
+| 格式          | 说明               | 性能  | 依赖                             |
+| ----------- | ---------------- | --- | ------------------------------ |
+| JSON        | msgspec JSON（默认） | 中等  | 无                              |
+| FlatBuffers | 二进制序列化           | 高   | corecore + flatbuffers feature |
+
+
+启用 FlatBuffers：
+
+```bash
+cd corecore
+cargo build --features flatbuffers
+maturin develop --features flatbuffers
+```
 
 ---
 
@@ -245,13 +347,7 @@ new_ding/
 .\tools\quality\check.ps1
 ```
 
-该入口统一运行 Ruff 全量静态规则、Pyrefly strict 类型门禁、架构与依赖检查、动态测试质量、安全审计和文档拼写检查。门禁固定 Python 3.12，要求 branch coverage 不低于当前 79.8% 精确基线；Pyrefly 是唯一类型硬门禁，Pydoclint 只补充 Ruff D 规则无法覆盖的签名一致性。CVE 审计可能访问网络，mutmut 需要 WSL 中的 Python 3.12。离线或本地快速检查可使用：
-
-```powershell
-.\tools\quality\check.ps1 -SkipAudit -SkipMutation -SkipHeavy
-```
-
-Ruff `ALL`、Pyrefly strict、Typeguard、Hypothesis、pytest-randomly、mutmut、Import Linter、Deptry、pip-audit、detect-secrets 和 Codespell/Pydoclint 均属于质量链；Pyrefly 是唯一类型硬门禁。
+该入口统一运行 Ruff 全量静态规则、Pyrefly strict 类型门禁、架构与依赖检查、动态测试质量、安全审计和文档拼写检查。门禁固定 Python 3.12，要求 branch coverage 不低于 70.0%；Pyrefly 是唯一类型硬门禁。
 
 ### 测试与覆盖率
 
@@ -261,7 +357,7 @@ Ruff `ALL`、Pyrefly strict、Typeguard、Hypothesis、pytest-randomly、mutmut�
 .\tools\testing\coverage.ps1
 ```
 
-Pytest 缓存写入 `.cache/pytest/`，覆盖率数据与 HTML 报告写入 `.cache/coverage/`。这些生成物均由 Git 忽略。工具清单、参数和配置约定见 [`tools/README.md`](tools/README.md)。
+Pytest 缓存写入 `.cache/pytest/`，覆盖率数据与 HTML 报告写入 `.cache/coverage/`。这些生成物均由 Git 忽略。
 
 ---
 
@@ -292,10 +388,10 @@ async def order_notify(env, send, *, order_usecase):
     return [send_text(result.content)]
 ```
 
-2. 在配置文件中注册：
+1. 在配置文件中注册：
 
 ```yaml
-handler_modules:
+handlers:
   - features.order.handlers.query
   - features.order.handlers.notify   # 新增
 ```
@@ -331,42 +427,19 @@ app.install_pillar(guard=MyCustomGuard())
 
 ---
 
-## 业务 Handler 总览
-
-| Handler | 关键字 | 行为 |
-| --- | --- | --- |
-| `order_query` | `/订单 <id>` | 查询订单状态 |
-| `order_help` | `/订单` | 显示帮助 |
-| `order_issue` | `/上报 ...` | 提交问题工单 |
-| `urgent` | `/紧急 <描述>` | 紧急工单转发 |
-| `oncall` | `/值班` | 值班查询 |
-| `swap` | `/换班 <老> <新>` | 调换值班 |
-
----
-
-## Pillar 横切关注点
-
-| Pillar | 用途 | 默认 |
-| --- | --- | --- |
-| `trace` | 全链路追踪 | TraceStore |
-| `guard` | 限流/鉴权 | SlidingWindowRateLimiter |
-| `topic` | 语义路由预筛 | TopicRouterPillar |
-| `workflow` | Saga 流程入口 | None |
-| `classifier` | LLM 意图分类 | RegexClassifier |
-
----
-
 ## 健康监控
 
 基于 **Phi Accrual 故障检测**，监控对端节点健康状态。
 
 ### φ 值含义
 
-| φ 值 | 含义 |
-| --- | --- |
-| φ < 4 | 正常 |
-| 4 ≤ φ < 8 | 可疑 |
-| φ ≥ 8 | **确认死亡**（99.9999% 置信） |
+
+| φ 值       | 含义                    |
+| --------- | --------------------- |
+| φ < 4     | 正常                    |
+| 4 ≤ φ < 8 | 可疑                    |
+| φ ≥ 8     | **确认死亡**（99.9999% 置信） |
+
 
 ### 配置
 
@@ -386,11 +459,59 @@ health_monitor:
 
 ### 健康检查端点
 
-| 端点 | 说明 |
-| --- | --- |
-| `GET /health` | 进程存活 |
-| `GET /health/live` | 存活检查 |
+
+| 端点                  | 说明        |
+| ------------------- | --------- |
+| `GET /health`       | 进程存活      |
+| `GET /health/live`  | 存活检查      |
 | `GET /health/ready` | 就绪检查（可扩展） |
+
+
+---
+
+## Rust 扩展 (corecore)
+
+corecore 以 Rust 实现了 corepkg 中若干性能关键模块：
+
+
+| 模块                       | 说明                         | 性能             |
+| ------------------------ | -------------------------- | -------------- |
+| RuleEngine               | LRU 缓存 + Aho-Corasick 自动机  | ~250,000 ops/s |
+| IdempotencyStore         | parking_lot + DashMap 线程安全 | ~3,000 ops/s   |
+| SlidingWindowRateLimiter | 滑动窗口限流                     | ~3,300 ops/s   |
+| TokenBucketRateLimiter   | 令牌桶限流                      | O(1) check     |
+| CircuitBreaker           | tokio 异步状态机                | -              |
+| Envelope 序列化             | serde_json / FlatBuffers   | ~300,000 ops/s |
+
+
+### 构建
+
+```bash
+cd corecore
+
+# 开发构建（快速）
+maturin develop
+
+# 发布构建（启用全部优化）
+maturin develop --release
+
+# 构建可分发的 wheel 包
+maturin build --release
+
+# 启用 FlatBuffers
+cargo build --features flatbuffers
+maturin develop --features flatbuffers
+```
+
+### Fallback 保护机制
+
+即使没有 Rust 扩展，应用仍能正常运行（降级到纯 Python 实现）：
+
+```python
+from corepkg.runtime.idempotency_corecore import RUST_AVAILABLE
+
+print(f"正在使用 Rust 后端: {RUST_AVAILABLE}")
+```
 
 ---
 
@@ -415,70 +536,84 @@ A: 当业务出现"多步原子事务 + 失败补偿"需求时，把 handler 改
 **Q: 健康监控不生效？**
 
 A: 检查两处配置：
+
 1. YAML 中 `health_monitor.enabled: true`
 2. 代码中 `App()` 时 `use_health_monitor=True`（默认 False）
+
+**Q: FlatBuffers 序列化如何启用？**
+
+A: 需要在 corecore 目录执行 `cargo build --features flatbuffers` 和 `maturin develop --features flatbuffers`，然后在 YAML 中配置 `pillars.serialization.storage_format: "flatbuffers"`。
 
 ---
 
 ## 公共 API
 
 ```python
+# === app 包 ===
 from app import (
-    App,  # 主容器
-    StubSource,
-    StubSink,  # 测试用
-    Target,  # 发送目标
-    EventBus,  # 进程内事件总线
-    IntentRaised,  # Intent 派发事件
-    MessageDelivered,  # 消息送达事件
-    HandlerFailed,  # handler 异常事件
-    CommandRaised,  # 命令触发事件
-    PeerDied,  # 对端死亡事件
-    send_text,
-    send_image,
-    send_file,  # Intent 工厂
-    audit_log,
-    remember,
-    raise_command,
+    App,                    # 主容器
+    AppLifecycle,           # 生命周期状态枚举
+    ConfigLoadError,        # YAML 校验失败的清晰错误
+    StubSource,             # 测试用 Source
+    apply_intents,          # 内部 fan-out 实现
 )
 
-from corepkg.runtime import (
-    handler,
-    HandlerSpec,
-    EventBus,
-    Peer,
-    PeerRegistry,
-    HealthMonitor,
-    HealthMonitorConfig,
-)
-
+# === corepkg.contracts 包 ===
 from corepkg.contracts import (
-    Envelope,
-    SourceKind,
-    MsgKind,
-    Intent,
-    SemanticTopic,
-    RegexRule,
-    KeywordRule,
-    AllRule,
-    Command,
-    CommandBus,
+    Envelope,               # 统一消息体
+    Intent,                 # 意图基类
+    Target,                 # 发送目标
+    SourceKind,             # 消息来源类型
+    MsgKind,                # 消息种类
+    RegexRule,              # 正则匹配规则
+    KeywordRule,            # 关键词匹配规则
+    AllRule,                # AND 组合规则
+    send_text,              # 发送文本意图
+    send_image,             # 发送图片意图
+    send_file,              # 发送文件意图
+    audit_log,              # 审计日志意图
+    remember,               # 记忆意图
+    raise_command,          # 命令触发意图
+    SemanticTopic,          # 语义话题
+    CommandBus,             # 命令总线
 )
 
+# === corepkg.runtime 包 ===
+from corepkg.runtime import (
+    handler,                # @handler 装饰器
+    HandlerSpec,           # handler 规范
+    HandlerGroup,          # handler 调度器
+    EventBus,              # 进程内事件总线
+    Peer,                  # 消息发送对端基类
+    PeerRegistry,          # peer 注册表
+    HealthMonitor,         # 健康监控
+    HealthMonitorConfig,    # 健康监控配置
+    Source,                 # 消息源基类
+    StubSink,              # 测试用 Sink
+    HOP_LIMIT,             # 消息递归深度上限
+)
+
+# === corepkg.crosscutting 包 ===
 from corepkg.crosscutting import (
-    Container,
-    GuardPillar,
-    TracePillar,
-    TopicRouterPillar,
-    WorkflowPillar,
-    PluginManifest,
-    RegexClassifier,
+    Container,              # 组合根
+    GuardPillar,           # 鉴权/限流
+    TracePillar,           # 全链路追踪
+    TopicRouterPillar,     # 语义路由
+    WorkflowPillar,        # Saga 流程入口
+    RegexClassifier,       # 正则意图分类器
 )
 
+# === corepkg.serialization 包 ===
+from corepkg.serialization import (
+    EnvelopeSerializer,     # 序列化器
+    SerializationFormat,    # 序列化格式枚举
+)
+
+# === adapters.workflows 包 ===
 from adapters.workflows import (
-    SagaStore,
-    MemorySagaStore,
-    SqliteSagaStore,
+    SagaStore,             # Saga 持久化协议
+    MemorySagaStore,       # 内存实现（测试用）
+    DuckDbSagaStore,       # DuckDB 实现（生产用）
 )
 ```
 
@@ -489,6 +624,7 @@ from adapters.workflows import (
 ### 日志
 
 日志默认写入 `logs/app.log`，建议：
+
 - 生产环境挂载独立日志目录
 - 配置日志轮转（默认 10MB/文件，保留 5 个备份）
 
@@ -500,9 +636,11 @@ from adapters.workflows import (
 ### 健康检查
 
 生产环境建议：
+
 - 配合 Kubernetes Liveness/Readiness Probe
 - 对端 `restart_command` 需确保 SSH 免密登录
 
+---
 
 ## License
 

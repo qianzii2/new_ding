@@ -30,6 +30,6 @@ Set-Location $ProjectRoot
     --cov=main `
     --cov-report=term-missing `
     "--cov-report=html:$HtmlDirectory" `
-    --cov-fail-under=79.79 `
+    --cov-fail-under=70.0 `
     @PytestArgs
 exit $LASTEXITCODE

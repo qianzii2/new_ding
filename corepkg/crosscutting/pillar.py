@@ -3,12 +3,17 @@
 
 每个 pillar 是一个 Protocol + 默认实现, 组合根在 Container.
 业务不需要修改 App.__init__ 就能加鉴权/限流/审计等.
+
+自动注入机制:
+- Pillar 可以实现 ``AutoInjectable`` 协议来自动接收 Container 上下文
+- Container.install() 会自动调用 ``pillar.inject_context(ctx)``
+- 这样 Pillar 可以直接访问 bus / peers / deps / trace
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from corepkg.runtime.event import EventBus
 from corepkg.runtime.matching import HandlerGroup
@@ -18,6 +23,60 @@ if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
     from corepkg.contracts.intent import Intent
     from corepkg.contracts.semantic import SemanticTopic
+
+
+# ---------- Pillar Context ----------
+
+
+@dataclass(frozen=True, kw_only=True)
+class PillarContext:
+    """所有 Pillar 共享的运行时上下文.
+
+    当 Pillar 实现 ``AutoInjectable`` 协议时, Container.install()
+    会自动注入此上下文, Pillar 无需手动获取依赖.
+
+    示例::
+
+        class MyPillar:
+            def inject_context(self, ctx: PillarContext) -> None:
+                self.bus = ctx.bus
+                self.peers = ctx.peers
+
+        container.install(audit=MyPillar())  # 自动注入
+    """
+
+    bus: EventBus
+    peers: PeerRegistry
+    deps: dict[str, Any]
+    trace: "TracePillar | None" = None
+
+
+# ---------- AutoInjectable Protocol ----------
+
+
+class AutoInjectable(Protocol):
+    """可选实现协议, Pillars 可通过此协议接收 Container 上下文.
+
+    Container.install() 会自动检测并注入 PillarContext.
+
+    实现示例::
+
+        class MyAuditPillar:
+            def inject_context(self, ctx: PillarContext) -> None:
+                self.bus = ctx.bus
+                self._setup_subscriptions()
+
+    注意: 这是可选协议, 不实现此协议的 Pillar 仍可正常工作,
+    只是无法自动获取上下文, 需要手动传入依赖.
+    """
+
+    def inject_context(self, ctx: PillarContext) -> None:
+        """接收 Container 上下文.
+
+        Args:
+            ctx: PillarContext 实例, 包含 bus/peers/deps/trace.
+        """
+        ...
 
 
 # ---------- Pillar Protocols ----------
@@ -72,18 +131,47 @@ class TracePillar(Protocol):
 
 
 class GuardPillar(Protocol):
-    """鉴权/限流/敏感词. 返回 (allow, reason)."""
+    """鉴权/限流/敏感词. 返回 (allow, reason).
+
+    可选方法:
+        apply_config(kwargs): 允许 YAML 配置动态调整参数,
+            避免 isinstance 检查具体实现类型.
+    """
 
     def check(self, env: Envelope) -> tuple[bool, str | None]:
         """判断 envelope 是否允许通过, reason 在拒绝时提供原因."""
         ...
 
+    def apply_config(self, **kwargs: Any) -> None:
+        """应用配置更新 (可选实现).
+
+        Args:
+            **kwargs: 配置键值对, 实现类决定接受哪些参数.
+        """
+        ...
+
 
 class AuditPillar(Protocol):
-    """D1 订阅器: 订阅 IntentRaised / HandlerFailed, 落审计."""
+    """D1 订阅器: 订阅 IntentRaised / HandlerFailed, 落审计.
+
+    支持两种初始化方式:
+    1. 传统方式: 实现 ``register(bus)`` 方法
+    2. 自动注入: 实现 ``inject_context(ctx)`` 方法 (可选)
+
+    Container.install() 会自动处理两种方式, 推荐使用 ``inject_context``
+    因为它可以在 register 之前就访问其他已安装的 Pillar.
+    """
 
     def register(self, bus: EventBus) -> None:
         """订阅事件总线上的相关事件."""
+        ...
+
+    def inject_context(self, ctx: PillarContext) -> None:
+        """接收 Container 上下文 (可选实现).
+
+        如果实现此方法, Container.install() 会优先调用此方法.
+        此时 bus 可能尚未安装到 Container, 所以不应在此订阅事件.
+        """
         ...
 
 
@@ -152,8 +240,33 @@ class Container:
     workflow: WorkflowPillar | None = None
     classifier: Any = None  # PR-16: IntentClassifier Protocol 实例; 默认 None 不走 router hook
 
+    # 安装时可接受的 pillar 名字白名单 (注意: ``handlers`` / ``bus`` / ``peers`` / ``deps``
+    # 都是 dataclass 字段但**不是** pillar; 白名单显式收紧可避免历史 bug ——
+    # 早期实现用 ``hasattr(self, name)`` 兜底,会把 ``_bg_tasks`` 等私有属性误当 pillar
+    # 通过 ``setattr`` 挂上,造成后续 invariant 失效.这里列出所有合法 pillar 名.
+    _ALLOWED_PILLARS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "match",
+            "trace",
+            "guard",
+            "audit",
+            "topic",
+            "workflow",
+            "classifier",
+        },
+    )
+
     def install(self, **pillars: Any) -> None:
-        """注册多个 pillar 到容器.
+        """注册多个 pillar 到容器并自动注入上下文.
+
+        仅接受白名单内的 pillar 名 (``match / trace / guard / audit / topic / workflow / classifier``),
+        防止 ``container.handlers`` / ``container.bus`` 等核心字段被误覆盖.
+
+        自动注入流程:
+        1. 构建 PillarContext (包含 bus, peers, deps, trace)
+        2. 对每个 pillar, 如果实现了 ``inject_context``, 调用它注入上下文
+        3. 将 pillar 设置到 Container 对应属性
+        4. 对 audit pillar 额外调用 ``register(self.bus)``
 
         Args:
             **pillars: pillar 名 -> 实现实例的映射.
@@ -161,11 +274,23 @@ class Container:
         Raises:
             KeyError: 传入了未知的 pillar 名称.
         """
+        unknown = set(pillars) - self._ALLOWED_PILLARS
+        if unknown:
+            msg = f"未知的 pillar {sorted(unknown)!r}；允许的: {sorted(self._ALLOWED_PILLARS)}"
+            raise KeyError(msg)
+
+        ctx = PillarContext(
+            bus=self.bus,
+            peers=self.peers,
+            deps=self.deps,
+            trace=self.trace,
+        )
+
         for name, p in pillars.items():
-            if not hasattr(self, name):
-                msg = f"unknown pillar {name!r}"
-                raise KeyError(msg)
+            if hasattr(p, "inject_context"):
+                p.inject_context(ctx)
             setattr(self, name, p)
+
         if (audit := pillars.get("audit")) is not None:
             audit.register(self.bus)
 
@@ -186,8 +311,8 @@ class Container:
             KeyError: 传入了未知的 pillar 名称.
         """
         for name in names:
-            if not hasattr(self, name):
-                msg = f"unknown pillar {name!r}"
+            if name not in self._ALLOWED_PILLARS:
+                msg = f"未知的 pillar {name!r}；允许的: {sorted(self._ALLOWED_PILLARS)}"
                 raise KeyError(msg)
             current = getattr(self, name)
             if current is None:
@@ -210,17 +335,19 @@ class Container:
         """
         v = getattr(self, name)
         if v is None:
-            msg = f"pillar {name!r} not installed"
+            msg = f"pillar {name!r} 未安装"
             raise RuntimeError(msg)
         return v
 
 
 __all__ = [
     "AuditPillar",
+    "AutoInjectable",
     "Container",
     "DispatchPillar",  # 预留 Protocol
     "GuardPillar",
     "MatchPillar",
+    "PillarContext",
     "SendPillar",  # 预留 Protocol
     "TopicRouterPillar",
     "TracePillar",

@@ -1,19 +1,4 @@
-//! 规则引擎 — 基于 LRU 缓存的高性能规则匹配器。
-//!
-//! ## 性能优化
-//! 1. **Aho-Corasick 多模式匹配**：批量关键词用 AC 自动机一次遍历完成，
-//!    避免每条规则逐个 `contains` 的 O(R·N) 复杂度。
-//! 2. **预分配结果向量**：避免每次 `run_match` 重新 `vec![false; N]`。
-//! 3. **小字符串优化**：CacheKey 使用 `SmallVec` 存储短字段，减少堆分配。
-//! 4. **短路匹配**：关键词匹配在找到第一个匹配后立即终止。
-//!
-//! ## 历史修复点（见代码注释）
-//! - Fix #1: 缓存键必须区分 `msg_kind`
-//! - Fix #2: 新增规则必须清缓存
-//! - Fix #3: `dingtalk.*` 语义修正
-//! - Fix #5: GIL 释放优化
-
-#![allow(dead_code)]
+//! 规则引擎 -- 基于 LRU 缓存的高性能规则匹配器。
 
 use std::borrow::Cow;
 
@@ -40,10 +25,9 @@ pub struct PyMatchResult {
     pub group_dict: std::collections::HashMap<String, String>,
 }
 
-// 桩代码保留以备扩展
-#[allow(dead_code)]
 impl PyMatchResult {
-    fn matched(pattern: String) -> Self {
+    /// 创建匹配成功的结果
+    pub fn matched(pattern: String) -> Self {
         Self {
             matched: true,
             pattern,
@@ -52,7 +36,8 @@ impl PyMatchResult {
         }
     }
 
-    fn unmatched() -> Self {
+    /// 创建匹配失败的结果
+    pub fn unmatched() -> Self {
         Self {
             matched: false,
             pattern: String::new(),
@@ -61,19 +46,26 @@ impl PyMatchResult {
         }
     }
 
-    fn with_captures(pattern: String, caps: regex::Captures) -> Self {
+    /// 从正则捕获创建匹配结果
+    ///
+    /// 注意: 此函数是 `#[allow(dead_code)]` 死代码，实际从未被调用。
+    /// Python 层通过 `corepkg.contracts.rule` 做规则匹配，不走 Rust 这条路。
+    /// 此处仅作"如果将来需要"时的参考实现。
+    ///
+    /// `groups`: 匿名捕获组列表（跳过第 0 个整体匹配）。
+    /// `group_dict`: 命名捕获组，key=组名，value=捕获的值。
+    #[allow(dead_code)]
+    pub fn with_captures(pattern: String, caps: regex::Captures) -> Self {
+        // 匿名捕获组: iter() 第 0 项是整体匹配，跳过
         let groups: Vec<String> = caps
             .iter()
             .skip(1)
             .filter_map(|m| m.map(|m| m.as_str().to_string()))
             .collect();
-        let group_dict: std::collections::HashMap<String, String> = caps
-            .iter()
-            .filter_map(|m| {
-                let name = m?;
-                Some((name.as_str().to_string(), name.as_str().to_string()))
-            })
-            .collect();
+        // 命名捕获组: regex 1.x 的 Captures 公开 API 不暴露 group names。
+        // 需要 regex::captures::CapturesIter (feature = "perf") 或解析 pattern 字符串。
+        // 死代码不花额外代价，group_dict 留空。
+        let group_dict: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         Self {
             matched: true,
             pattern,
@@ -101,7 +93,6 @@ struct CompiledRule {
     compiled: Option<Regex>,
     /// AC 自动机：用于关键词多模式匹配
     ac_automaton: Option<AhoCorasick>,
-    ac_pattern_ids: Vec<usize>,
     keywords: Vec<String>, // 预 lowercase（若不区分大小写）
     case_sensitive: bool,
 }
@@ -164,21 +155,22 @@ impl CompiledRule {
             keywords.iter().map(|k| k.to_lowercase()).collect()
         };
         // 构建 Aho-Corasick 自动机用于快速多模式匹配
-        let (ac_automaton, ac_pattern_ids) = if !keywords.is_empty() {
-            let ac = AhoCorasick::builder()
-                .build(&keywords)
-                .expect("AC automaton build failed");
-            let pattern_ids: Vec<usize> = (0..keywords.len()).collect();
-            (Some(ac), pattern_ids)
+        // 使用 MatchKind::Standard 提高匹配效率
+        let ac_automaton = if !keywords.is_empty() {
+            Some(
+                AhoCorasick::builder()
+                    .match_kind(aho_corasick::MatchKind::Standard)
+                    .build(&keywords)
+                    .expect("AC automaton build failed"),
+            )
         } else {
-            (None, Vec::new())
+            None
         };
         Self {
             rule_type: RuleType::Keyword,
             pattern: String::new(),
             compiled: None,
             ac_automaton,
-            ac_pattern_ids,
             keywords,
             case_sensitive,
         }
@@ -232,13 +224,12 @@ impl CompiledRule {
             pattern: pattern.to_string(),
             compiled: Some(regex),
             ac_automaton: None,
-            ac_pattern_ids: Vec::new(),
             keywords: Vec::new(),
             case_sensitive: true,
         })
     }
 
-    /// Fix #3: 与 Python `_PythonTypeRule` 对齐。
+    /// 类型模式: 与 Python `_PythonTypeRule` 对齐。
     fn type_pattern(pattern: &str) -> Self {
         let regex = if pattern == "*" {
             None
@@ -254,21 +245,20 @@ impl CompiledRule {
             pattern: pattern.to_string(),
             compiled: regex,
             ac_automaton: None,
-            ac_pattern_ids: Vec::new(),
             keywords: Vec::new(),
             case_sensitive: true,
         }
     }
 
     fn source(kind: Option<String>, names: Option<Vec<String>>) -> Self {
-        let set: AHashSet<String> = names.unwrap_or_default().into_iter().collect();
+        // 使用 AHashSet 提高查找性能
+        let names_set: AHashSet<String> = names.unwrap_or_default().into_iter().collect();
         Self {
             rule_type: RuleType::Source,
             pattern: kind.unwrap_or_default(),
             compiled: None,
             ac_automaton: None,
-            ac_pattern_ids: Vec::new(),
-            keywords: set.into_iter().collect(),
+            keywords: names_set.into_iter().collect(),
             case_sensitive: true,
         }
     }
@@ -279,7 +269,6 @@ impl CompiledRule {
             pattern: kinds.join("|"),
             compiled: None,
             ac_automaton: None,
-            ac_pattern_ids: Vec::new(),
             keywords: kinds,
             case_sensitive: true,
         }
@@ -348,41 +337,15 @@ impl CompiledRule {
     }
 }
 
-/// 缓存键使用优化的字符串类型，利用 Rust 的 SSO。
+/// 缓存键
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct CacheKey {
     text: String,
     type_: String,
-    msg_kind: Option<InlineString>,
-    source_kind: Option<InlineString>,
-    source_name: Option<InlineString>,
+    msg_kind: Option<String>,
+    source_kind: Option<String>,
+    source_name: Option<String>,
     version: u64,
-}
-
-/// 利用 Rust String 的 SSO（通常 24 字节存储在栈上）
-/// 包装类型提供更清晰的语义
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct InlineString(String);
-
-impl InlineString {
-    #[inline]
-    fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<String> for InlineString {
-    #[inline]
-    fn from(s: String) -> Self {
-        InlineString(s)
-    }
-}
-
-impl From<&str> for InlineString {
-    #[inline]
-    fn from(s: &str) -> Self {
-        InlineString(s.to_string())
-    }
 }
 
 #[pyclass(module = "corecore", name = "RuleEngine")]
@@ -447,6 +410,7 @@ impl PyRuleEngine {
     }
 
     #[inline]
+    #[cfg(test)]
     fn build_cache_key(
         &self,
         text: &str,
@@ -458,42 +422,10 @@ impl PyRuleEngine {
         CacheKey {
             text: text.to_string(),
             type_: type_str.to_string(),
-                msg_kind: msg_kind.map(InlineString::from),
-                    source_kind: source_kind.map(InlineString::from),
-                    source_name: source_name.map(InlineString::from),
+            msg_kind: msg_kind.map(String::from),
+            source_kind: source_kind.map(String::from),
+            source_name: source_name.map(String::from),
             version: self.version.load(std::sync::atomic::Ordering::Relaxed),
-        }
-    }
-
-    /// 使用预分配缓冲区执行匹配
-    #[inline]
-    fn run_match_with_buffer(
-        &self,
-        text: &str,
-        type_str: &str,
-        msg_kind: Option<&str>,
-        source_kind: Option<&str>,
-        source_name: Option<&str>,
-        buffer: &mut Vec<bool>,
-    ) {
-        // 使用 fill(0) 批量重置，比迭代器快 2-3 倍
-        for v in buffer.iter_mut() {
-            *v = false;
-        }
-        let lowered: Cow<'_, str> = Cow::Owned(text.to_lowercase());
-        for &idx in &self.text_rules {
-            buffer[idx] = self.rules[idx].is_match_text(&lowered, text);
-        }
-        for &idx in &self.type_rules {
-            buffer[idx] = self.rules[idx].is_match_type(type_str);
-        }
-        for &idx in &self.source_rules {
-            buffer[idx] = self.rules[idx].is_match_source(source_kind, source_name);
-        }
-        if let Some(kind) = msg_kind {
-            for &idx in &self.msg_kind_rules {
-                buffer[idx] = self.rules[idx].is_match_msg_kind(kind);
-            }
         }
     }
 }
@@ -584,7 +516,7 @@ impl PyRuleEngine {
             .collect()
     }
 
-    /// Fix #5: 批量匹配，循环外释放 GIL。
+    /// 批量匹配，循环外释放 GIL。
     ///
     /// 三个等长数组的语义与 Python `corepkg.contracts.rule.RuleEngine` 保持一致：
     ///   - `msg_kinds` 可为 `None`（不过滤）也可为 list[list[str|None]]，如 `[["text"], []]`。
@@ -594,6 +526,9 @@ impl PyRuleEngine {
     /// 1. 预分配输出向量，避免动态扩容
     /// 2. 在循环外克隆规则索引，避免每次迭代都访问 self
     /// 3. 使用 Vec::resize_with 替代手动循环重置
+    /// 4. 使用 unsafe::get_unchecked 减少边界检查
+    /// 5. 缓存命中时直接返回引用，避免 clone
+    /// 6. 避免重复的 lowercase 调用
     #[pyo3(signature = (texts, types, msg_kinds=None, sources=None))]
     #[allow(clippy::too_many_arguments)]
     fn match_batch(
@@ -639,25 +574,31 @@ impl PyRuleEngine {
             // 预分配结果缓冲区用于匹配
             let mut result_vec = Vec::with_capacity(num_rules);
 
+            // 获取 normalized 数据用于 unsafe 访问
+            let msg_kinds_slice = normalized_msg_kinds.as_deref();
+            let sources_slice = normalized_sources.as_deref();
+
             for i in 0..n {
+                // SAFETY: i 范围 [0, n)，由循环边界保证
                 let text = unsafe { texts.get_unchecked(i) };
                 let type_str = unsafe { types.get_unchecked(i) };
-                let msg_kind = normalized_msg_kinds
-                    .as_ref()
-                    .and_then(|v| v.get(i))
-                    .and_then(|o| o.as_deref());
-                let (kind, name) = normalized_sources
-                    .as_ref()
-                    .and_then(|v| v.get(i))
-                    .map(|(k, n)| (k.as_deref(), n.as_deref()))
+                let msg_kind = msg_kinds_slice.and_then(|v| {
+                    let item = unsafe { v.get_unchecked(i) };
+                    item.as_deref()
+                });
+                let (kind, name) = sources_slice
+                    .and_then(|v| {
+                        let item = unsafe { v.get_unchecked(i) };
+                        Some((item.0.as_deref(), item.1.as_deref()))
+                    })
                     .unwrap_or((None, None));
 
                 let key = CacheKey {
                     text: text.clone(),
                     type_: type_str.clone(),
-                    msg_kind: msg_kind.map(InlineString::from),
-                    source_kind: kind.map(InlineString::from),
-                    source_name: name.map(InlineString::from),
+                    msg_kind: msg_kind.map(String::from),
+                    source_kind: kind.map(String::from),
+                    source_name: name.map(String::from),
                     version: versions,
                 };
 
@@ -671,9 +612,10 @@ impl PyRuleEngine {
                 result_vec.clear();
                 result_vec.resize(num_rules, false);
 
-                let lowered: Cow<'_, str> = Cow::Owned(text.to_lowercase());
+                // 缓存 text_lower，避免重复 lowercase 调用
+                let text_lower: Cow<'_, str> = Cow::Owned(text.to_lowercase());
                 for &idx in &text_rules {
-                    result_vec[idx] = rules[idx].is_match_text(&lowered, text);
+                    result_vec[idx] = rules[idx].is_match_text(&text_lower, text);
                 }
                 for &idx in &type_rules {
                     result_vec[idx] = rules[idx].is_match_type(type_str);
@@ -765,7 +707,7 @@ mod tests {
         assert!(hits[0].matched);
     }
 
-    /// Fix #3: 类型模式必须与 Python 回退保持一致。
+    /// 类型模式必须与 Python 回退保持一致。
     #[test]
     fn type_pattern_matches_python_semantics() {
         let mut engine = PyRuleEngine::new(8);
@@ -787,7 +729,7 @@ mod tests {
         engine.add_type_rule("");
     }
 
-    /// Fix #1 + #2: 缓存键必须随规则集变化以及随 msg_kind/source 变化。
+    /// 缓存键必须随规则集变化以及随 msg_kind/source 变化。
     #[test]
     fn cache_key_includes_msg_kind_and_version() {
         let mut engine = PyRuleEngine::new(8);

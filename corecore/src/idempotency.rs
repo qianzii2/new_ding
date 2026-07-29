@@ -1,16 +1,4 @@
-//! 幂等存储 — 线程安全、带 TTL 与容量上限的幂等 claim。
-//!
-//! ## 历史漏洞（已修复）
-//! 1. **`claim` 会无条件覆盖旧条目**：旧 `entries.insert(key, Processing)`
-//!    即使 key 已存在且已完成也会覆盖，导致 Completed → Processing 翻转。
-//!    现在使用 `DashMap::entry()` 原子地“先查后写”，并记录 generation。
-//! 2. **缺乏 fencing token**：`complete` / `release` 不区分持有者，旧 worker
-//!    可以误完成或删除新 worker 的 claim。本次为 `claim` 增加 generation 标记，
-//!    `complete`/`release` 必须传入与 claim 时相同的 token 才能生效。
-//! 3. **`claim_batch` 的批量逻辑等价于串行 `claim`，但需保持原子语义**，因此复用
-//!    同一条 atomic 路径，不再独立实现。
-//! 4. **`stats` 不区分 expired / processing / completed**：旧逻辑会将过期
-//!    条目一并计入。本次在 stats 中先过滤。
+//! 幂等存储 -- 线程安全、带 TTL 与容量上限的幂等 claim。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -148,7 +136,7 @@ impl PyIdempotencyStore {
         for key in expired {
             self.entries.remove(&key);
         }
-        // Fix #2(b): 仅在超过容量上限时淘汰 completed；in-flight 不能误删。
+        // 仅在超过容量上限时淘汰 completed；in-flight 不能误删。
         let current = self.entries.len();
         if current > self.max_size {
             // 处理中条目也要被计入；这里我们只在 completed 数量足够时淘汰，
@@ -239,12 +227,12 @@ impl PyIdempotencyStore {
         self.claim_inner(key)
     }
 
-    /// Fix #2(a): 接受 generation 作为 fencing token。
+    /// 接受 generation 作为 fencing token。
     fn complete(&self, key: &str, generation: u64) -> bool {
         self.complete_inner(key, generation)
     }
 
-    /// Fix #2(c): 接受 generation，误传的 token 会被忽略。
+    /// 接受 generation，误传的 token 会被忽略。
     fn release(&self, key: &str, generation: u64) {
         self.release_inner(key, generation);
     }
@@ -436,7 +424,7 @@ mod tests {
         assert!(again.was_completed);
     }
 
-    /// 历史漏洞回归测试：complete 无法被旧 generation 误完成。
+    /// 回归测试：complete 无法被旧 generation 误完成。
     #[test]
     fn complete_with_wrong_generation_is_rejected() {
         let store = fixture();
@@ -446,7 +434,7 @@ mod tests {
         assert!(!store.complete_inner("k1", 9999));
     }
 
-    /// 历史漏洞回归测试：release 仅清理当前 holder 的条目。
+    /// 回归测试：release 仅清理当前 holder 的条目。
     #[test]
     fn release_with_wrong_generation_is_noop() {
         let store = fixture();

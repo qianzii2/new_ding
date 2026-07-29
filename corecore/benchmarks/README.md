@@ -8,8 +8,8 @@
 |------|------|
 | `benchmark.py` | 主要性能基准测试脚本 |
 | `profiler.py` | 带内存分析的基准测试框架 |
-| `optimization_loop.py` | 自动化优化迭代器 |
 | `auto_optimizer.py` | 优化策略框架 |
+| `optimization_loop.py` | 自动化优化迭代器 |
 
 ## 快速开始
 

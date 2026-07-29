@@ -14,4 +14,17 @@ __all__ 或实现。
 结构:
 - 顶层:跨领域契约(同时覆盖 corepkg + app)—— ``test_public_api_surface``
 - corepkg/:按被测代码模块划分的 corepkg 子契约 —— 镜像 ``tests/unit/core/``
+
+设计说明:``pytestmark`` 放在包级 ``__init__`` 而非每个测试模块,
+是因为 ``corepkg/`` 子目录中 9 个测试文件手工维护 marker 容易漏
+(早期出现过漏标 -> ``pytest -m contract`` 实际少收 4 个用例)。
+子包 ``tests/contract/corepkg/__init__.py`` 自身也再 declare 一遍
+``pytest.mark.contract``,使``pytest -m contract`` 在任意子目录运行时
+都生效;两处声明不会叠加, pytest 内部按"最近模块"去重。
 """
+
+from __future__ import annotations
+
+import pytest
+
+pytestmark = pytest.mark.contract
