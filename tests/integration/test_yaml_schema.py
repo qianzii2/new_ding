@@ -90,7 +90,7 @@ def full_config() -> dict:
                 "peers": [
                     {
                         "name": "peer1",
-                        "host": "192.168.1.1",
+                        "host": "{{TEST_PEER_HOST}}",
                         "health_port": 8080,
                     },
                 ],

@@ -20,6 +20,44 @@ from corepkg.runtime.source import DispatchFn, Source
 logger = get_logger(__name__)
 
 
+def build_erp_envelope(
+    source_name: str,
+    source_kind: SourceKind,
+    data: dict[str, Any],
+) -> Envelope:
+    """构建 ERP Envelope,ERP Client/Server 共用.
+
+    trace_id 永远本地生成,不采信上游 payload 里的同名字段(防劫持).
+
+    Args:
+        source_name: source 名称.
+        source_kind: source 类型.
+        data: 原始消息 JSON dict.
+
+    Returns:
+        Envelope: 构造好的 Envelope.
+    """
+    msg_type = str(data.get("type", ""))
+    payload = data.get("payload") or {}
+    if not isinstance(payload, dict):
+        payload = {"value": payload}
+    text = str(payload.get("content", "") or "")
+    upstream = data.get("trace_id")
+    return Envelope(
+        id=new_envelope_id(),
+        type=msg_type or "erp.message",
+        source=SourceRef(kind=source_kind, name=source_name),
+        msg_kind=MsgKind.TEXT,
+        text=text,
+        content=payload,
+        raw=data,
+        sender_name=str(payload.get("sender", "") or "") or None,
+        trace_id=new_trace_id(),
+        upstream_trace_id=str(upstream)[:12] if upstream else None,
+        topic=topic_from_type(msg_type or "erp.message"),
+    )
+
+
 class _ErpClientSource(Source):
     """用 websockets.connect 主动连 ERP.ws_url 中的 host:port 决定连接..
 
@@ -79,14 +117,8 @@ class _ErpClientSource(Source):
         async for raw in ws:
             if not self._running:
                 break
-            try:
-                data = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(data, dict):
-                continue
-            env = self._build_envelope(data)
-            if self._dispatch is not None:
+            env = self._try_parse_and_build(raw)
+            if env is not None and self._dispatch is not None:
                 try:
                     await self._dispatch(env)
                 except Exception as exc:
@@ -119,14 +151,8 @@ class _ErpClientSource(Source):
             async for raw in ws:
                 if not self._running:
                     break
-                try:
-                    data = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(data, dict):
-                    continue
-                env = self._build_envelope(data)
-                if self._dispatch is not None:
+                env = self._try_parse_and_build(raw)
+                if env is not None and self._dispatch is not None:
                     try:
                         await self._dispatch(env)
                     except Exception as exc:
@@ -136,28 +162,18 @@ class _ErpClientSource(Source):
                             exc,
                         )
 
+    def _try_parse_and_build(self, raw: str) -> Envelope | None:
+        """尝试解析原始消息为 Envelope,失败返回 None."""
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        return self._build_envelope(data)
+
     def _build_envelope(self, data: dict[str, Any]) -> Envelope:
-        msg_type = str(data.get("type", ""))
-        payload = data.get("payload") or {}
-        if not isinstance(payload, dict):
-            payload = {"value": payload}
-        text = str(payload.get("content", "") or "")
-        # trace_id 永远本地生成,不采信上游 payload 里的同名字段
-        local_trace = new_trace_id()
-        upstream = data.get("trace_id")
-        return Envelope(
-            id=new_envelope_id(),
-            type=msg_type or "erp.message",
-            source=SourceRef(kind=SourceKind.ERP, name=self.name),
-            msg_kind=MsgKind.TEXT,
-            text=text,
-            content=payload,
-            raw=data,
-            sender_name=str(payload.get("sender", "") or "") or None,
-            trace_id=local_trace,
-            upstream_trace_id=str(upstream)[:12] if upstream else None,
-            topic=topic_from_type(msg_type or "erp.message"),
-        )
+        return build_erp_envelope(self.name, SourceKind.ERP, data)
 
     @override
     async def stop(self) -> None:
@@ -175,4 +191,4 @@ class _ErpClientSource(Source):
 ErpClientSource = _ErpClientSource
 
 
-__all__ = ["ErpClientSource"]
+__all__ = ["ErpClientSource", "build_erp_envelope"]

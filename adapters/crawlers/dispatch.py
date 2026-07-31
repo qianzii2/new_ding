@@ -1,32 +1,53 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""调度系统爬虫 — 10.238.1.245 运营平台数据抓取.
+"""调度系统爬虫 — 内部运营平台数据抓取.
 
 使用 @CrawlerRegistry.register 注册到爬虫中心.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, TypeVar, override
 
 import polars as pl
 import requests
+
+from corepkg.runtime.logging import get_logger
 
 from adapters.crawlers.base import (
     BaseCrawler,
     CrawlerRegistry,
     IdentityConfig,
 )
+from adapters.crawlers.base.errors import SessionExpiredError
 
-BASE_URL = "http://10.238.1.245"
+if TYPE_CHECKING:
+    from adapters.crawlers.base.browser_instance import BrowserInstance
+
+_T = TypeVar("_T")
+
+_logger = get_logger(__name__)
+
+BASE_URL = "http://{{DISPATCH_HOST}}"
 QUEUE_API = f"{BASE_URL}/yy/cmos-sdp/callInSkill/getSkillGroup"
 LOGIN_SKILL_API = f"{BASE_URL}/yy/cmos-sdp/agentOpera/getLoginSkillIds"
 TOUCH_API = f"{BASE_URL}/yy/cmos-sdp/reportForm/getDailyTouch"
 TOUCH_RECORD_API = f"{BASE_URL}/yy/cmos-sdp/reportForm/getTouchRecord"
 _DEFAULT_CONCURRENCY = 8
+
+
+_SESSION_EXPIRY_SECONDS = 3600  # 会话有效期 1 小时
+
+
+def _is_session_expired(session: DispatchSession) -> bool:
+    """检查会话是否接近过期."""
+    fetched = datetime.fromisoformat(session.fetched_at)
+    age = (datetime.now() - fetched).total_seconds()
+    return age > _SESSION_EXPIRY_SECONDS
 
 
 @dataclass
@@ -44,6 +65,7 @@ class DispatchSession:
 
 
 def _extract_session(page: Any) -> DispatchSession | None:
+    """从页面 sessionStorage/localStorage 提取会话信息."""
     try:
         session_storage = page.evaluate("() => sessionStorage")
         local_storage = page.evaluate("() => localStorage")
@@ -65,12 +87,13 @@ def _extract_session(page: Any) -> DispatchSession | None:
             fetched_at=datetime.now().isoformat(),
         )
     except Exception:
+        _logger.debug("从页面提取会话信息失败", exc_info=True)
         return None
 
 
 def _build_headers(session: DispatchSession) -> dict[str, str]:
     return {
-        "Host": "10.238.1.245",
+        "Host": "{{DISPATCH_HOST}}",
         "Connection": "keep-alive",
         "Accept": "*/*",
         "X-Requested-With": "XMLHttpRequest",
@@ -92,7 +115,7 @@ def _build_headers(session: DispatchSession) -> dict[str, str]:
 
 
 def _form_encode(data: dict[str, Any]) -> str:
-    """Encode a dictionary into URL form format.
+    """URL-encode a dictionary into form format.
 
     Args:
         data: Dictionary to encode.
@@ -100,7 +123,7 @@ def _form_encode(data: dict[str, Any]) -> str:
     Returns:
         URL-encoded string in key=value&key=value format.
     """
-    return "&".join(f"{k}={v}" for k, v in data.items())
+    return urllib.parse.urlencode(data, safe="")
 
 
 def fetch_queue_status(
@@ -134,7 +157,6 @@ def fetch_queue_status(
         timeout=30,
     )
     resp.raise_for_status()
-
     rsp_data = resp.json()
     attch_list = rsp_data.get("RSP", {}).get("ATTCH", [])
 
@@ -200,7 +222,6 @@ def fetch_daily_touch(
         timeout=30,
     )
     resp.raise_for_status()
-
     data = resp.json()
     records = data.get("data", {}).get("records", [])
 
@@ -295,7 +316,7 @@ def fetch_login_skill_ids(session: DispatchSession) -> list[str]:
 @CrawlerRegistry.register(
     name="dispatch",
     display_name="调度系统爬虫",
-    description="10.238.1.245 运营平台数据抓取",
+    description="内部运营平台数据抓取",
     tags=["erp", "内部系统", "排队监控"],
 )
 class DispatchCrawler(BaseCrawler):
@@ -325,8 +346,25 @@ class DispatchCrawler(BaseCrawler):
         self._sessions: dict[str, DispatchSession] = {}
 
     @override
-    async def ensure_session(self, identity: str | None = None) -> DispatchSession:
-        """Ensure a valid dispatch session is established.
+    async def ensure_session(self, identity: str | None = None) -> "BrowserInstance":
+        """确保指定身份的浏览器实例存在 (返回 BrowserInstance).
+
+        如需 DispatchSession，请使用 ensure_dispatch_session()。
+        """
+        return await super().ensure_session(identity)
+
+    @override
+    async def _check_session_valid(self, inst: BrowserInstance) -> None:
+        """检查 session 是否过期, 过期则抛出 SessionExpiredError."""
+        session = _extract_session(inst.page)
+        if session is None:
+            ident = inst.identity or next(iter(self.identities))
+            msg = f"无法从 {ident} 提取会话信息, session 可能已失效"
+            raise SessionExpiredError(msg, identity=ident)
+        self._sessions[inst.identity or ""] = session
+
+    async def ensure_dispatch_session(self, identity: str | None = None) -> DispatchSession:
+        """确保有效的 DispatchSession (提取自页面).
 
         Args:
             identity: Optional identity identifier.
@@ -357,26 +395,66 @@ class DispatchCrawler(BaseCrawler):
         """
         return self._sessions.get(identity or "")
 
+    async def _fetch_queue_status_async(
+        self, session: DispatchSession, skill_group_ids: list[str]
+    ) -> pl.DataFrame:
+        return await asyncio.to_thread(fetch_queue_status, session, skill_group_ids)
+
+    async def _fetch_daily_touch_async(
+        self,
+        session: DispatchSession,
+        start_time: datetime | None,
+        end_time: datetime | None,
+        rows: int,
+    ) -> pl.DataFrame:
+        return await asyncio.to_thread(
+            fetch_daily_touch, session, start_time, end_time, rows
+        )
+
+    async def _fetch_touch_records_async(
+        self,
+        session: DispatchSession,
+        start_time: datetime | None,
+        end_time: datetime | None,
+        org_id_map: dict[str, str] | None,
+        pattern: str,
+        *,
+        page: int,
+        rows: int,
+    ) -> pl.DataFrame:
+        return await asyncio.to_thread(
+            fetch_touch_records, session, start_time, end_time, org_id_map, pattern, page=page, rows=rows
+        )
+
+    async def _fetch_login_skill_ids_async(self, session: DispatchSession) -> list[str]:
+        return await asyncio.to_thread(fetch_login_skill_ids, session)
+
+    def _run_sync(self, coro: Awaitable[_T]) -> _T:
+        """在非 async context 中运行协程; 在 async context 中抛出明确的错误."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(coro)
+        else:
+            msg = (
+                f"{self.__class__.__name__}.fetch_*() 在 async 上下文中不可用; "
+                "请使用 async 变体方法 (await the async version)"
+            )
+            raise RuntimeError(msg)
+
     def fetch_queue_status(
         self, skill_group_ids: list[str], identity: str | None = None
     ) -> pl.DataFrame:
-        """Fetch current queue status for skill groups.
-
-        Args:
-            skill_group_ids: List of skill group IDs to query.
-            identity: Optional identity identifier.
-
-        Returns:
-            Polars DataFrame with queue metrics.
-
-        Raises:
-            RuntimeError: If ensure_session() has not been called first.
-        """
         session = self._sessions.get(identity or "")
         if session is None:
-            msg = "请先调用 ensure_session()"
+            msg = "请先调用 ensure_dispatch_session()"
             raise RuntimeError(msg)
-        return fetch_queue_status(session, skill_group_ids)
+        if _is_session_expired(session):
+            msg = "会话已过期,请重新调用 ensure_dispatch_session()"
+            raise RuntimeError(msg)
+        return self._run_sync(
+            self._fetch_queue_status_async(session, skill_group_ids)
+        )
 
     def fetch_daily_touch(
         self,
@@ -385,25 +463,16 @@ class DispatchCrawler(BaseCrawler):
         rows: int = 200,
         identity: str | None = None,
     ) -> pl.DataFrame:
-        """Fetch daily touch records.
-
-        Args:
-            start_time: Start of the time range.
-            end_time: End of the time range.
-            rows: Maximum number of records to return (default: 200).
-            identity: Optional identity identifier.
-
-        Returns:
-            Polars DataFrame with daily touch records.
-
-        Raises:
-            RuntimeError: If ensure_session() has not been called first.
-        """
         session = self._sessions.get(identity or "")
         if session is None:
-            msg = "请先调用 ensure_session()"
+            msg = "请先调用 ensure_dispatch_session()"
             raise RuntimeError(msg)
-        return fetch_daily_touch(session, start_time, end_time, rows)
+        if _is_session_expired(session):
+            msg = "会话已过期,请重新调用 ensure_dispatch_session()"
+            raise RuntimeError(msg)
+        return self._run_sync(
+            self._fetch_daily_touch_async(session, start_time, end_time, rows)
+        )
 
     def fetch_touch_records(
         self,
@@ -416,48 +485,28 @@ class DispatchCrawler(BaseCrawler):
         rows: int = 200,
         identity: str | None = None,
     ) -> pl.DataFrame:
-        """Fetch detailed touch records with pagination.
-
-        Args:
-            start_time: Start of the time range.
-            end_time: End of the time range.
-            org_id_map: Optional mapping of organization IDs.
-            pattern: Optional search pattern.
-            page: Page number for pagination (default: 1).
-            rows: Number of rows per page (default: 200).
-            identity: Optional identity identifier.
-
-        Returns:
-            Polars DataFrame with touch record details.
-
-        Raises:
-            RuntimeError: If ensure_session() has not been called first.
-        """
         session = self._sessions.get(identity or "")
         if session is None:
-            msg = "请先调用 ensure_session()"
+            msg = "请先调用 ensure_dispatch_session()"
             raise RuntimeError(msg)
-        return fetch_touch_records(
-            session, start_time, end_time, org_id_map, pattern, page=page, rows=rows
+        if _is_session_expired(session):
+            msg = "会话已过期,请重新调用 ensure_dispatch_session()"
+            raise RuntimeError(msg)
+        return self._run_sync(
+            self._fetch_touch_records_async(
+                session, start_time, end_time, org_id_map, pattern, page=page, rows=rows
+            )
         )
 
     def fetch_login_skill_ids(self, identity: str | None = None) -> list[str]:
-        """Fetch login skill IDs for the current agent.
-
-        Args:
-            identity: Optional identity identifier.
-
-        Returns:
-            List of skill IDs as strings.
-
-        Raises:
-            RuntimeError: If ensure_session() has not been called first.
-        """
         session = self._sessions.get(identity or "")
         if session is None:
-            msg = "请先调用 ensure_session()"
+            msg = "请先调用 ensure_dispatch_session()"
             raise RuntimeError(msg)
-        return fetch_login_skill_ids(session)
+        if _is_session_expired(session):
+            msg = "会话已过期,请重新调用 ensure_dispatch_session()"
+            raise RuntimeError(msg)
+        return self._run_sync(self._fetch_login_skill_ids_async(session))
 
 
 __all__ = [

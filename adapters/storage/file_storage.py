@@ -1,28 +1,94 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""JsonFileStorage — JSON 文件持久化存储."""
+"""JsonFileStorage — JSON 文件持久化存储,支持原子写入和 Hook."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 from pathlib import Path
-from typing import Any, override
+from typing import Any, Awaitable, Callable, Protocol, override
 
 import aiofiles
 
 from corepkg.runtime.ports import Storage
 
 
-class JsonFileStorage(Storage):
-    """基于 JSON 文件的持久化存储."""
+class StorageHook(Protocol):
+    """存储钩子协议."""
 
-    def __init__(self, storage_dir: str = "./data") -> None:
+    async def on_before_save(self, key: str, data: Any) -> tuple[str, Any] | None:
+        """保存前回调.
+
+        返回 ``None`` 表示不介入（保持原 key/data 不变），
+        返回 ``(new_key, new_data)`` 元组表示替换 key/data。
+        """
+
+    async def on_after_save(self, key: str, data: Any) -> None:
+        """保存后回调."""
+
+
+class JsonFileStorage(Storage):
+    """基于 JSON 文件的持久化存储,支持原子写入和 Hook."""
+
+    def __init__(
+        self,
+        storage_dir: str = "./data",
+        on_before_save: Callable[[str, Any], Awaitable[tuple[str, Any] | None] | tuple[str, Any] | None] | None = None,
+        on_after_save: Callable[[str, Any], Awaitable[None] | None] | None = None,
+    ) -> None:
         """Initialize JsonFileStorage.
 
         Args:
             storage_dir: Directory to store JSON files, defaults to "./data".
+            on_before_save: 保存前钩子.
+            on_after_save: 保存后钩子.
         """
         self.storage_dir = Path(storage_dir)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self._hooks: list[StorageHook] = []
+        self._lock = asyncio.Lock()
+
+        # NOTE: 即使不传回调参数也要设置实例方法，否则调用时 AttributeError。
+        if on_before_save:
+            self._on_before_save = on_before_save
+        if on_after_save:
+            self._on_after_save = on_after_save
+
+    async def _default_before_save(self, key: str, data: Any) -> tuple[str, Any]:
+        return (key, data)
+
+    async def _default_after_save(self, key: str, data: Any) -> None:
+        pass
+
+    def _get_before_save(self) -> Callable[..., Awaitable[tuple[str, Any] | None]]:
+        return getattr(self, "_on_before_save", self._default_before_save)
+
+    def _get_after_save(self) -> Callable[..., Awaitable[None]]:
+        return getattr(self, "_on_after_save", self._default_after_save)
+
+    def add_hook(self, hook: StorageHook) -> None:
+        """添加钩子实例."""
+        self._hooks.append(hook)
+
+    async def _call_before_save(self, key: str, data: Any) -> tuple[str, Any]:
+        """执行保存前钩子链."""
+        cb = self._get_before_save()
+        result = await cb(key, data)
+        if result is not None:
+            key, data = result
+        for hook in self._hooks:
+            res = await hook.on_before_save(key, data)
+            if res is not None:
+                key, data = res
+        return (key, data)
+
+    async def _call_after_save(self, key: str, data: Any) -> None:
+        """执行保存后钩子链."""
+        for hook in self._hooks:
+            await hook.on_after_save(key, data)
+        cb = self._get_after_save()
+        await cb(key, data)
 
     def _path(self, key: str) -> Path:
         """Get file path for key.
@@ -34,10 +100,23 @@ class JsonFileStorage(Storage):
 
     @override
     async def save(self, key: str, data: Any) -> None:
-        """保存数据到文件."""
+        """原子写入: 先写 .tmp 再 rename,防止崩溃损坏数据.
+
+        Args:
+            key: 存储键.
+            data: 要存储的数据.
+        """
+        key, data = await self._call_before_save(key, data)
         path = self._path(key)
-        async with aiofiles.open(path, "w", encoding="utf-8") as f:
-            await f.write(json.dumps(data, ensure_ascii=False, indent=2))
+        tmp_path = path.with_suffix(".tmp")
+
+        async with self._lock:
+            async with aiofiles.open(tmp_path, "w", encoding="utf-8") as f:
+                await f.write(json.dumps(data, ensure_ascii=False, indent=2))
+
+            os.replace(tmp_path, path)
+
+        await self._call_after_save(key, data)
 
     @override
     async def load(self, key: str) -> Any | None:
@@ -52,5 +131,23 @@ class JsonFileStorage(Storage):
         async with aiofiles.open(path, encoding="utf-8") as f:
             return json.loads(await f.read())
 
+    @override
+    async def set(self, key: str, data: Any) -> None:
+        """设置存储值,同 save."""
+        await self.save(key, data)
 
-__all__ = ["JsonFileStorage"]
+    @override
+    async def get(self, key: str) -> Any | None:
+        """获取存储值,同 load."""
+        return await self.load(key)
+
+    @override
+    async def delete(self, key: str) -> None:
+        """删除存储文件."""
+        async with self._lock:
+            path = self._path(key)
+            if path.exists():
+                path.unlink()
+
+
+__all__ = ["JsonFileStorage", "StorageHook"]

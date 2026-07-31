@@ -1,7 +1,13 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""TickSource - 本地定时触发,产 Envelope 走 Router..
+"""TickSource - 本地定时触发,产 Envelope 走 Router.
 
 每个 tick 触发一次,构造指定 type/text 的 Envelope(source.kind=TICK).
+
+增强功能:
+- 继承 SchedulerSource 基类,统一生命周期管理
+- 支持 CalendarSpec 日历排除
+- 支持触发钩子
+- 支持每日触发次数限制
 """
 
 from __future__ import annotations
@@ -13,95 +19,141 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, override
 
-import anyio
-
+from adapters.scheduler.base import (
+    CalendarSpec,
+    DailyTriggerSpec,
+    SchedulerSource,
+)
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
 from corepkg.contracts.semantic import topic_from_type
 from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
-from corepkg.runtime.source import DispatchFn, Source
 
 logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
-class TickSpec:
-    """单个 tick 声明.."""
+class TickSpec(DailyTriggerSpec):
+    """单个 tick 声明,兼容 DailyTriggerSpec.
 
-    id: str
-    at: str  # "HH:MM"
-    env_type: str = "tick.fire"
-    text: str = ""
-    content: dict[str, Any] = field(default_factory=dict)
-
-
-class TickSource(Source):
-    """按本地时间每日 HH:MM 触发一次..
-
-    - ``use_anyio=True`` 时,sleep 用 anyio.sleep(可在 taskgroup 内被取消),
-      同时精确"睡到下个 HH:MM"取代 20s 轮询.
-    - ``use_anyio=False``(默认)保持原 20s 轮询,行为不变.
+    额外增强:
+    - calendar: 日历排除规则
+    - max_fire_per_day: 每天最大触发次数
     """
 
-    _DEFAULT_POLL_INTERVAL: float = 20.0
+    calendar: CalendarSpec = field(default_factory=CalendarSpec)
+    max_fire_per_day: int = 0  # 0 表示不限制
+
+
+class TickSource(SchedulerSource):
+    """按本地时间每日 HH:MM 触发一次.
+
+    增强:
+    - 继承 SchedulerSource,统一生命周期管理
+    - 支持 CalendarSpec 日历排除
+    - 支持触发前/后钩子
+    - 支持每日触发次数限制
+    """
 
     def __init__(
         self,
         *,
         name: str = "tick",
         ticks: list[TickSpec] | None = None,
-        use_anyio: bool = False,
     ) -> None:
         """Initialize TickSource.
 
         Args:
             name: Source name, defaults to "tick".
             ticks: Optional list of tick specs.
-            use_anyio: Whether to use anyio for sleep (allows cancellation).
         """
-        self.name = name
+        super().__init__(name=name)
         self._ticks: list[TickSpec] = list(ticks or [])
-        self._use_anyio = use_anyio
-        self._task: asyncio.Task[None] | None = None
-        self._running = False
-        self._dispatch: DispatchFn | None = None
         self._fired_today: set[tuple[str, str]] = set()
         self._last_reset_date: str | None = None
+        # 独立的暂停标记集合 (与 _fired_today 分离)
+        self._paused_ticks: set[str] = set()
 
     def add_tick(self, tick: TickSpec) -> None:
-        """添加一个 tick.."""
+        """添加一个 tick."""
         self._ticks.append(tick)
 
-    @override
-    async def start(self, dispatch: DispatchFn) -> None:
-        self._dispatch = dispatch
-        self._running = True
-        self._task = asyncio.create_task(self._loop())
+    def remove_tick(self, tick_id: str) -> bool:
+        """移除一个 tick.
 
-    async def _loop(self) -> None:
-        """主循环.."""
-        while self._running:
-            try:
-                await self._tick_once()
-            except Exception as exc:
-                logger.warning(
-                    "TickSource tick 异常 | %s: %s",
-                    type(exc).__name__,
-                    exc,
-                )
-            if self._use_anyio:
-                sleep_for = self._seconds_until_next_tick()
-                if sleep_for > 0:
-                    await anyio.sleep(sleep_for)
-            else:
-                await asyncio.sleep(self._DEFAULT_POLL_INTERVAL)
-
-    def _seconds_until_next_tick(self) -> float:
-        """Calculate seconds until the next tick.
+        Args:
+            tick_id: tick ID.
 
         Returns:
-            float: Seconds until next tick, max 60.0 if no ticks.
+            bool: 是否成功移除.
         """
+        for i, tick in enumerate(self._ticks):
+            if tick.id == tick_id:
+                self._ticks.pop(i)
+                return True
+        return False
+
+    def pause_tick(self, tick_id: str) -> bool:
+        """暂停指定 tick(不触发但保留配置).
+
+        Args:
+            tick_id: tick ID.
+
+        Returns:
+            bool: 是否成功暂停.
+        """
+        for tick in self._ticks:
+            if tick.id == tick_id:
+                self._paused_ticks.add(tick_id)
+                logger.info("Tick 已暂停 | id=%s", tick_id)
+                return True
+        return False
+
+    def resume_tick(self, tick_id: str) -> bool:
+        """恢复指定 tick.
+
+        Args:
+            tick_id: tick ID.
+
+        Returns:
+            bool: 是否成功恢复.
+        """
+        if tick_id in self._paused_ticks:
+            self._paused_ticks.remove(tick_id)
+            logger.info("Tick 已恢复 | id=%s", tick_id)
+            return True
+        return False
+
+    def list_ticks(self) -> list[str]:
+        """列出所有 tick ID."""
+        return [t.id for t in self._ticks]
+
+    def get_tick_status(self, tick_id: str) -> dict[str, Any] | None:
+        """获取 tick 状态.
+
+        Args:
+            tick_id: tick ID.
+
+        Returns:
+            状态字典,不存在返回 None.
+        """
+        for tick in self._ticks:
+            if tick.id == tick_id:
+                return {
+                    "id": tick.id,
+                    "at": tick.at,
+                    "env_type": tick.env_type,
+                    "is_paused": tick.id in self._paused_ticks,
+                    "calendar": {
+                        "exclude_weekdays": list(tick.calendar.exclude_weekdays),
+                        "exclude_dates": list(tick.calendar.exclude_dates),
+                    },
+                }
+        return None
+
+    @override
+    def _get_next_fire_seconds(self) -> float:
+        """Calculate seconds until the next tick."""
         if not self._ticks:
             return 60.0
         now = datetime.now(tz=UTC)
@@ -119,33 +171,77 @@ class TickSource(Source):
                 earliest = diff
         return earliest if earliest is not None else 60.0
 
-    async def _tick_once(self) -> None:
+    @override
+    async def _fire_due_tasks(self) -> None:
+        """检查并触发到期的 tick."""
         now = datetime.now(tz=UTC)
         today = now.strftime("%Y-%m-%d")
+
+        # 每日重置
         if today != self._last_reset_date:
             self._fired_today.clear()
             self._last_reset_date = today
+
         cur = now.strftime("%H:%M")
+
         for tick in self._ticks:
             key = (today, tick.id)
+
+            # 跳过已触发的
             if key in self._fired_today:
                 continue
+
+            # 跳过暂停的 tick
+            if tick.id in self._paused_ticks:
+                continue
+
+            # 检查时间
             if tick.at != cur:
                 continue
+
+            # 检查日历排除
+            if tick.calendar.is_excluded(now):
+                logger.debug("Tick 因日历排除跳过 | id=%s | date=%s", tick.id, today)
+                await self._notify_before_fire(tick.id)
+                await self._notify_after_fire(tick.id, False)
+                continue
+
+            # 检查每日触发次数限制
+            if tick.max_fire_per_day > 0:
+                today_fired = sum(1 for k in self._fired_today if k[0] == today and k[1] == tick.id)
+                if today_fired >= tick.max_fire_per_day:
+                    continue
+
+            # 触发
             self._fired_today.add(key)
+            self._fire_tick(tick)
+
+    def _fire_tick(self, tick: TickSpec) -> None:
+        """触发单个 tick(异步执行)."""
+        asyncio.create_task(self._fire_tick_async(tick))
+
+    async def _fire_tick_async(self, tick: TickSpec) -> None:
+        """异步触发 tick."""
+        try:
+            await self._notify_before_fire(tick.id)
             env = self._build_envelope(tick)
             if self._dispatch is not None:
-                try:
-                    await self._dispatch(env)
-                except Exception as exc:
-                    logger.warning(
-                        "tick dispatch 异常 | %s: %s",
-                        type(exc).__name__,
-                        exc,
-                    )
+                result = self._dispatch(env)
+                if inspect.isawaitable(result):
+                    await result
+            await self._notify_after_fire(tick.id, True)
+            logger.debug("TickSource 触发成功 | id=%s", tick.id)
+        except Exception as exc:
+            await self._notify_after_fire(tick.id, False)
+            logger.warning(
+                "tick dispatch 异常 | %s: %s",
+                type(exc).__name__,
+                exc,
+            )
 
     @staticmethod
     def _build_envelope(tick: TickSpec) -> Envelope:
+        """构建 Envelope."""
         return Envelope(
             id=new_envelope_id(),
             type=tick.env_type,
@@ -157,28 +253,55 @@ class TickSource(Source):
             topic=topic_from_type(tick.env_type),
         )
 
-    async def fire_now(self, tick: TickSpec) -> None:
-        """Immediately fire a tick (for testing).
+    async def fire_now(self, tick: TickSpec | str) -> None:
+        """立即触发一个 tick.
 
-        Raises:
-            RuntimeError: If the source has not been started.
+        注意:手动触发后会标记为已触发,避免同一分钟内重复触发。
+
+        Args:
+            tick: TickSpec 实例或 tick ID.
         """
         if self._dispatch is None:
             msg = "TickSource not started"
             raise RuntimeError(msg)
-        result = self._dispatch(self._build_envelope(tick))
-        if inspect.isawaitable(result):
-            await result
+
+        # 支持按 ID 查找
+        if isinstance(tick, str):
+            for t in self._ticks:
+                if t.id == tick:
+                    tick = t
+                    break
+            else:
+                msg = f"Tick not found: {tick}"
+                raise ValueError(msg)
+
+        # 标记为已触发,避免同一分钟内重复
+        today = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        key = (today, tick.id)
+        self._fired_today.add(key)
+
+        await self._notify_before_fire(tick.id)
+        env = self._build_envelope(tick)
+        try:
+            result = self._dispatch(env)
+            if inspect.isawaitable(result):
+                await result
+            await self._notify_after_fire(tick.id, True)
+        except Exception as exc:
+            await self._notify_after_fire(tick.id, False)
+            raise
 
     @override
-    async def stop(self) -> None:
-        self._running = False
-        if self._task is not None:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._task
-            self._task = None
-        self._dispatch = None
+    def pause(self) -> None:
+        """暂停调度."""
+        self._state = self.State.PAUSED
+        logger.info("TickSource 已暂停 | ticks=%d", len(self._ticks))
+
+    @override
+    def resume(self) -> None:
+        """恢复调度."""
+        self._state = self.State.RUNNING
+        logger.info("TickSource 已恢复 | ticks=%d", len(self._ticks))
 
 
 __all__ = ["TickSource", "TickSpec"]

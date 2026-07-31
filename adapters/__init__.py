@@ -12,7 +12,7 @@
 | `messaging/` | 消息收发: 钉钉 / ERP | ★★☆ |
 | `scheduler/` | 定时任务: 本地 HH:MM 触发器 | ★★☆ |
 | `storage/` | 本地存储: Cache / File / DuckDB 快照 | ★★☆ |
-| `workflows/` | Saga 持久化 | ★☆☆ |
+| `workflows/` | Saga 持久化: Store + History + Notifier | ★★☆ |
 """
 
 # crawlers
@@ -42,7 +42,16 @@ from adapters.messaging import (
 )
 
 # scheduler
-from adapters.scheduler import TickSource, TickSpec
+from adapters.scheduler import (
+    CalendarSpec,
+    IntervalSource,
+    IntervalTriggerSpec,
+    SchedulerManager,
+    SchedulerMetricsCollector,
+    SchedulerPersistence,
+    TickSource,
+    TickSpec,
+)
 
 # storage
 from adapters.storage import (
@@ -53,10 +62,23 @@ from adapters.storage import (
 )
 
 # workflows
-from adapters.workflows import DuckDbSagaStore, MemorySagaStore, SagaStore
+from adapters.workflows import (
+    DuckDbSagaStore,
+    MemorySagaStore,
+    SagaStore,
+    SagaStoreHook,
+    SagaHistory,
+    SagaRecord,
+    SagaStats,
+    StepRecord,
+    SagaNotifier,
+    SagaNotifierGroup,
+    SagaAlertPolicy,
+)
 
 __all__ = [
     "BotInstance",
+    "CalendarSpec",
     "DbClient",
     "DbResult",
     "DingtalkStreamSource",
@@ -68,14 +90,27 @@ __all__ = [
     "ErpInstance",
     "ErpServerSource",
     "IdentityConfig",
+    "IntervalSource",
+    "IntervalTriggerSpec",
     "JsonFileStorage",
     "MemoryCache",
     "MemorySagaStore",
     "ReportConfig",
     "ReportDownloader",
+    "SagaAlertPolicy",
+    "SagaHistory",
+    "SagaNotifier",
+    "SagaNotifierGroup",
+    "SagaRecord",
+    "SagaStats",
     "SagaStore",
+    "SagaStoreHook",
+    "SchedulerManager",
+    "SchedulerMetricsCollector",
+    "SchedulerPersistence",
     "SnapshotMeta",
     "SnapshotStore",
+    "StepRecord",
     "TickSource",
     "TickSpec",
     "fetch_daily_touch",

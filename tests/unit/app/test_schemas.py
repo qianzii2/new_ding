@@ -260,8 +260,8 @@ class _TestHealthMonitorConfigSpec:
             enabled=True,
             self_node_id="main_node",
             peers=[
-                PeerHealthSpec(name="peer1", host="192.168.1.1"),
-                PeerHealthSpec(name="peer2", host="192.168.1.2", health_port=9090),
+                PeerHealthSpec(name="peer1", host="{{TEST_PEER_HOST_1}}"),
+                PeerHealthSpec(name="peer2", host="{{TEST_PEER_HOST_2}}", health_port=9090),
             ],
         )
         expect_equal(len(config.peers), 2)

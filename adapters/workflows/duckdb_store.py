@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""DuckDbSagaStore - DuckDB 实现(多 worker 并发生产)..
+"""DuckDbSagaStore - DuckDB 实现(多 worker 并发生产).
 
 DuckDB 特性:
     - 单文件嵌入式数据库,无服务端依赖
@@ -11,8 +11,14 @@ DuckDB 特性:
         saga_id      VARCHAR PRIMARY KEY,
         workflow_name VARCHAR NOT NULL,
         steps_json   VARCHAR NOT NULL,
+        last_status  VARCHAR NOT NULL,
         updated_at   DOUBLE NOT NULL
     )
+
+索引:
+    idx_sagas_workflow_name ON sagas(workflow_name)
+    idx_sagas_updated_at    ON sagas(updated_at)
+    idx_sagas_last_status   ON sagas(last_status)
 
 迁移说明(PR-14 SQLite -> DuckDB):
     DuckDB 和 SQLite 字段完全兼容,但写入语义不同:
@@ -25,32 +31,77 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
+
+if TYPE_CHECKING:
+    from adapters.workflows.base import SagaStoreHook
+
+# Saga 状态常量
+_RUNNING_STATUS = "running"
+_FAILED_STATUSES = frozenset({"failed", "compensated", "compensate_failed"})
 
 
 class _DuckDbSagaStore:
     """基于 DuckDB 的 Saga 持久化存储,支持多 worker 并发."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        hooks: list[SagaStoreHook] | None = None,
+    ) -> None:
+        """Initialize DuckDbSagaStore.
+
+        Args:
+            path: DuckDB 数据库文件路径.
+            hooks: 可选的 SagaStoreHook 列表.
+        """
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._con = duckdb.connect(str(self._path))
+        self._hooks: list[SagaStoreHook] = hooks or []
         self._con.execute(
             """
             CREATE TABLE IF NOT EXISTS sagas (
                 saga_id      VARCHAR PRIMARY KEY,
                 workflow_name VARCHAR NOT NULL,
                 steps_json   VARCHAR NOT NULL,
+                last_status  VARCHAR NOT NULL,
                 updated_at   DOUBLE NOT NULL
             )
             """,
         )
+        # 创建索引(幂等)
+        for idx_sql in [
+            "CREATE INDEX IF NOT EXISTS idx_sagas_workflow_name ON sagas(workflow_name)",
+            "CREATE INDEX IF NOT EXISTS idx_sagas_updated_at ON sagas(updated_at)",
+            "CREATE INDEX IF NOT EXISTS idx_sagas_last_status ON sagas(last_status)",
+        ]:
+            self._con.execute(idx_sql)
 
     def close(self) -> None:
         """关闭连接."""
         self._con.close()
+
+    async def __aenter__(self) -> _DuckDbSagaStore:
+        """异步上下文管理器入口."""
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        """异步上下文管理器退出,自动关闭连接."""
+        self.close()
+
+    def with_hooks(self, hooks: list[SagaStoreHook]) -> DuckDbSagaStore:
+        """返回带 hooks 的新实例(共享同一数据库文件).
+
+        示例::
+
+            store = DuckDbSagaStore("saga.db")
+            hooked = store.with_hooks([MyHook(), AnotherHook()])
+        """
+        return DuckDbSagaStore(self._path, hooks=hooks)
 
     @staticmethod
     def _serialize(steps: list[dict[str, Any]]) -> str:
@@ -58,6 +109,7 @@ class _DuckDbSagaStore:
 
     @staticmethod
     def _deserialize(raw: str) -> list[dict[str, Any]]:
+        """反序列化 steps JSON."""
         return json.loads(raw)
 
     async def put(
@@ -73,28 +125,38 @@ class _DuckDbSagaStore:
             workflow_name: 工作流名称.
             steps: Saga 步骤列表.
         """
+        # Hook: before_put
+        for hook in self._hooks:
+            await hook.before_put(saga_id, workflow_name, steps)
+
         steps_json = self._serialize(steps)
         ts = time.time()
+        last_status = steps[-1].get("status", "unknown") if steps else "unknown"
         self._con.execute(
             """
             MERGE INTO sagas AS target
             USING (
                 SELECT ? AS saga_id, ? AS workflow_name,
-                       ? AS steps_json, ? AS updated_at
+                       ? AS steps_json, ? AS last_status, ? AS updated_at
             ) AS source
             ON target.saga_id = source.saga_id
             WHEN MATCHED THEN UPDATE SET
                 workflow_name = source.workflow_name,
                 steps_json    = source.steps_json,
+                last_status   = source.last_status,
                 updated_at    = source.updated_at
             WHEN NOT MATCHED THEN INSERT
-                (saga_id, workflow_name, steps_json, updated_at)
+                (saga_id, workflow_name, steps_json, last_status, updated_at)
                 VALUES
                 (source.saga_id, source.workflow_name,
-                 source.steps_json, source.updated_at)
+                 source.steps_json, source.last_status, source.updated_at)
             """,
-            [saga_id, workflow_name, steps_json, ts],
+            [saga_id, workflow_name, steps_json, last_status, ts],
         )
+
+        # Hook: after_put
+        for hook in self._hooks:
+            await hook.after_put(saga_id, workflow_name, steps)
 
     async def get(self, saga_id: str) -> dict[str, Any] | None:
         """获取 Saga 状态.
@@ -119,7 +181,7 @@ class _DuckDbSagaStore:
         }
 
     async def list_by_status(self, status: str) -> list[str]:
-        """返回当前最末 step status == status 的 saga_id 列表.
+        """返回 last_status == status 的 saga_id 列表(利用索引).
 
         Args:
             status: 要匹配的状态.
@@ -128,17 +190,172 @@ class _DuckDbSagaStore:
             list[str]: 匹配的 saga_id 列表.
         """
         rows = self._con.execute(
-            "SELECT saga_id, steps_json FROM sagas",
+            "SELECT saga_id FROM sagas WHERE last_status = ?",
+            [status],
         ).fetchall()
-        out: list[str] = []
-        for sid, steps_json in rows:
-            try:
-                steps = self._deserialize(steps_json)
-            except json.JSONDecodeError:
-                continue
-            if steps and steps[-1].get("status") == status:
-                out.append(sid)
-        return out
+        return [r[0] for r in rows]
+
+    async def list_running(self) -> list[str]:
+        """List saga IDs that are currently running.
+
+        Returns:
+            list[str]: running 状态的 saga_id 列表.
+        """
+        return await self.list_by_status(_RUNNING_STATUS)
+
+    async def list_failed(self) -> list[str]:
+        """List saga IDs that have failed (any failure status).
+
+        Returns:
+            list[str]: failed/compensated/compensate_failed 状态的 saga_id 列表.
+        """
+        rows = self._con.execute(
+            "SELECT saga_id FROM sagas WHERE last_status IN (?, ?, ?)",
+            list(_FAILED_STATUSES),
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    async def delete(self, saga_id: str) -> bool:
+        """Delete saga state.
+
+        Args:
+            saga_id: Saga ID.
+
+        Returns:
+            bool: True if deleted, False if not found.
+        """
+        result = self._con.execute(
+            "DELETE FROM sagas WHERE saga_id = ? RETURNING saga_id",
+            [saga_id],
+        )
+        return result.fetchone() is not None
+
+    async def exists(self, saga_id: str) -> bool:
+        """Check if saga exists.
+
+        Args:
+            saga_id: Saga ID.
+
+        Returns:
+            bool: True if exists, False otherwise.
+        """
+        rows = self._con.execute(
+            "SELECT 1 FROM sagas WHERE saga_id = ? LIMIT 1",
+            [saga_id],
+        ).fetchall()
+        return len(rows) > 0
+
+    async def list_by_workflow(self, workflow_name: str) -> list[str]:
+        """List saga IDs by workflow name.
+
+        Args:
+            workflow_name: 工作流名称.
+
+        Returns:
+            list[str]: 该工作流的 saga_id 列表 (按 updated_at DESC).
+        """
+        rows = self._con.execute(
+            "SELECT saga_id FROM sagas WHERE workflow_name = ? ORDER BY updated_at DESC",
+            [workflow_name],
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    async def list_by_workflow_and_status(
+        self,
+        workflow_name: str,
+        status: str,
+    ) -> list[str]:
+        """List saga IDs by workflow name AND last step status.
+
+        Single-DB-query equivalent of list_by_workflow + status_filter,
+        avoiding N+1 round-trips.
+
+        Args:
+            workflow_name: 工作流名称.
+            status: 要匹配的最后 step 状态.
+
+        Returns:
+            list[str]: 匹配的 saga_id 列表 (按 updated_at DESC).
+        """
+        rows = self._con.execute(
+            """
+            SELECT saga_id FROM sagas
+            WHERE workflow_name = ? AND last_status = ?
+            ORDER BY updated_at DESC
+            """,
+            [workflow_name, status],
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    async def list_by_time_range(
+        self,
+        start: float,
+        end: float,
+        *,
+        workflow_name: str | None = None,
+        status: str | None = None,
+    ) -> list[str]:
+        """List saga IDs within a time range (by updated_at BETWEEN start AND end).
+
+        Engine-level filtering avoids the full-table scan of list_recent + in-memory filter.
+
+        Args:
+            start: 起始 UNIX 时间戳 (包含).
+            end: 结束 UNIX 时间戳 (包含).
+            workflow_name: 可选，限定工作流名称.
+            status: 可选，限定最后 step 状态.
+
+        Returns:
+            list[str]: 匹配的 saga_id 列表 (按 updated_at ASC).
+        """
+        params: list[Any] = [start, end]
+        where_clauses = ["updated_at >= ?", "updated_at <= ?"]
+
+        if workflow_name is not None:
+            where_clauses.append("workflow_name = ?")
+            params.append(workflow_name)
+
+        if status is not None:
+            where_clauses.append("last_status = ?")
+            params.append(status)
+
+        where_sql = " AND ".join(where_clauses)
+        rows = self._con.execute(
+            f"SELECT saga_id FROM sagas WHERE {where_sql} ORDER BY updated_at ASC",
+            params,
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    async def list_recent(self, limit: int = 100) -> list[str]:
+        """List recent saga IDs (by updated_at DESC).
+
+        Args:
+            limit: 返回数量上限.
+
+        Returns:
+            list[str]: 最近的 saga_id 列表.
+        """
+        rows = self._con.execute(
+            "SELECT saga_id FROM sagas ORDER BY updated_at DESC LIMIT ?",
+            [limit],
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    async def cleanup(self, max_age_seconds: int) -> int:
+        """Remove sagas older than max_age_seconds.
+
+        Args:
+            max_age_seconds: 最大保留时间(秒).
+
+        Returns:
+            int: 删除的 saga 数量.
+        """
+        cutoff = time.time() - max_age_seconds
+        rows = self._con.execute(
+            "DELETE FROM sagas WHERE updated_at < ? RETURNING saga_id",
+            [cutoff],
+        ).fetchall()
+        return len(rows)
 
 
 DuckDbSagaStore = _DuckDbSagaStore

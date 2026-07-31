@@ -87,7 +87,7 @@ class _DingtalkStreamSource(Source):
             try:
                 await dispatch(env)
             except Exception as exc:
-                logger.debug("dispatch 异常, 已隔离 | %s: %s", type(exc).__name__, exc)
+                logger.warning("dispatch 异常, 已隔离 | %s: %s", type(exc).__name__, exc)
 
     def _build_envelope(self, raw: dict[str, Any]) -> Envelope:
         msgtype = raw.get("msgtype", "")
@@ -215,7 +215,12 @@ class CallbackAdapter(CallbackHandler):
 
         try:
             self._loop.call_soon_threadsafe(self._queue.put_nowait, dict(data))
-        except RuntimeError:
+        except RuntimeError as exc:
+            logger.warning(
+                "CallbackAdapter[%s] 投递队列失败,事件循环可能已关闭 | %s",
+                self._bot_name,
+                exc,
+            )
             return ack_bad
         return ack_ok
 

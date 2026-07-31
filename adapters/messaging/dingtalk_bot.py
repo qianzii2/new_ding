@@ -22,9 +22,11 @@ from alibabacloud_tea_util import models as util_models
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.trace import current_trace_id
 
-from .dingtalk_token import DingtalkToken
-
 logger = get_logger(__name__)
+
+# E402: SDK 边界——dingtalk_token 导入放在 logger 之后，确保 token 初始化失败时能记录日志
+from .dingtalk_token import DingtalkToken  # ruff: ignore[module-import-not-at-top-of-file]
+
 __message_channel__: bool = True
 
 # 钉钉消息内容长度上限
@@ -63,14 +65,12 @@ class _BotInstance:
         robot_code: str,
         conversation_windows: dict[str, str],
         webhooks: dict[str, str],
-        retry_gap_s: int = 5,
         default_window: str | None = None,
     ) -> None:
         self.name = name
         self._robot_code = robot_code
         self._windows = conversation_windows
         self._webhooks = webhooks
-        self._retry_gap_s = retry_gap_s
         if default_window is not None:
             if default_window not in conversation_windows or default_window not in webhooks:
                 msg = (
@@ -110,7 +110,7 @@ class _BotInstance:
         """
         try:
             self._session.close()
-        except requests.RequestException as exc:
+        except Exception as exc:
             logger.debug("bot=%s session close 异常 | %s", self.name, exc)
 
     async def send_text(
@@ -160,12 +160,12 @@ class _BotInstance:
         """
         req_id = current_trace_id()
         if not self._webhooks:
-            logger.error("[%s] bot=%s 无 webhook 通道,无法发带@消息", req_id, self.name)
+            logger.error("[%s] bot=%s 无 webhook 通道,无法发送消息", req_id, self.name)
             return False
         try:
             resolved = self._resolve_window(window)
         except KeyError:
-            logger.warning("bot=%s 无法解析 window=%r", self.name, window, exc_info=True)
+            logger.warning("bot=%s 无法解析 window=%r", self.name, window)
             return False
         webhook = self._webhooks[resolved]
 
@@ -221,7 +221,7 @@ class _BotInstance:
         try:
             resolved = self._resolve_window(window)
         except KeyError:
-            logger.warning("bot=%s 无法解析 window=%r", self.name, window, exc_info=True)
+            logger.warning("bot=%s 无法解析 window=%r", self.name, window)
             return False
         open_id = self._windows[resolved]
         if pathlib.Path(path_or_url).is_absolute():
@@ -264,7 +264,7 @@ class _BotInstance:
         try:
             resolved = self._resolve_window(window)
         except KeyError:
-            logger.warning("bot=%s 无法解析 window=%r", self.name, window, exc_info=True)
+            logger.warning("bot=%s 无法解析 window=%r", self.name, window)
             return False
         open_id = self._windows[resolved]
         if not pathlib.Path(path).is_absolute():
@@ -303,10 +303,17 @@ class _BotInstance:
                 files = {"media": f}
                 resp = self._session.post(url, data=body, files=files, params=params, timeout=30)
             resp.raise_for_status()
+        except FileNotFoundError:
+            logger.error("upload_file 文件不存在 | path=%s", path)
+            return None
         except (OSError, requests.RequestException, ValueError) as exc:
             logger.warning("upload_file 失败 | %s: %s", type(exc).__name__, exc)
             return None
-        return resp.json().get("media_id")
+        try:
+            return resp.json().get("media_id")
+        except Exception:
+            logger.warning("upload_file 响应解析失败 | path=%s", path)
+            return None
 
     def _org_group_send(self, open_id: str, msg_key: str, msg_param: str) -> bool:
         try:
@@ -323,7 +330,7 @@ class _BotInstance:
                 headers,
                 util_models.RuntimeOptions(),
             )
-        except (requests.RequestException, ValueError) as exc:  # SDK 边界:吞掉非预期失败转布尔
+        except Exception as exc:  # SDK 边界:吞掉非预期失败转布尔
             logger.warning(
                 "org_group_send 失败 | bot=%s | %s: %s",
                 self.name,

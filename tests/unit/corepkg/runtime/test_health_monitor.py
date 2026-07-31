@@ -189,7 +189,7 @@ class _TestPeerHealthConfig:
     def test_custom_values() -> None:
         config = PeerHealthConfig(
             name="prod_peer",
-            host="192.168.1.100",
+            host="{{TEST_PEER_HOST}}",
             health_port=9090,
             restart_command="kubectl rollout restart",
             check_interval=10.0,

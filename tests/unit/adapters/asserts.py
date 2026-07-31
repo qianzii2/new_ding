@@ -147,12 +147,12 @@ def expect_raises(
     _fail(label_prefix)
 
 
-def expect_isinstance(
+def expect_is_instance(
     value: object,
     types: type | tuple[type, ...],
     label: str = "",
 ) -> None:
-    """检查 ``value`` 是 ``types`` 的实例。"""
+    """检查 ``value`` 是 ``types`` 的实例."""
     if not isinstance(value, types):
         prefix = label or "类型不匹配"
         _fail(f"{prefix}: 实际类型={type(value).__name__}")
@@ -205,7 +205,7 @@ __all__ = [
     "expect_is_none",
     "expect_is_not",
     "expect_is_not_none",
-    "expect_isinstance",
+    "expect_is_instance",
     "expect_le",
     "expect_len",
     "expect_lt",

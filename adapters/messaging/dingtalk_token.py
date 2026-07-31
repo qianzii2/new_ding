@@ -8,11 +8,21 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import TYPE_CHECKING
 
-from alibabacloud_dingtalk.oauth2_1_0 import models as oauth2_models
-from alibabacloud_dingtalk.oauth2_1_0.client import Client as OAuth2Client
-from alibabacloud_tea_openapi import models as open_api_models
+from corepkg.runtime.logging import get_logger
+
+logger = get_logger(__name__)
+
+# E402: SDK 边界——alibacloud 导入刻意放在 logger 之后，避免顶层导入失败时无法记录日志
+from alibabacloud_dingtalk.oauth2_1_0 import (  # ruff: ignore[module-import-not-at-top-of-file]
+    models as oauth2_models,
+)
+from alibabacloud_dingtalk.oauth2_1_0.client import (  # ruff: ignore[module-import-not-at-top-of-file]
+    Client as OAuth2Client,
+)
+from alibabacloud_tea_openapi import (  # ruff: ignore[module-import-not-at-top-of-file]
+    models as open_api_models,
+)
 
 __message_channel__: bool = False  # Token 不是 MessageChannel
 
@@ -43,13 +53,14 @@ class _DingtalkToken:
         if self._expire_at <= now:
             with self._lock:
                 if self._expire_at <= now:
-                    self._refresh(now)
+                    self._refresh()
         return self._token or ""
 
-    def _refresh(self, now: int) -> None:
+    def _refresh(self) -> None:
         max_retries = 3
         base_delay = 1.0
         for attempt in range(1, max_retries + 1):
+            now = int(time.time())
             try:
                 req = oauth2_models.GetAccessTokenRequest(
                     app_key=self._app_key,
@@ -60,6 +71,11 @@ class _DingtalkToken:
                 if attempt < max_retries:
                     time.sleep(base_delay * (2 ** (attempt - 1)))
                 else:
+                    logger.exception(
+                        "DingtalkToken 刷新失败 | app_key=%s | 已重试 %d 次",
+                        self._app_key,
+                        max_retries,
+                    )
                     raise
             else:
                 expire_s = int(resp.body.expire_in)
@@ -72,6 +88,3 @@ DingtalkToken = _DingtalkToken
 
 
 __all__ = ["DingtalkToken"]
-
-
-_ = TYPE_CHECKING

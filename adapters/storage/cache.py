@@ -13,7 +13,7 @@ class MemoryCache(Cache):
 
     def __init__(self) -> None:
         """Initialize MemoryCache."""
-        self._cache: dict[str, object] = {}
+        self._cache: dict[str, Any] = {}
 
     @override
     async def get(self, key: str) -> Any | None:
@@ -22,21 +22,21 @@ class MemoryCache(Cache):
         Returns:
             Cached value or None if not found.
         """
-        return self._cache.get(key)
+        return self._cache.get(key)  # 同步操作；async 签名与 Cache 协议一致
 
     @override
     async def set(self, key: str, value: Any) -> None:
         """设置缓存值."""
-        self._cache[key] = value
+        self._cache[key] = value  # 同步操作；async 签名与 Cache 协议一致
 
     @override
     async def delete(self, key: str) -> None:
         """删除缓存值."""
-        self._cache.pop(key, None)
+        self._cache.pop(key, None)  # 同步操作；async 签名与 Cache 协议一致
 
     async def clear(self) -> None:
         """清空所有缓存."""
-        self._cache.clear()
+        self._cache.clear()  # 同步操作；非协议方法，可改为同步
 
     def __len__(self) -> int:
         """Return cache entry count."""

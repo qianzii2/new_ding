@@ -82,7 +82,7 @@ lifecycle = StateManager.get("app_lifecycle")
 StateManager.update_health("erp_primary", {
     "status": "ALIVE",
     "phi": 2.5,
-    "host": "192.168.1.101",
+    "host": "{{ERP_HOST}}",
     "port": 8080,
 })
 

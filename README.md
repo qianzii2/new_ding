@@ -538,9 +538,9 @@ health_monitor:
   check_interval: 5.0
   peers:
     - name: erp_primary
-      host: "192.168.1.101"
+      host: "{{ERP_HOST}}"
       health_port: 8080
-      restart_command: "ssh user@192.168.1.101 'systemctl restart erp-service'"
+      restart_command: "ssh user@{{ERP_HOST}} 'systemctl restart erp-service'"
 ```
 
 
@@ -752,4 +752,4 @@ from adapters.workflows import (
 
 ## License
 
-内部项目，暂未公开授权。
+项目遵循 Apache-2.0 许可证，详见 [LICENSE](LICENSE) 文件。

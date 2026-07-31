@@ -111,7 +111,7 @@ config = HealthMonitorConfig(
 peers = [
     PeerHealthConfig(
         name="node_2",
-        host="192.168.1.100",
+        host="{{PEER_HOST}}",
         restart_command="systemctl restart new_ding",
     ),
 ]

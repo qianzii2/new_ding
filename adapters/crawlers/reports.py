@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""运营平台爬虫 — 10.238.0.247:4035 报表下载.
+"""运营平台爬虫 — 内部报表下载.
 
 功能:
 - 自助服务平台登录 (用户名+密码+验证码 OCR)
@@ -18,9 +18,11 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, ClassVar, override
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
 import polars as pl
+
+from corepkg.runtime.logging import get_logger
 
 from adapters.crawlers.base import (
     BaseCrawler,
@@ -28,7 +30,12 @@ from adapters.crawlers.base import (
     IdentityConfig,
 )
 
-PLATFORM_URL = "http://10.238.0.247:4035/cem/custom/system/user/login"
+if TYPE_CHECKING:
+    from adapters.crawlers.base.browser_instance import BrowserInstance
+
+_logger = get_logger(__name__)
+
+PLATFORM_URL = "http://{{REPORTS_HOST}}:{{REPORTS_PORT}}/cem/custom/system/user/login"
 _CAPTCHA_CODE_LENGTH = 4
 
 try:
@@ -85,7 +92,7 @@ class ReportConfig:
 @CrawlerRegistry.register(
     name="reports",
     display_name="运营平台报表下载",
-    description="10.238.0.247:4035 报表下载爬虫",
+    description="内部报表下载爬虫",
     tags=["报表", "内部系统", "数据导出"],
 )
 class ReportDownloader(BaseCrawler):
@@ -124,6 +131,7 @@ class ReportDownloader(BaseCrawler):
         self,
         identities: list[IdentityConfig] | None = None,
         download_dir: str = "./downloads",
+        login_identity: str = "报表下载",
         *,
         ddddocr_beta: bool = True,
         **kwargs: Any,
@@ -133,6 +141,7 @@ class ReportDownloader(BaseCrawler):
         Args:
             identities: List of identity configurations.
             download_dir: Download directory path.
+            login_identity: Identity name for login (default: "报表下载").
             ddddocr_beta: Whether to use beta OCR model.
             **kwargs: Additional keyword arguments.
         """
@@ -141,6 +150,7 @@ class ReportDownloader(BaseCrawler):
         self.download_dir.mkdir(parents=True, exist_ok=True)
         self._ddddocr = self._init_ocr(beta=ddddocr_beta)
         self._ocr_lock = asyncio.Lock()
+        self._login_identity = login_identity
 
     @staticmethod
     def _init_ocr(*, beta: bool) -> Any:
@@ -184,10 +194,10 @@ class ReportDownloader(BaseCrawler):
 
         await page.wait_for_selector("#proId", timeout=30000)
         await page.click("#proId")
-        await page.wait_for_selector('[title="北方一中心"]', timeout=30000)
-        await page.click('[title="北方一中心"]')
+        await page.wait_for_selector('[title="{{ORG_NAME}}"]', timeout=30000)
+        await page.click('[title="{{ORG_NAME}}"]')
 
-        identity_cfg = self.identities.get("报表下载")
+        identity_cfg = self.identities.get(self._login_identity)
         if identity_cfg:
             await page.fill("#userName", identity_cfg.username)
             await page.fill('[placeholder="密码"]', identity_cfg.password)
@@ -233,10 +243,12 @@ class ReportDownloader(BaseCrawler):
         await page.click('[title="自助服务平台"] .ant-menu-title-content')
 
         await page.wait_for_window_count(2)
-        await page.switch_to.window((await page.context.new_page()).browser_context)
-
+        # switch_to.window 期望窗口句柄字符串，不是 Page 对象
         handles = await page.context.pages
-        await handles[-1].bring_to_front()
+        new_page = handles[-1]
+        # 切换 page 的上下文到新窗口，后续 page.click 等操作针对新窗口
+        await page.switch_to.window(new_page)
+        await new_page.bring_to_front()
 
         await page.click('[role="menubar"]')
         elements = await page.query_selector_all(".v2-tool-bar.el-menu li")
@@ -330,15 +342,18 @@ class ReportDownloader(BaseCrawler):
                 today_idx = idx
                 break
 
-        if today_idx is not None:
-            await cells[max(0, today_idx - days_ago_start)].click()
-            await asyncio.sleep(0.5)
-            await inputs[1].click()
-            await asyncio.sleep(0.5)
-            picker2 = await page.wait_for_selector(".el-date-picker", timeout=5000)
-            cells2 = await picker2.query_selector_all(".el-date-table__row td")
-            await cells2[max(0, today_idx - days_ago_end)].click()
-            await asyncio.sleep(0.5)
+        if today_idx is None:
+            msg = "页面中未找到今日日期单元格 (class='today'), 日期选择失败"
+            raise TimeoutError(msg)
+
+        await cells[max(0, today_idx - days_ago_start)].click()
+        await asyncio.sleep(0.5)
+        await inputs[1].click()
+        await asyncio.sleep(0.5)
+        picker2 = await page.wait_for_selector(".el-date-picker", timeout=5000)
+        cells2 = await picker2.query_selector_all(".el-date-table__row td")
+        await cells2[max(0, today_idx - days_ago_end)].click()
+        await asyncio.sleep(0.5)
 
     @staticmethod
     async def _trigger_export(page: Any, report_key: str) -> None:
@@ -380,7 +395,7 @@ class ReportDownloader(BaseCrawler):
 
     @staticmethod
     async def _wait_for_download(
-        expected_name: str, download_dir: Path, timeout_ms: int = 400
+        expected_name: str, download_dir: Path, timeout_ms: int = 120000
     ) -> Path:
         """Wait for download to complete.
 
@@ -410,7 +425,7 @@ class ReportDownloader(BaseCrawler):
         report_key: str,
         days_ago: int = 1,
         days_ago_end: int | None = None,
-        identity: str = "报表下载",
+        identity: str | None = None,
     ) -> pl.DataFrame:
         """下载报表并返回 DataFrame.
 
@@ -418,7 +433,7 @@ class ReportDownloader(BaseCrawler):
             report_key: 报表标识(如 "03客服代表工作量").
             days_ago: 数据起始天数(相对于今天).
             days_ago_end: 数据截止天数(默认同 days_ago).
-            identity: 身份名称.
+            identity: 身份名称,默认为构造时的 login_identity.
 
         Returns:
             DataFrame.
@@ -430,7 +445,8 @@ class ReportDownloader(BaseCrawler):
             msg = f"未知报表: {report_key}"
             raise ValueError(msg)
 
-        inst = await self.ensure_session(identity)
+        resolved_identity = identity or self._login_identity
+        inst = await self.ensure_session(resolved_identity)
         page = inst.page
 
         if not await page.query_selector(".ant-menu-title-content"):
@@ -452,7 +468,7 @@ class ReportDownloader(BaseCrawler):
         return pl.read_excel(downloaded).with_columns(
             _fetched_at=pl.lit(datetime.now().isoformat()),
             _report_key=pl.lit(report_key),
-            _identity=pl.lit(identity),
+            _identity=pl.lit(resolved_identity),
         )
 
     async def download_all(
@@ -471,7 +487,7 @@ class ReportDownloader(BaseCrawler):
         Returns:
             {report_key: DataFrame}.
         """
-        skip = skip or []
+        skip = list(skip) if skip else []
         skip.append("线上问题办结")
 
         results = {}

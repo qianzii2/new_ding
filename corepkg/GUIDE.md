@@ -546,7 +546,7 @@ app = App(
         peers=[
             PeerHealthConfig(
                 name="node_2",
-                host="192.168.1.2",
+                host="{{PEER_HOST}}",
                 health_port=8080,
                 restart_command="systemctl restart new_ding",
             ),

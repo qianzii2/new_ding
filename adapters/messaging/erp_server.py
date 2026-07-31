@@ -10,15 +10,16 @@ from __future__ import annotations
 import asyncio
 from typing import Any, override
 
+import msgspec
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.websockets import WebSocketState
 
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
-from corepkg.contracts.semantic import topic_from_type
-from corepkg.runtime.ids import new_envelope_id, new_trace_id
+from corepkg.contracts.envelope import Envelope, SourceKind
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.source import DispatchFn, Source
+
+from .erp_client import build_erp_envelope
 
 logger = get_logger(__name__)
 
@@ -108,33 +109,23 @@ class _ErpServerSource(Source):
                         "type": "ack",
                         "trace_id": env.trace_id,
                     })
-            except (WebSocketDisconnect, RuntimeError):
+            except (WebSocketDisconnect, RuntimeError) as exc:
+                logger.debug(
+                    "ERP ack 发送失败,即将断开 | client_id=%s | %s: %s",
+                    client_id,
+                    type(exc).__name__,
+                    exc,
+                )
                 break
 
     @staticmethod
     def _build_envelope(client_id: str, data: dict[str, Any]) -> Envelope:
-        msg_type = str(data.get("type", ""))
+        env = build_erp_envelope(client_id, SourceKind.ERP, data)
         payload = data.get("payload") or {}
-        if not isinstance(payload, dict):
-            payload = {"value": payload}
-        text = str(payload.get("content", "") or "")
-        # trace_id 永远本地生成,不采信上游 payload 里的同名字段(防打劫)
-        local_trace = new_trace_id()
-        upstream = data.get("trace_id")
-        return Envelope(
-            id=new_envelope_id(),
-            type=msg_type or "erp.message",
-            source=SourceRef(kind=SourceKind.ERP, name=client_id),
-            msg_kind=MsgKind.TEXT,
-            text=text,
-            content=payload,
-            raw=data,
-            sender_name=str(payload.get("sender", "") or "") or None,
-            sender_id=str(payload.get("sender_id", "") or "") or None,
-            trace_id=local_trace,
-            upstream_trace_id=str(upstream)[:12] if upstream else None,
-            topic=topic_from_type(msg_type or "erp.message"),
-        )
+        sender_id = str(payload.get("sender_id", "") or "") or None
+        if sender_id:
+            return msgspec.structs.replace(env, sender_id=sender_id)
+        return env
 
     @override
     async def stop(self) -> None:

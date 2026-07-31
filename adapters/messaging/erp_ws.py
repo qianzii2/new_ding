@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 from typing import Any
 
@@ -51,7 +50,11 @@ class _ErpInstance:
         这就是为什么 config_loader 注册 erp peer 时不需要 .connect()
         --ERP 双向收发由对应的 ErpSource 接管.
         """
-        self._ws = await websockets.connect(self._ws_url)
+        try:
+            self._ws = await websockets.connect(self._ws_url)
+        except Exception as exc:
+            logger.warning("erp=%s 连接失败 | %s: %s", self.name, type(exc).__name__, exc)
+            raise
 
     async def send_text(
         self,
@@ -76,7 +79,7 @@ class _ErpInstance:
             logger.warning("erp=%s 未连接", self.name)
             return False
         msg_type = message_type or self._default_message_type
-        payload = {"content": content, "from": self.name, "message_type": msg_type}
+        payload = {"content": content, "sender": self.name, "message_type": msg_type}
         async with self._send_lock:
             try:
                 data = json.dumps({
@@ -97,7 +100,11 @@ class _ErpInstance:
             return True
 
     async def send_image(self, path_or_url: str, *, message_type: str | None = None) -> bool:
-        """发送图片(作为文本).
+        """发送图片(占位实现:仅发文本,不支持二进制上传).
+
+        Note:
+            当前为占位实现,仅将图片路径/URL 作为文本发送,
+            不支持真实的二进制图片数据上传至 ERP.
 
         Args:
             path_or_url: 图片路径或 URL.
@@ -109,7 +116,11 @@ class _ErpInstance:
         return await self.send_text(f"[image] {path_or_url}", message_type=message_type)
 
     async def send_file(self, path: str, *, message_type: str | None = None) -> bool:
-        """发送文件(作为文本).
+        """发送文件(占位实现:仅发文本,不支持二进制上传).
+
+        Note:
+            当前为占位实现,仅将文件路径作为文本发送,
+            不支持真实的二进制文件数据上传至 ERP.
 
         Args:
             path: 文件路径.
@@ -123,8 +134,10 @@ class _ErpInstance:
     async def stop(self) -> None:
         """停止并关闭 WebSocket 连接.."""
         if self._ws is not None:
-            with contextlib.suppress(Exception):
+            try:
                 await self._ws.close()
+            except Exception as exc:
+                logger.debug("erp=%s 关闭连接异常 | %s: %s", self.name, type(exc).__name__, exc)
             self._ws = None
 
 

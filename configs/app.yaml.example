@@ -134,13 +134,13 @@ app:
       timeout: 30000
       download_dir: "./downloads"  # 报表下载目录
 
-    # ---- 调度系统 (10.238.1.245) ----
+    # ---- 调度系统 ----
     # 需要先在 Playwright 中完成网页登录，再用 requests API 抓数据
     dispatch:
-      base_url: "http://10.238.1.245"
+      base_url: "http://{{DISPATCH_HOST}}"
       identities:
         - name: 调度
-          login_url: "http://10.238.1.245/cs/login.html"
+          login_url: "http://{{DISPATCH_HOST}}/cs/login.html"
           username_selector: "#username"
           password_selector: "#password"
           submit_selector: "button[type=submit]"
@@ -164,13 +164,13 @@ app:
               - "2410161543329097"
               - "2410161543325956"
 
-    # ---- 运营平台 (10.238.0.247:4035) ----
+    # ---- 运营平台 ----
     # 自助服务平台报表下载，支持验证码 OCR
     report:
-      base_url: "http://10.238.0.247:4035"
+      base_url: "http://{{REPORTS_HOST}}:{{REPORTS_PORT}}"
       identities:
         - name: 报表下载
-          login_url: "http://10.238.0.247:4035/cem/custom/system/user/login"
+          login_url: "http://{{REPORTS_HOST}}:{{REPORTS_PORT}}/cem/custom/system/user/login"
           username_selector: "#userName"
           password_selector: "[placeholder='密码']"
           submit_selector: ".ant-btn-primary"

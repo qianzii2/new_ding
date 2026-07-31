@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import json
+import re
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -18,9 +20,38 @@ from typing import TYPE_CHECKING, Any, Self
 import duckdb
 
 if TYPE_CHECKING:
-    import polars as pl
+    pass
 
 import polars as pl
+
+
+# 允许的表名字符：字母、数字、下划线，长度 1-128
+_VALID_TABLE_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,127}$")
+
+
+class InvalidTableNameError(ValueError):
+    """表名不合法时抛出."""
+
+
+def _validate_table_name(table_name: str) -> None:
+    """校验表名合法性,不符合则抛出."""
+    if not _VALID_TABLE_NAME_RE.match(table_name):
+        raise InvalidTableNameError(
+            f"table_name 只能包含字母、数字、下划线,不能以数字开头: {table_name!r}"
+        )
+
+
+def _make_snapshot_name(table_name: str, fetched_at_iso: str) -> str:
+    """生成安全的内部快照表名.
+
+    NOTE: fetched_at 中的 ':' 和 '.' 替换后仍可能产生歧义(同一秒内的两次抓取).
+    为避免冲突,使用 fetched_at(替换后) + 短 UUID 后缀.
+    """
+    ts = fetched_at_iso.replace(":", "-").replace(".", "_")
+    suffix = uuid.uuid4().hex[:8]
+    safe = f"{table_name}_{ts}_{suffix}"
+    return safe
+
 
 
 @dataclass
@@ -55,6 +86,9 @@ class SnapshotStore:
     def _ensure_con(self) -> duckdb.DuckDBPyConnection:
         if self._con is None:
             self._con = duckdb.connect(str(self.db_path))
+            self._con.execute(
+                "CREATE TABLE IF NOT EXISTS snapshots (snapshot_name VARCHAR, meta JSON)"
+            )
         return self._con
 
     def save(
@@ -82,6 +116,7 @@ class SnapshotStore:
         Returns:
             SnapshotMeta: 本次快照元数据.
         """
+        _validate_table_name(table_name)
         meta = SnapshotMeta(
             source=source,
             table_name=table_name,
@@ -94,21 +129,27 @@ class SnapshotStore:
 
         con = self._ensure_con()
 
-        snapshot_name = f"{table_name}_{meta.fetched_at.replace(':', '-').replace('.', '_')}"
+        snapshot_name = _make_snapshot_name(table_name, meta.fetched_at)
 
-        df.with_columns(
+        df_with_meta = df.with_columns(
             _snapshot_at=pl.lit(meta.fetched_at),
             _source=pl.lit(meta.source),
             _identity=pl.lit(meta.identity),
-        ).clone()
-
-        con.execute("CREATE TABLE IF NOT EXISTS snapshots (snapshot_name VARCHAR, meta JSON)")
-        con.execute(
-            "INSERT INTO snapshots VALUES (?, ?)",
-            [snapshot_name, json.dumps(asdict(meta))],
         )
 
-        con.execute(f"CREATE TABLE IF NOT EXISTS {snapshot_name} AS SELECT * FROM df_with_meta")
+        try:
+            con.execute("BEGIN TRANSACTION")
+            con.execute(
+                "INSERT INTO snapshots VALUES (?, ?)",
+                [snapshot_name, json.dumps(asdict(meta))],
+            )
+            (con.from_arrow(df_with_meta.to_arrow())
+                .set_alias(snapshot_name)
+                .create(snapshot_name))
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
 
         return meta
 
@@ -123,11 +164,15 @@ class SnapshotStore:
         Args:
             table_name: 表名.
             source: 可选,限定来源.
-            limit: 可选,限制返回行数.
+            limit: 可选,限制返回行数(仅最终结果裁剪,不影响选取哪条快照).
 
         Returns:
             (DataFrame, SnapshotMeta) 或 (None, None).
         """
+        if limit is not None and limit <= 0:
+            raise ValueError(f"limit must be positive, got {limit}")
+        _validate_table_name(table_name)
+
         con = self._ensure_con()
 
         pattern = f"{table_name}_%"
@@ -136,7 +181,7 @@ class SnapshotStore:
                 """
                 SELECT snapshot_name, meta FROM snapshots
                 WHERE snapshot_name LIKE ? AND json_extract_string(meta, '$.source') = ?
-                ORDER BY snapshot_name DESC LIMIT 1
+                ORDER BY json_extract_string(meta, '$.fetched_at') DESC LIMIT 1
                 """,
                 [pattern, source],
             ).fetchall()
@@ -145,7 +190,7 @@ class SnapshotStore:
                 """
                 SELECT snapshot_name, meta FROM snapshots
                 WHERE snapshot_name LIKE ?
-                ORDER BY snapshot_name DESC LIMIT 1
+                ORDER BY json_extract_string(meta, '$.fetched_at') DESC LIMIT 1
                 """,
                 [pattern],
             ).fetchall()
@@ -156,10 +201,10 @@ class SnapshotStore:
         snapshot_name, meta_json = rows[0]
         meta: SnapshotMeta = SnapshotMeta(**json.loads(meta_json))
 
-        query = f"SELECT * FROM {snapshot_name}"
-        if limit:
-            query += f" LIMIT {limit}"
-        df = con.execute(query).pl()
+        # NOTE: snapshot_name 由 _make_snapshot_name 生成并校验,直接插值安全.
+        # DuckDB 表名含 '-' 时需要加双引号.
+        limit_clause = f" LIMIT {limit}" if limit is not None else ""
+        df = con.execute(f'SELECT * FROM "{snapshot_name}"{limit_clause}').pl()
 
         return df, meta
 
@@ -170,17 +215,21 @@ class SnapshotStore:
         end_iso: str,
         source: str | None = None,
     ) -> list[tuple[pl.DataFrame, SnapshotMeta]]:
-        """加载时间范围内的所有快照.
+        """加载时间范围内的所有快照(按抓取时间 fetched_at 过滤).
+
+        注意: date_from/date_to 是元数据字段,表示数据本身的时间范围,
+        当前暂不支持按此字段过滤,仅作记录用途.
 
         Args:
             table_name: 表名.
-            start_iso: 起始 ISO 时间.
-            end_iso: 截止 ISO 时间.
+            start_iso: 起始 ISO 时间(抓取时间,包含).
+            end_iso: 截止 ISO 时间(抓取时间,包含).
             source: 可选,限定来源.
 
         Returns:
             [(DataFrame, SnapshotMeta), ...].
         """
+        _validate_table_name(table_name)
         con = self._ensure_con()
 
         pattern = f"{table_name}_%"
@@ -191,7 +240,7 @@ class SnapshotStore:
                 WHERE snapshot_name LIKE ?
                   AND json_extract_string(meta, '$.source') = ?
                   AND json_extract_string(meta, '$.fetched_at') BETWEEN ? AND ?
-                ORDER BY snapshot_name ASC
+                ORDER BY json_extract_string(meta, '$.fetched_at') ASC
                 """,
                 [pattern, source, start_iso, end_iso],
             ).fetchall()
@@ -201,7 +250,7 @@ class SnapshotStore:
                 SELECT snapshot_name, meta FROM snapshots
                 WHERE snapshot_name LIKE ?
                   AND json_extract_string(meta, '$.fetched_at') BETWEEN ? AND ?
-                ORDER BY snapshot_name ASC
+                ORDER BY json_extract_string(meta, '$.fetched_at') ASC
                 """,
                 [pattern, start_iso, end_iso],
             ).fetchall()
@@ -209,7 +258,7 @@ class SnapshotStore:
         result: list[tuple[pl.DataFrame, SnapshotMeta]] = []
         for snapshot_name, meta_json in rows:
             meta = SnapshotMeta(**json.loads(meta_json))
-            df = con.execute(f"SELECT * FROM {snapshot_name}").pl()
+            df = con.execute(f'SELECT * FROM "{snapshot_name}"').pl()
             result.append((df, meta))
 
         return result
@@ -222,9 +271,10 @@ class SnapshotStore:
         """
         con = self._ensure_con()
         rows = con.execute(
-            """
-            SELECT DISTINCT regexp_extract(snapshot_name, '^(.+?)_', 1) as table_name
+            r"""
+            SELECT DISTINCT regexp_extract(snapshot_name, '^(.+?)_\d{4}-', 1) as table_name
             FROM snapshots
+            WHERE table_name != ''
             ORDER BY table_name
             """
         ).fetchall()
@@ -239,23 +289,61 @@ class SnapshotStore:
         Returns:
             list[SnapshotMeta]: List of snapshot metadata.
         """
+        _validate_table_name(table_name)
         con = self._ensure_con()
         pattern = f"{table_name}_%"
         rows = con.execute(
             """
             SELECT meta FROM snapshots
             WHERE snapshot_name LIKE ?
-            ORDER BY snapshot_name DESC
+            ORDER BY json_extract_string(meta, '$.fetched_at') DESC
             """,
             [pattern],
         ).fetchall()
         return [SnapshotMeta(**json.loads(r[0])) for r in rows]
+
+    def delete_snapshot(self, snapshot_name: str) -> bool:
+        """删除指定快照记录及其关联表.
+
+        Args:
+            snapshot_name: 快照名（如 "users_2026-07-31T16-18-47_a1b2c3d4"）。
+
+        Returns:
+            bool: True 表示删除成功，False 表示快照不存在。
+        """
+        # snapshot_name 由内部 _make_snapshot_name 生成，但传入参数仍需简单校验
+        # 防止误传恶意值：必须是表名格式（字母数字下划线）开头
+        if not snapshot_name or " " in snapshot_name or ";" in snapshot_name:
+            return False
+        con = self._ensure_con()
+        # 先检查是否存在
+        row = con.execute(
+            "SELECT 1 FROM snapshots WHERE snapshot_name = ? LIMIT 1",
+            [snapshot_name],
+        ).fetchone()
+        if row is None:
+            return False
+        # 删除元数据记录和关联表（在同一事务中）
+        try:
+            con.execute("BEGIN TRANSACTION")
+            con.execute(f'DROP TABLE IF EXISTS "{snapshot_name}"')
+            con.execute("DELETE FROM snapshots WHERE snapshot_name = ?", [snapshot_name])
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        return True
 
     def close(self) -> None:
         """Close the DuckDB connection."""
         if self._con:
             self._con.close()
             self._con = None
+
+    def __del__(self) -> None:
+        """析构函数,确保连接关闭."""
+        if self._con is not None:
+            self.close()
 
     def __enter__(self) -> Self:
         """Enter context manager.

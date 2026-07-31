@@ -7,7 +7,7 @@
 
 使用 @CrawlerRegistry.register 注册爬虫::
 
-    from adapters.crawlers import CrawlerRegistry
+    from adapters.crawlers.base import CrawlerRegistry
 
 
     @CrawlerRegistry.register(name="my_crawler", display_name="我的爬虫")
@@ -16,9 +16,23 @@
 
 from adapters.crawlers.base import (
     BaseCrawler,
+    BrowserInstance,
+    CaptchaError,
+    CrawlerError,
     CrawlerMeta,
     CrawlerRegistry,
     IdentityConfig,
+    LifecycleManager,
+    MetricsCollector,
+    MetricsConfig,
+    NetworkError,
+    PagePool,
+    ProxyConfig,
+    RateLimiter,
+    RateLimitConfig,
+    RateLimitError,
+    RetryConfig,
+    create_enhanced_crawler,
 )
 from adapters.crawlers.dispatch import (
     DispatchCrawler,
@@ -31,14 +45,34 @@ from adapters.crawlers.dispatch import (
 from adapters.crawlers.reports import ReportConfig, ReportDownloader
 
 __all__ = [
+    # 基础组件
     "BaseCrawler",
+    "BrowserInstance",
     "CrawlerMeta",
     "CrawlerRegistry",
+    "IdentityConfig",
+    "PagePool",
+    "RateLimiter",
+    "MetricsCollector",
+    "LifecycleManager",
+    # 配置类
+    "ProxyConfig",
+    "RetryConfig",
+    "RateLimitConfig",
+    "MetricsConfig",
+    # 错误类
+    "CrawlerError",
+    "CaptchaError",
+    "NetworkError",
+    "RateLimitError",
+    # 便捷函数
+    "create_enhanced_crawler",
+    # 爬虫实现
     "DispatchCrawler",
     "DispatchSession",
-    "IdentityConfig",
     "ReportConfig",
     "ReportDownloader",
+    # 工具函数
     "fetch_daily_touch",
     "fetch_login_skill_ids",
     "fetch_queue_status",

@@ -141,9 +141,9 @@ app:
     check_interval: 5.0
     peers:
       - name: erp_primary
-        host: "192.168.1.101"
+        host: "{{ERP_HOST}}"
         health_port: 8080
-        restart_command: "ssh user@192.168.1.101 'systemctl restart erp-service'"
+        restart_command: "ssh user@{{ERP_HOST}} 'systemctl restart erp-service'"
 ```
 
 ### App.from_yaml() 失败时的清晰错误
