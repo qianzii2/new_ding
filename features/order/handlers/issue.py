@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""订单问题关键词 (<30 字符) - 转接客服。不阻断后续 plugin."""
+"""订单问题关键词 (<30 字符) - 转接客服.不阻断后续 plugin."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     priority=30,
     block=False,
 )
-async def order_issue(env: Envelope, send: Sender) -> list[Intent]:  # ruff:ignore[unused-function-argument,unused-async]
+def order_issue(env: Envelope, send: Sender) -> list[Intent]:
     """处理订单问题关键词.
 
     Args:

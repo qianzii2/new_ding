@@ -73,7 +73,7 @@ class _CircuitBreakerRegistry:
         """获取或创建指定 name 的熔断器.
 
         Args:
-            name: peer 名称。
+            name: peer 名称.
 
         Returns:
             CircuitBreaker: 对应 peer 的 CircuitBreaker(并发安全).
@@ -88,21 +88,25 @@ class _CircuitBreakerRegistry:
                     )
         return self._breakers[name]
 
-    def get_stats(self) -> dict[str, dict[str, Any]]:
+    async def get_stats(self) -> dict[str, dict[str, Any]]:
         """获取所有熔断器状态.
 
         Returns:
-            dict[str, dict[str, Any]]: 每个 peer 名称 -> 熔断器统计字典.
+            dict[str, dict[str, Any]]: 每个 peer 名称 -> 熔断器状态.
         """
-        return {name: cb.get_stats() for name, cb in self._breakers.items()}
+        result: dict[str, dict[str, Any]] = {}
+        for name, cb in self._breakers.items():
+            state = await cb.get_state()
+            result[name] = {"state": state}
+        return result
 
-    def reset(self, name: str | None = None) -> None:
+    async def reset(self, name: str | None = None) -> None:
         """重置熔断器状态."""
         if name is None:
             for cb in self._breakers.values():
-                cb.reset()
+                await cb.reset()
         elif name in self._breakers:
-            self._breakers[name].reset()
+            await self._breakers[name].reset()
 
 
 # 全局默认重试配置
@@ -125,7 +129,7 @@ class NotSupportedForErpError(TypeError):
 
 
 class IntentExecutionError(RuntimeError):
-    """单条 Intent 执行失败；异常用于驱动重试与熔断。"""
+    """单条 Intent 执行失败;异常用于驱动重试与熔断.."""
 
 
 @dataclass(frozen=True)
@@ -139,7 +143,7 @@ class DeliveryResult:
 
 @dataclass(frozen=True)
 class SendResult:
-    """汇总一次 fan-out 的发送结果，并保留逐 Intent 明细。"""
+    """汇总一次 fan-out 的发送结果,并保留逐 Intent 明细.."""
 
     succeeded: int = 0
     failed: int = 0
@@ -150,7 +154,7 @@ class SendResult:
         """合并另一个 SendResult.
 
         Args:
-            other: 待合并的 SendResult。
+            other: 待合并的 SendResult.
 
         Returns:
             SendResult: 合并后的新 SendResult.
@@ -229,9 +233,9 @@ class _Sender:
         """记录一条文本发送 Intent(待 apply_intents 时实际发送).
 
         Args:
-            content: 文本内容。
-            at: @ 提及的手机号列表。
-            is_at_all: 是否 @所有人。
+            content: 文本内容.
+            at: @ 提及的手机号列表.
+            is_at_all: 是否 @所有人.
 
         Returns:
             SendResult: 暂未发送的空 SendResult,代表"已入队".
@@ -259,7 +263,7 @@ class _Sender:
         """记录一条图片发送 Intent(待 apply_intents 时实际发送).
 
         Args:
-            path_or_url: 本地路径或图片 URL。
+            path_or_url: 本地路径或图片 URL.
 
         Returns:
             SendResult: 暂未发送的空 SendResult,代表"已入队".
@@ -272,7 +276,7 @@ class _Sender:
         """记录一条文件发送 Intent(待 apply_intents 时实际发送).
 
         Args:
-            path: 本地文件路径。
+            path: 本地文件路径.
 
         Returns:
             SendResult: 暂未发送的空 SendResult,代表"已入队".
@@ -344,9 +348,9 @@ async def _dispatch_intent(
 ) -> Any:
     """根据 intent 类型分派到对应的 peer.* 发送方法.
 
-    发送类 Intent (SendTextIntent/SendImageIntent/SendFileIntent) 交给 peer 执行；
-    非发送类 Intent (AuditLogIntent/RememberIntent/RaiseCommandIntent) 不走 peer，
-    通过 IntentRaised 事件通知订阅者处理。
+    发送类 Intent (SendTextIntent/SendImageIntent/SendFileIntent) 交给 peer 执行;
+    非发送类 Intent (AuditLogIntent/RememberIntent/RaiseCommandIntent) 不走 peer,
+    通过 IntentRaised 事件通知订阅者处理.
 
     Returns:
         peer 返回值(bool 标志成功),发送类返回 True.
@@ -358,13 +362,25 @@ async def _dispatch_intent(
     if isinstance(intent, SendFileIntent):
         return await _do_send_file(peer, intent, target)
     # AuditLogIntent/RememberIntent/RaiseCommandIntent 不走 peer,
-    # 由 IntentRaised 事件订阅者处理。
+    # 由 IntentRaised 事件订阅者处理.
     logger.debug("非发送类 intent 跳过 peer fan-out | kind=%s", intent.kind)
     return True
 
 
 async def _handle_intent(peer: Any, intent: AnyIntent, target_name: str) -> DeliveryResult:
-    """执行单次发送；失败必须抛出，才能进入重试器。"""
+    """执行单次发送;失败必须抛出,才能进入重试器.
+
+    Args:
+        peer: 对端实例.
+        intent: 待执行的 Intent.
+        target_name: 目标名称.
+
+    Returns:
+        DeliveryResult: 执行结果.
+
+    Raises:
+        IntentExecutionError: 执行失败时抛出.
+    """
     try:
         ok = await _dispatch_intent(peer, intent, intent.target)
     except Exception as exc:
@@ -377,6 +393,16 @@ async def _handle_intent(peer: Any, intent: AnyIntent, target_name: str) -> Deli
 
 
 async def _do_send_text(peer: Any, intent: SendTextIntent, target: Target | None) -> Any:
+    """调度 send_text Intent.
+
+    Args:
+        peer: 对端实例.
+        intent: SendTextIntent.
+        target: 目标.
+
+    Returns:
+        Any: 发送结果.
+    """
     kwargs = _kind_specific_kwargs(target)
     return await maybe_await(
         peer.send_text(
@@ -394,6 +420,14 @@ async def _do_send_image(peer: Any, intent: SendImageIntent, target: Target | No
     与 _do_send_text 对称地走 maybe_await: 生产侧的 BotInstance.send_image / ErpInstance.send_image
     是 async def, 但测试桩 / 内存 repo 经常用同步 def. 早期实现忘了 maybe_await, 调用方传同步
     peer 时 TypeError('object dict can't be used in await expression'), 现在与 text 路径对齐.
+
+    Args:
+        peer: 对端实例.
+        intent: SendImageIntent.
+        target: 目标.
+
+    Returns:
+        Any: 发送结果.
     """
     kwargs = _kind_specific_kwargs(target)
     return await maybe_await(peer.send_image(intent.path_or_url, **kwargs))
@@ -403,6 +437,14 @@ async def _do_send_file(peer: Any, intent: SendFileIntent, target: Target | None
     """调度 send_file Intent.
 
     同 _do_send_image: 必须 maybe_await, 详见 _do_send_text.
+
+    Args:
+        peer: 对端实例.
+        intent: SendFileIntent.
+        target: 目标.
+
+    Returns:
+        Any: 发送结果.
     """
     kwargs = _kind_specific_kwargs(target)
     return await maybe_await(peer.send_file(intent.path, **kwargs))
@@ -416,7 +458,18 @@ async def _run_with_retry(
     breaker: CircuitBreaker,
     cfg: RetryConfig,
 ) -> DeliveryResult:
-    """带重试和熔断地执行单条 Intent，并隔离最终失败。"""
+    """带重试和熔断地执行单条 Intent,并隔离最终失败.
+
+    Args:
+        intent: 待执行的 Intent.
+        target_name: 目标名称.
+        peer: 对端实例.
+        breaker: 熔断器.
+        cfg: 重试配置.
+
+    Returns:
+        DeliveryResult: 执行结果.
+    """
     try:
         return await with_retry(
             lambda: _handle_intent(peer, intent, target_name),
@@ -431,12 +484,10 @@ async def _run_with_retry(
         )
         return DeliveryResult(intent=intent, success=False, error="circuit_open")
     except Exception as exc:
-        logger.error(
-            "Intent 最终执行失败 | target=%s | kind=%s | %s: %s",
+        logger.exception(
+            "Intent 最终执行失败 | target=%s | kind=%s",
             target_name,
             intent.kind,
-            type(exc).__name__,
-            exc,
         )
         return DeliveryResult(
             intent=intent,
@@ -476,7 +527,19 @@ async def _fanout_group(
     cfg: RetryConfig,
     use_anyio: bool,
 ) -> list[DeliveryResult]:
-    """对一组 Intent 执行实际 fan-out。"""
+    """对一组 Intent 执行实际 fan-out.
+
+    Args:
+        group: Intent 列表.
+        target_name: 目标名称.
+        peer: 对端实例.
+        breaker: 熔断器.
+        cfg: 重试配置.
+        use_anyio: 是否使用 anyio.
+
+    Returns:
+        list[DeliveryResult]: 执行结果列表.
+    """
     if use_anyio:
         results: list[DeliveryResult] = []
 
@@ -493,12 +556,12 @@ async def _fanout_group(
 
         async with anyio.create_task_group() as tg:
             for intent in group:
-                tg.start_soon(_collect, intent)
+                tg.start_soon(_collect, intent)  # type: ignore[arg-type]
         return results
     return await asyncio.gather(
         *(
             _run_with_retry(
-                intent,
+                intent,  # type: ignore[arg-type]
                 target_name=target_name,
                 peer=peer,
                 breaker=breaker,
@@ -510,7 +573,7 @@ async def _fanout_group(
 
 
 async def apply_intents(
-    intents: Sequence[Intent],
+    intents: Sequence[AnyIntent],
     *,
     peers: PeerRegistry,
     default_targets: Sequence[Target] = (),
@@ -521,12 +584,12 @@ async def apply_intents(
     """执行 Intent 列表,合并所有 SendResult.
 
     Args:
-        intents: 待执行的 Intent 序列。
-        peers: 对端注册表。
-        default_targets: Intent.target 为 None 时兜底目标序列。
-        use_anyio: True 时用 anyio.create_task_group 并发。
-        circuit_breakers: 每个 peer 的熔断器注册表。
-        retry_config: 重试配置,默认 3 次指数退避。
+        intents: 待执行的 Intent 序列.
+        peers: 对端注册表.
+        default_targets: Intent.target 为 None 时兜底目标序列.
+        use_anyio: True 时用 anyio.create_task_group 并发.
+        circuit_breakers: 每个 peer 的熔断器注册表.
+        retry_config: 重试配置,默认 3 次指数退避.
 
     行为约定:
     - Intent.target 为 None 时使用 default_targets 第一个(若存在);
@@ -549,28 +612,29 @@ async def apply_intents(
     breakers = circuit_breakers or CircuitBreakerRegistry()
     cfg = retry_config or DEFAULT_RETRY_CONFIG
 
-    # 发送类 Intent 必须有 target；非发送类 (audit_log/remember) 由 IntentRaised 事件处理
+    # 发送类 Intent 必须有 target;非发送类 (audit_log/remember) 由 IntentRaised 事件处理
     send_kinds = {"send_text", "send_image", "send_file"}
-    unsupported = [
+    unsupported: list[AnyIntent] = [
         intent
         for intent in intents
         if intent.kind in send_kinds and intent.target is None and not default_targets
     ]
-    # 非发送类 intent (audit_log/remember) 视为成功，由 IntentRaised 事件订阅者处理
+    # 非发送类 intent (audit_log/remember) 视为成功,由 IntentRaised 事件订阅者处理
     non_send_kinds = {"audit_log", "remember", "raise_command"}
-    non_send_intents = [
+    non_send_intents: list[AnyIntent] = [
         intent for intent in intents if intent.kind in non_send_kinds and intent.target is None
     ]
     unsupported_deliveries = tuple(
         DeliveryResult(
-            intent=intent,
+            intent=intent,  # type: ignore[arg-type]
             success=False,
             error=f"未安装 {intent.kind!r} Intent 执行器",
         )
         for intent in unsupported
     )
     non_send_deliveries = tuple(
-        DeliveryResult(intent=intent, success=True) for intent in non_send_intents
+        DeliveryResult(intent=intent, success=True)  # type: ignore[arg-type]
+        for intent in non_send_intents
     )
     merged = SendResult(
         succeeded=len(non_send_deliveries),
@@ -589,7 +653,8 @@ async def apply_intents(
         except KeyError as exc:
             error = str(exc)
             deliveries = tuple(
-                DeliveryResult(intent=intent, success=False, error=error) for intent in group
+                DeliveryResult(intent=intent, success=False, error=error)  # type: ignore[arg-type]
+                for intent in group
             )
             merged = merged.merge(
                 SendResult(

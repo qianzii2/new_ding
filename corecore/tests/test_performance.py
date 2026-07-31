@@ -9,35 +9,26 @@ Corecore 性能验证测试
 
 from __future__ import annotations
 
-import time
 import gc
-from typing import Callable
+import time
+from collections.abc import Callable
 
 import pytest
+
+from corecore import (
+    Envelope,
+    IdempotencyStore,
+    RuleEngine,
+    SlidingWindowRateLimiter,
+    TokenBucketRateLimiter,
+)
 
 
 def _require_corecore():
     """强制导入 corecore 模块"""
-    from corecore import (
-        RuleEngine,
-        IdempotencyStore,
-        SlidingWindowRateLimiter,
-        TokenBucketRateLimiter,
-        Envelope,
-    )
 
 
 _require_corecore()
-from corecore import (
-    RuleEngine,
-    IdempotencyStore,
-    SlidingWindowRateLimiter,
-    TokenBucketRateLimiter,
-    Envelope,
-    ClaimResult,
-    RateLimitResult,
-    TokenBucketResult,
-)
 
 
 def measure(func: Callable, iterations: int = 5) -> float:
@@ -51,12 +42,11 @@ def measure(func: Callable, iterations: int = 5) -> float:
         end = time.perf_counter_ns()
         times.append(end - start)
     gc.enable()
-    return sum(times) / len(times) / 1000  # 转换为 µs
-
-
+    return sum(times) / len(times) / 1000  # 转换为 μs
 # ============================================================================
 # RuleEngine 性能测试
 # ============================================================================
+
 
 class TestRuleEnginePerformance:
     """RuleEngine 性能测试"""
@@ -79,9 +69,9 @@ class TestRuleEnginePerformance:
             engine.match_batch(texts, types, msg_kinds)
 
         avg_us = measure(run, iterations=3)
-        print(f"\nRuleEngine.match_batch (1000 msgs): {avg_us:.2f} µs")
+        print(f"\nRuleEngine.match_batch (1000 msgs): {avg_us:.2f} μs")
         # 只要能在 5ms 内完成就算通过
-        assert avg_us < 5000, f"RuleEngine.match_batch 太慢: {avg_us:.2f} µs"
+        assert avg_us < 5000, f"RuleEngine.match_batch 太慢: {avg_us:.2f} μs"
 
     def test_large_batch_performance(self):
         """验证大批量处理性能"""
@@ -96,14 +86,13 @@ class TestRuleEnginePerformance:
             engine.match_batch(texts, types, msg_kinds)
 
         avg_us = measure(run, iterations=2)
-        print(f"\nRuleEngine.match_batch (5000 msgs): {avg_us:.2f} µs")
+        print(f"\nRuleEngine.match_batch (5000 msgs): {avg_us:.2f} μs")
         # 5000 条应在 10ms 内
-        assert avg_us < 10000, f"大批量处理太慢: {avg_us:.2f} µs"
-
-
+        assert avg_us < 10000, f"大批量处理太慢: {avg_us:.2f} μs"
 # ============================================================================
 # IdempotencyStore 性能测试
 # ============================================================================
+
 
 class TestIdempotencyPerformance:
     """IdempotencyStore 性能测试"""
@@ -116,9 +105,9 @@ class TestIdempotencyPerformance:
             store.claim_batch(keys)
 
         avg_us = measure(run, iterations=3)
-        print(f"\nIdempotencyStore.claim_batch (1000): {avg_us:.2f} µs")
+        print(f"\nIdempotencyStore.claim_batch (1000): {avg_us:.2f} μs")
         # 宽松阈值
-        assert avg_us < 3000, f"IdempotencyStore.claim_batch 太慢: {avg_us:.2f} µs"
+        assert avg_us < 3000, f"IdempotencyStore.claim_batch 太慢: {avg_us:.2f} μs"
 
     def test_complete_batch_performance(self):
         """验证 complete_batch 基本性能"""
@@ -129,13 +118,12 @@ class TestIdempotencyPerformance:
             store.complete_batch(pairs)
 
         avg_us = measure(run, iterations=3)
-        print(f"\nIdempotencyStore.complete_batch (1000): {avg_us:.2f} µs")
-        assert avg_us < 3000, f"IdempotencyStore.complete_batch 太慢: {avg_us:.2f} µs"
-
-
+        print(f"\nIdempotencyStore.complete_batch (1000): {avg_us:.2f} μs")
+        assert avg_us < 3000, f"IdempotencyStore.complete_batch 太慢: {avg_us:.2f} μs"
 # ============================================================================
 # RateLimiter 性能测试
 # ============================================================================
+
 
 class TestRateLimiterPerformance:
     """RateLimiter 性能测试"""
@@ -148,9 +136,9 @@ class TestRateLimiterPerformance:
             limiter.check_batch(requests)
 
         avg_us = measure(run, iterations=3)
-        print(f"\nSlidingWindowRateLimiter.check_batch (1000): {avg_us:.2f} µs")
+        print(f"\nSlidingWindowRateLimiter.check_batch (1000): {avg_us:.2f} μs")
         # 宽松阈值 - 测试模式可能较慢
-        assert avg_us < 20000, f"SlidingWindowRateLimiter.check_batch 太慢: {avg_us:.2f} µs"
+        assert avg_us < 20000, f"SlidingWindowRateLimiter.check_batch 太慢: {avg_us:.2f} μs"
 
     def test_token_bucket_check_batch_performance(self):
         """验证 TokenBucketRateLimiter.check_batch 基本性能"""
@@ -160,13 +148,12 @@ class TestRateLimiterPerformance:
             limiter.check_batch(requests)
 
         avg_us = measure(run, iterations=3)
-        print(f"\nTokenBucketRateLimiter.check_batch (1000): {avg_us:.2f} µs")
-        assert avg_us < 3000, f"TokenBucketRateLimiter.check_batch 太慢: {avg_us:.2f} µs"
-
-
+        print(f"\nTokenBucketRateLimiter.check_batch (1000): {avg_us:.2f} μs")
+        assert avg_us < 3000, f"TokenBucketRateLimiter.check_batch 太慢: {avg_us:.2f} μs"
 # ============================================================================
 # Envelope 性能测试
 # ============================================================================
+
 
 class TestEnvelopePerformance:
     """Envelope 性能测试"""
@@ -187,21 +174,27 @@ class TestEnvelopePerformance:
                 env.to_json()
 
         avg_us = measure(run, iterations=3) / 1000
-        print(f"\nEnvelope.to_json: {avg_us:.4f} µs per call")
-        assert avg_us < 100, f"Envelope.to_json 太慢: {avg_us:.4f} µs"
+        print(f"\nEnvelope.to_json: {avg_us:.4f} μs per call")
+        assert avg_us < 100, f"Envelope.to_json 太慢: {avg_us:.4f} μs"
 
     def test_from_json_performance(self):
         """验证 from_json 基本性能"""
         # 使用完整的 JSON 字符串，包含所有必需字段
-        json_str = '''{"id":"test_id","type_":"dingtalk.message","source_kind":"dingtalk","source_name":"bot","msg_kind":"text","text":"测试消息","content":{},"raw":{},"trace_id":"","hop_count":0,"received_at":0.0}'''
+        json_str = (
+            '{"id":"test_id","type_":"dingtalk.message",'
+            '"source_kind":"dingtalk","source_name":"bot",'
+            '"msg_kind":"text","text":"测试消息","content":{},'
+            '"raw":{},"trace_id":"","hop_count":0,'
+            '"received_at":0.0}'
+        )
 
         def run():
             for _ in range(1000):
                 Envelope.from_json(json_str)
 
         avg_us = measure(run, iterations=3) / 1000
-        print(f"\nEnvelope.from_json: {avg_us:.4f} µs per call")
-        assert avg_us < 100, f"Envelope.from_json 太慢: {avg_us:.4f} µs"
+        print(f"\nEnvelope.from_json: {avg_us:.4f} μs per call")
+        assert avg_us < 100, f"Envelope.from_json 太慢: {avg_us:.4f} μs"
 
 
 # ============================================================================
@@ -235,8 +228,8 @@ class TestIntegrationPerformance:
                         store.complete(f"msg_{i}", result.generation)
 
         avg_us = measure(run, iterations=3)
-        print(f"\nMessage pipeline (100 msgs): {avg_us:.2f} µs")
-        assert avg_us < 10000, f"消息管道太慢: {avg_us:.2f} µs"
+        print(f"\nMessage pipeline (100 msgs): {avg_us:.2f} μs")
+        assert avg_us < 10000, f"消息管道太慢: {avg_us:.2f} μs"
 
 
 # ============================================================================
@@ -290,7 +283,7 @@ class TestRegressionSafety:
 
         for i in range(3):
             result = limiter.check("dingtalk", "user1")
-            assert result.allowed is True, f"第 {i+1} 次应该通过"
+            assert result.allowed is True, f"第 {i + 1} 次应该通过"
 
         result = limiter.check("dingtalk", "user1")
         assert result.allowed is False
@@ -302,7 +295,7 @@ class TestRegressionSafety:
 
         for i in range(3):
             result = limiter.check("dingtalk", "user1")
-            assert result.allowed is True, f"第 {i+1} 次应该通过"
+            assert result.allowed is True, f"第 {i + 1} 次应该通过"
 
         result = limiter.check("dingtalk", "user1")
         assert result.allowed is False

@@ -1,3 +1,8 @@
+[project]
+name = "new_ding"
+version = "0.8.8"
+requires-python = "==3.12.*"
+
 [tool.ruff]
 extend = "tools/quality/ruff.toml"
 cache-dir = ".cache/ruff"
@@ -8,3 +13,13 @@ only_mutate = ["corepkg/contracts/*"]
 also_copy = ["tools/quality/mutmut_pytest.ini"]
 pytest_add_cli_args = ["-c", "tools/quality/mutmut_pytest.ini"]
 pytest_add_cli_args_test_selection = ["tests/unit/corepkg/contracts/"]
+
+[tool.deptry]
+ignore = ["DEP003", "DEP001"]
+exclude = [".venv", "tests_old", "build", "dist", "downloads", "logs", "monitoring", "tests", "corecore", "docs"]
+
+[tool.pyright]
+reportIncompatibleMethodOverride = false
+reportMissingTypeArgument = false
+reportUnknownMemberType = false
+reportUnknownVariableType = false

@@ -10,7 +10,6 @@ import pytest
 
 from tests.unit.corepkg.asserts import expect_equal, expect_false, expect_true
 
-
 # ---------------------------------------------------------------------------
 # corecore 导入测试
 # ---------------------------------------------------------------------------
@@ -264,7 +263,7 @@ class TestCircuitBreakerIntegration:
         from corecore import CircuitBreaker
 
         cb = CircuitBreaker(name="test")
-        allowed, reason = await cb.can_proceed()
+        allowed, _reason = await cb.can_proceed()
         expect_true(allowed)
 
     @staticmethod

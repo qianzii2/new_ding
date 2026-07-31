@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""ERP Client Source - 主动连接外部 ERP。."""
+"""ERP Client Source - 主动连接外部 ERP.."""
 
 from __future__ import annotations
 
@@ -21,13 +21,13 @@ logger = get_logger(__name__)
 
 
 class _ErpClientSource(Source):
-    """用 websockets.connect 主动连 ERP。ws_url 中的 host:port 决定连接。.
+    """用 websockets.connect 主动连 ERP.ws_url 中的 host:port 决定连接..
 
-    本地 name 注册时声明,作为受信任 source.name。.
+    本地 name 注册时声明,作为受信任 source.name..
 
     - ``use_anyio=True`` 时把重连循环迁到 ReconnectFSM(支持指数退避 + jitter,
-      sleep 用 anyio.sleep,可在 taskgroup 内被 cancel)。
-    - ``use_anyio=False``(默认)保持原 asyncio 行为。
+      sleep 用 anyio.sleep,可在 taskgroup 内被 cancel).
+    - ``use_anyio=False``(默认)保持原 asyncio 行为.
     """
 
     def __init__(
@@ -74,7 +74,7 @@ class _ErpClientSource(Source):
         return await websockets.connect(self._ws_url)
 
     async def _on_connected(self, ws: Any) -> None:
-        """FSM 回调:连接成功后,循环收消息并 dispatch。."""
+        """FSM 回调:连接成功后,循环收消息并 dispatch.."""
         logger.info("ERP 已连接 | name=%s url=%s", self.name, self._ws_url)
         async for raw in ws:
             if not self._running:
@@ -89,7 +89,7 @@ class _ErpClientSource(Source):
             if self._dispatch is not None:
                 try:
                     await self._dispatch(env)
-                except Exception as exc:  # ruff:ignore[blind-except] - dispatcher 边界:消息独立隔离
+                except Exception as exc:
                     logger.warning(
                         "ERP 消息 dispatch 异常 | %s: %s",
                         type(exc).__name__,
@@ -100,7 +100,7 @@ class _ErpClientSource(Source):
         while self._running:
             try:
                 await self._run_once()
-            except Exception as exc:  # ruff:ignore[blind-except] - 重连循环需吞掉任意异常以维持重连
+            except Exception as exc:
                 logger.warning(
                     "ErpClientSource %s 异常 | %s: %s",
                     self.name,
@@ -129,7 +129,7 @@ class _ErpClientSource(Source):
                 if self._dispatch is not None:
                     try:
                         await self._dispatch(env)
-                    except Exception as exc:  # ruff:ignore[blind-except]
+                    except Exception as exc:
                         logger.warning(
                             "ERP 消息 dispatch 异常 | %s: %s",
                             type(exc).__name__,

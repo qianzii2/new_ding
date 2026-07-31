@@ -63,8 +63,7 @@ def expect_not_equal(actual: Any, expected: Any, message: str = "") -> None:
 
 
 def expect_true(value: Any, message: str = "") -> None:
-    """断言给定值为真值（truthy）。
-
+    """断言给定值为真值(truthy)。
     参数:
         value: 待测的值。
         message: 用作失败信息的可选诊断提示，会覆盖默认错误文本。
@@ -77,8 +76,7 @@ def expect_true(value: Any, message: str = "") -> None:
 
 
 def expect_false(value: Any, message: str = "") -> None:
-    """断言给定值为假值（falsy）。
-
+    """断言给定值为假值(falsy)。
     参数:
         value: 待测的值。
         message: 用作失败信息的可选诊断提示，会覆盖默认错误文本。
@@ -124,7 +122,7 @@ def expect_in(needle: Any, haystack: Any, message: str = "") -> None:
 
     参数:
         needle: 期望在容器中出现的元素。
-        haystack: 被搜索的容器（可迭代对象或字符串）。
+        haystack: 被搜索的容器(可迭代对象或字符串)。
         message: 追加到失败信息末尾的可选诊断提示。
 
     抛出:
@@ -141,7 +139,7 @@ def expect_not_in(needle: Any, haystack: Any, message: str = "") -> None:
 
     参数:
         needle: 必须不存在的元素。
-        haystack: 被搜索的容器（可迭代对象或字符串）。
+        haystack: 被搜索的容器(可迭代对象或字符串)。
         message: 追加到失败信息末尾的可选诊断提示。
 
     抛出:
@@ -172,7 +170,7 @@ def expect_len_at_least(value: _Iterable[Any] | str, minimum: int) -> None:
     """断言 ``len(value) >= minimum``。
 
     参数:
-        value: 支持 ``len()`` 的对象（容器或字符串）。
+        value: 支持 ``len()`` 的对象(容器或字符串)。
         minimum: 长度的下限。
 
     抛出:

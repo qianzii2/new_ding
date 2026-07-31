@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -27,10 +28,12 @@ def _env() -> Envelope:
 
 
 async def _noop(env: Envelope) -> None:
+    await asyncio.sleep(0)
     del env
 
 
 async def _compensate(env: Envelope, result: Any) -> None:
+    await asyncio.sleep(0)
     del env, result
 
 

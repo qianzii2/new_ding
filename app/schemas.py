@@ -133,8 +133,6 @@ class SerializationConfig(BaseModel):
     """序列化配置."""
 
     model_config = ConfigDict(extra="forbid")
-    # 消息存储序列化格式: "json" | "flatbuffers"
-    # flatbuffers 需要 corecore 编译时启用 flatbuffers feature
     storage_format: Literal["json", "flatbuffers"] = "json"
     # 是否在日志中记录序列化格式选择
     log_format: bool = False

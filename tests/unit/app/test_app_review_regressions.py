@@ -343,7 +343,7 @@ class TestLifecycleStateTransitions:
     验证点:
     - 初始状态: STOPPED
     - start() 结束时: READY
-    - stop() 开始时: STOPPING（立即，不等清理）
+    - stop() 开始时: STOPPING(立即，不等清理)
     - stop() 结束时: STOPPED
     - stop() 后再次 start() 能正常拉起: READY
     """
@@ -374,8 +374,7 @@ class TestLifecycleStateTransitions:
 
     @staticmethod
     async def test_stop_immediately_blocks_health_ready(unused_tcp_port_factory) -> None:
-        """stop() 被调用瞬间 /health/ready 应立即返回 503（不等清理完成）.
-
+        """stop() 被调用瞬间 /health/ready 应立即返回 503(不等清理完成).
         这是 watchdog 真正依赖的行为：stop() 发出后，/health/ready 立刻失效，
         防止 watchdog 在关闭窗口内误判为正常并阻止重启。
         """
@@ -432,7 +431,7 @@ class TestLifecycleStateTransitions:
 
     @staticmethod
     async def test_lifecycle_supports_start_stop_cycle() -> None:
-        """stop() 后再次 start() 能正常拉起到 READY（回归: 不应因 lifecycle 未复位而卡在 STOPPING）."""
+        """start/stop 周期回归: stop 后再次 start 应能拉起到 READY."""
         app = App()
         await app.start()
         expect_equal(app._lifecycle, AppLifecycle.READY)

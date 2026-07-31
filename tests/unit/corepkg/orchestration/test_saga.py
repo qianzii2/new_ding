@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -124,12 +125,15 @@ class _TestSagaRunSuccess:
         execution_order: list[str] = []
 
         async def run1(env: Envelope) -> None:
+            await asyncio.sleep(0)
             execution_order.append("run1")
 
         async def run2(env: Envelope) -> None:
+            await asyncio.sleep(0)
             execution_order.append("run2")
 
         async def run3(env: Envelope) -> None:
+            await asyncio.sleep(0)
             execution_order.append("run3")
 
         steps = (
@@ -140,7 +144,7 @@ class _TestSagaRunSuccess:
         workflow = _FakeWorkflow(steps=steps)
         saga = Saga(workflow=workflow, runner=None)
 
-        result = await saga.run(_env())
+        await saga.run(_env())
         expect_equal(saga.status, SagaStatus.DONE)
         expect_equal(execution_order, ["run1", "run2", "run3"])
 
@@ -150,6 +154,7 @@ class _TestSagaRunSuccess:
         intent = send_text("hello", target=None)
 
         async def run(env: Envelope) -> Intent:
+            await asyncio.sleep(0)
             return intent
 
         step = Step(name="step1", topic=_fake_topic(), run=run, compensate=lambda env, r: None)
@@ -167,6 +172,7 @@ class _TestSagaRunSuccess:
         intents = [send_text("a", target=None), send_text("b", target=None)]
 
         async def run(env: Envelope) -> list[Intent]:
+            await asyncio.sleep(0)
             return intents
 
         step = Step(name="step1", topic=_fake_topic(), run=run, compensate=lambda env, r: None)
@@ -190,21 +196,27 @@ class _TestSagaRunFailure:
         compensation_order: list[str] = []
 
         async def run1(env: Envelope) -> None:
-            return None
+            await asyncio.sleep(0)
+            return
 
         async def run2(env: Envelope) -> None:
+            await asyncio.sleep(0)
             raise RuntimeError("Step 2 failed")
 
         async def run3(env: Envelope) -> None:
-            return None
+            await asyncio.sleep(0)
+            return
 
         async def compensate1(env: Envelope, result: Any) -> None:
+            await asyncio.sleep(0)
             compensation_order.append("compensate1")
 
         async def compensate2(env: Envelope, result: Any) -> None:
+            await asyncio.sleep(0)
             compensation_order.append("compensate2")
 
         async def compensate3(env: Envelope, result: Any) -> None:
+            await asyncio.sleep(0)
             compensation_order.append("compensate3")
 
         steps = (
@@ -218,7 +230,7 @@ class _TestSagaRunFailure:
         result = await saga.run(_env())
         expect_equal(saga.status, SagaStatus.COMPENSATED)
         expect_equal(result, [])
-        # 逆序补偿：只补偿 step1（step2 失败后未完成，step3 未执行）
+        # 逆序补偿：只补偿 step1(step2 失败后未完成，step3 未执行)
         expect_equal(len(compensation_order), 1)
         expect_equal(compensation_order[0], "compensate1")
 
@@ -228,9 +240,11 @@ class _TestSagaRunFailure:
         compensation_called: bool = False
 
         async def run1(env: Envelope) -> None:
+            await asyncio.sleep(0)
             raise RuntimeError("Step 1 failed")
 
         async def compensate1(env: Envelope, result: Any) -> None:
+            await asyncio.sleep(0)
             nonlocal compensation_called
             compensation_called = True
 
@@ -246,9 +260,11 @@ class _TestSagaRunFailure:
     @pytest.mark.asyncio
     async def test_step_failure_marked_in_status() -> None:
         async def run1(env: Envelope) -> None:
-            return None
+            await asyncio.sleep(0)
+            return
 
         async def run2(env: Envelope) -> None:
+            await asyncio.sleep(0)
             raise ValueError("Step 2 failed")
 
         steps = (
@@ -277,7 +293,8 @@ class _TestSagaPersistence:
             saga_store = store
 
         async def run1(env: Envelope) -> None:
-            return None
+            await asyncio.sleep(0)
+            return
 
         step = Step(name="step1", topic=_fake_topic(), run=run1, compensate=lambda env, r: None)
         workflow = _FakeWorkflow(steps=(step,))
@@ -300,7 +317,8 @@ class _TestSagaPersistence:
             saga_store = FailingStore()
 
         async def run1(env: Envelope) -> None:
-            return None
+            await asyncio.sleep(0)
+            return
 
         step = Step(name="step1", topic=_fake_topic(), run=run1, compensate=lambda env, r: None)
         workflow = _FakeWorkflow(steps=(step,))
@@ -342,24 +360,29 @@ class _TestSagaEndToEnd:
         order_id: str = ""
 
         async def create_order(env: Envelope) -> str:
+            await asyncio.sleep(0)
             nonlocal order_id, created_order
             order_id = "order-123"
             created_order = True
             return order_id
 
         async def reserve_inventory(env: Envelope) -> None:
+            await asyncio.sleep(0)
             nonlocal reserved_inventory
             reserved_inventory = True
 
         async def charge_payment(env: Envelope) -> None:
+            await asyncio.sleep(0)
             nonlocal charged_payment
             charged_payment = True
 
         async def compensate_payment(env: Envelope, result: Any) -> None:
+            await asyncio.sleep(0)
             nonlocal charged_payment
             charged_payment = False
 
         async def compensate_inventory(env: Envelope, result: Any) -> None:
+            await asyncio.sleep(0)
             nonlocal reserved_inventory
             reserved_inventory = False
 
@@ -386,7 +409,7 @@ class _TestSagaEndToEnd:
         workflow = _FakeWorkflow(steps=steps)
         saga = Saga(workflow=workflow, runner=None)
 
-        result = await saga.run(_env())
+        await saga.run(_env())
 
         expect_equal(saga.status, SagaStatus.DONE)
         expect_true(created_order, "订单应该被创建")

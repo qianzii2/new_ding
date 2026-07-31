@@ -2,18 +2,18 @@
 """OTel TracePillar - 实现 TracePillar Protocol(begin/record/end).
 
 PR-6 引入:
-- 默认装到 App;``App(use_otel_trace=False)`` 时不装,走老 TraceStore 路径。
-- begin(env) -> start_span + 返回 trace_id_hex[:12](与 TraceStore.uuid4.hex[:12] 等长)。
-- record(tid, **kw) -> span.add_event(把 kw 转成 attrs)。
-- end(tid) -> span.end()。
+- 默认装到 App;``App(use_otel_trace=False)`` 时不装,走老 TraceStore 路径.
+- begin(env) -> start_span + 返回 trace_id_hex[:12](与 TraceStore.uuid4.hex[:12] 等长).
+- record(tid, **kw) -> span.add_event(把 kw 转成 attrs).
+- end(tid) -> span.end().
 - otlp_endpoint=None -> 用 ConsoleSpanExporter(本地调试可见);
-  否则用 OTLPSpanExporter 发到 collector。
+  否则用 OTLPSpanExporter 发到 collector.
 
 PR-18 重设计:
 - 本类**不再自动设置全局 tracer provider**(旧实现用 OTelTracePillar._initialized
-  类级开关,会污染测试 / 多 App 实例)。需要显式注入 tracer_provider,或在生产
+  类级开关,会污染测试 / 多 App 实例).需要显式注入 tracer_provider,或在生产
   启动期调用 ``corepkg.crosscutting.pillars.otel_trace.bootstrap_telemetry()``
-  一次性配置;未配置时走 no-op TracerProvider,产生 no-op span。
+  一次性配置;未配置时走 no-op TracerProvider,产生 no-op span.
 
 PR-20 采样策略:
 - 支持 TraceIdRatioBased 采样
@@ -98,7 +98,7 @@ def bootstrap_telemetry(
         重复调用是幂等的:已有 provider 时直接返回,
         不重新创建(避免 exporter 重复 + spans 重复).
     """
-    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (  # ruff:ignore[import-outside-top-level]
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
         OTLPSpanExporter,
     )
 
@@ -124,7 +124,8 @@ def bootstrap_telemetry(
         provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
     trace.set_tracer_provider(provider)
     logger.info(
-        "bootstrap_telemetry: 设置全局 TracerProvider | service_name=%s | otlp=%s | sample_rate=%.2f",
+        "bootstrap_telemetry: 设置全局 TracerProvider | "
+        "service_name=%s | otlp=%s | sample_rate=%.2f",
         service_name,
         otlp_endpoint,
         sample_rate,
@@ -202,7 +203,7 @@ class _OTelTracePillar:
         return self._sample_rate
 
     @property
-    def sampling_stats(self) -> dict[str, int]:
+    def sampling_stats(self) -> dict[str, float | int]:
         """采样统计信息."""
         total = self._sampled_count + self._dropped_count
         return {
@@ -213,7 +214,11 @@ class _OTelTracePillar:
             "actual_rate": self._sampled_count / total if total > 0 else 0.0,
         }
 
-    def _should_sample(self, has_error: bool = False) -> bool:
+    def _should_sample(
+        self,
+        *,
+        has_error: bool = False,
+    ) -> bool:
         """决定是否采样.
 
         Args:
@@ -247,7 +252,8 @@ class _OTelTracePillar:
             total = self._sampled_count + self._dropped_count
             actual_rate = self._sampled_count / total if total > 0 else 0.0
             logger.debug(
-                "OTel trace sampling stats | total=%d | sampled=%d | dropped=%d | errors=%d | actual_rate=%.2f",
+                "OTel trace sampling stats | total=%d | sampled=%d | "
+                "dropped=%d | errors=%d | actual_rate=%.2f",
                 total,
                 self._sampled_count,
                 self._dropped_count,
@@ -267,8 +273,8 @@ class _OTelTracePillar:
             str: trace_id_hex[:12]; None 表示被采样丢弃 (但错误会记录).
         """
         # 采样决策
-        has_error = env.type and "error" in env.type.lower()
-        should_sample = self._should_sample(has_error=has_error)
+        has_error = env.type is not None and "error" in env.type.lower()
+        should_sample = self._should_sample(has_error=bool(has_error))
 
         if not should_sample:
             return None
@@ -330,7 +336,14 @@ class _OTelTracePillar:
 
 
 def _to_otel_value(v: Any) -> str | int | bool | float:
-    """转换值为 OTel 兼容类型."""
+    """转换值为 OTel 兼容类型.
+
+    Args:
+        v: 任意值.
+
+    Returns:
+        str | int | bool | float: OTel 兼容的类型值.
+    """
     if isinstance(v, (str, int, bool, float)):
         return v
     return str(v)

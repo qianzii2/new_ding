@@ -1,0 +1,5 @@
+# 监控前端依赖 (单独安装)
+streamlit
+plotly
+aiohttp
+polars

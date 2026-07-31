@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""入口:启动 App。.
+"""入口:启动 App..
 
 用法::
 
@@ -58,6 +58,9 @@ def main(argv: list[str] | None = None) -> None:
 
 def _run_app(config_path_str: str) -> None:
     """运行应用.
+
+    Args:
+        config_path_str: 配置文件路径字符串.
 
     Raises:
         FileNotFoundError: 如果配置文件不存在.

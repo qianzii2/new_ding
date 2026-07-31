@@ -66,19 +66,20 @@ class EventStream(Protocol):
 class CrawlerClient(Protocol):
     """网页抓取抽象. playwright/requests/其它实现任选."""
 
-    async def fetch(self, url: str, **kw: Any) -> str:
+    async def fetch(self, url: str, *, identity: str | None = None) -> str:
         """抓取 url 对应的 HTML 文本."""
         ...
 
-    async def parse(self, html: str, selector: str) -> list[dict[str, Any]]:
+    @staticmethod
+    async def parse(html: str, selector: str) -> list[dict[str, Any]]:
         """从 HTML 中按 selector 抽取元素列表."""
         ...
 
-    async def screenshot(self, url: str, **kw: Any) -> bytes:
+    async def screenshot(self, url: str, *, identity: str | None = None) -> bytes:
         """截取 url 对应页面截图."""
         ...
 
-    async def evaluate(self, url: str, script: str, **kw: Any) -> Any:
+    async def evaluate(self, url: str, script: str, *, identity: str | None = None) -> Any:
         """在 url 页面上下文中执行脚本并返回值."""
         ...
 
@@ -96,6 +97,18 @@ class Storage(Protocol):
 
     async def load(self, key: str) -> Any | None:
         """读取 key 对应的 data, 没有则返回 None."""
+        ...
+
+    async def set(self, key: str, data: Any) -> None:
+        """设置 key-value (Storage API 兼容)."""
+        ...
+
+    async def get(self, key: str) -> Any | None:
+        """读取 key 对应的 data (Storage API 兼容)."""
+        ...
+
+    async def delete(self, key: str) -> None:
+        """删除 key (Storage API 兼容)."""
         ...
 
 

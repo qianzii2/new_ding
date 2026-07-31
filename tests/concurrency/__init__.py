@@ -17,6 +17,4 @@ GC/TTL 边界等"难以稳定重现"的故障。这些用例:
 
 from __future__ import annotations
 
-import pytest
-
-pytestmark = pytest.mark.concurrency
+__all__: list[str] = []

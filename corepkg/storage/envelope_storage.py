@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Envelope 存储适配器
+"""Envelope 存储适配器.
 
-将序列化层与 Storage 协议集成，支持配置化的序列化格式。
+将序列化层与 Storage 协议集成,支持配置化的序列化格式.
 """
 
 from __future__ import annotations
@@ -20,15 +20,16 @@ logger = get_logger(__name__)
 class EnvelopeStorageAdapter:
     """Envelope 存储适配器.
 
-    包装 Storage 协议，自动进行 Envelope 的序列化/反序列化。
+    包装 Storage 协议,自动进行 Envelope 的序列化/反序列化.
 
-    支持配置序列化格式：
-    - "json": msgspec JSON（默认）
-    - "flatbuffers": FlatBuffers 二进制（需要 corecore 启用 flatbuffers feature）
+    支持配置序列化格式:
+    - "json": msgspec JSON(默认)
+    - "flatbuffers": FlatBuffers 二进制(需要 corecore 启用 flatbuffers feature)
 
     Attributes:
-        storage: 底层存储
-        serializer: 序列化器
+        _storage: 底层存储.
+        _serializer: 序列化器.
+        _fmt: 序列化格式.
 
     Example:
         from corepkg.runtime.ports import Storage
@@ -47,17 +48,11 @@ class EnvelopeStorageAdapter:
     def __init__(
         self,
         storage: Storage,
-        format: SerializationFormat | str = SerializationFormat.JSON,
+        fmt: SerializationFormat | str = SerializationFormat.JSON,
     ) -> None:
-        """初始化适配器.
-
-        Args:
-            storage: 底层存储
-            format: 序列化格式
-        """
         self._storage = storage
-        self._serializer = EnvelopeSerializer(format=format)
-        self._format = SerializationFormat(format) if isinstance(format, str) else format
+        self._serializer = EnvelopeSerializer(fmt=fmt)
+        self._fmt = SerializationFormat(fmt) if isinstance(fmt, str) else fmt
 
     @property
     def storage(self) -> Storage:
@@ -70,14 +65,14 @@ class EnvelopeStorageAdapter:
         return self._serializer
 
     @property
-    def format(self) -> SerializationFormat:
+    def fmt(self) -> SerializationFormat:
         """序列化格式."""
-        return self._format
+        return self._fmt
 
     @property
     def format_name(self) -> str:
         """序列化格式名称."""
-        return self._format.value
+        return self._fmt.value
 
     async def put(self, key: str, env: object) -> None:
         """存储 Envelope.
@@ -91,7 +86,7 @@ class EnvelopeStorageAdapter:
         logger.debug(
             "envelope stored | key=%s | format=%s | size=%d",
             key,
-            self._format.value,
+            self._fmt.value,
             len(data),
         )
 
@@ -102,7 +97,7 @@ class EnvelopeStorageAdapter:
             key: 存储键
 
         Returns:
-            Envelope 实例或 None（如果不存在）
+            object | None: Envelope 实例或 None(如果不存在).
         """
         data = await self._storage.get(key)
         if data is None:
@@ -119,16 +114,16 @@ class EnvelopeStorageAdapter:
 
     @classmethod
     def from_storage(cls, storage: Storage) -> EnvelopeStorageAdapter:
-        """从已有 Storage 创建适配器（自动选择格式）.
+        """从已有 Storage 创建适配器(自动选择格式).
 
         Args:
             storage: 底层存储
 
         Returns:
-            EnvelopeStorageAdapter 实例
+            EnvelopeStorageAdapter: 新创建的适配器实例.
         """
         serializer = EnvelopeSerializer.auto()
-        return cls(storage=storage, format=serializer.format.value)
+        return cls(storage=storage, fmt=serializer.fmt.value)
 
 
 __all__ = ["EnvelopeStorageAdapter"]

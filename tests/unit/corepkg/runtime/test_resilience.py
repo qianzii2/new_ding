@@ -175,6 +175,7 @@ class _TestWithRetry:
         call_count = 0
 
         async def succeed() -> str:
+            await asyncio.sleep(0)
             nonlocal call_count
             call_count += 1
             return "ok"
@@ -189,6 +190,7 @@ class _TestWithRetry:
         call_count = 0
 
         async def fail_twice() -> str:
+            await asyncio.sleep(0)
             nonlocal call_count
             call_count += 1
             if call_count < 3:
@@ -208,6 +210,7 @@ class _TestWithRetry:
         call_count = 0
 
         async def always_fail() -> str:
+            await asyncio.sleep(0)
             nonlocal call_count
             call_count += 1
             raise ValueError("always fail")
@@ -255,6 +258,7 @@ class _TestResilienceIntegration:
         call_count = 0
 
         async def flaky() -> str:
+            await asyncio.sleep(0)
             nonlocal call_count
             call_count += 1
             raise ValueError("flaky")

@@ -89,7 +89,7 @@ class _TestPhiAccrualMonitorPhi:
         now = 1000.0
         # 记录一次心跳
         monitor.record_heartbeat("node1", timestamp=now)
-        # 刚心跳后 phi 应该很低（因为只有一次心跳，用保守估计）
+        # 刚心跳后 phi 应该很低(因为只有一次心跳，用保守估计)
         phi_low = monitor.calculate_phi("node1")
         expect_true(phi_low >= 0.0, "phi 应该是非负数")
 
@@ -214,7 +214,7 @@ class _TestHealthMonitorConfig:
 
 
 # ---------------------------------------------------------------------------
-# HealthMonitor 集成测试（需要 mock HTTP）
+# HealthMonitor 集成测试(需要 mock HTTP)
 # ---------------------------------------------------------------------------
 
 
@@ -285,7 +285,7 @@ class _TestHealthMonitorPeerStatus:
             peers=[peer_config],
         )
 
-        # 手动设置状态（模拟检查后的状态）
+        # 手动设置状态(模拟检查后的状态)
         monitor._peer_status["peer1"] = PeerHealthStatus(
             name="peer1",
             host="localhost",
@@ -334,7 +334,7 @@ class _TestPhiAccrualEndToEnd:
         for i in range(10):
             monitor.record_heartbeat("node1", timestamp=base_time + i * 5.0)
 
-        # 检查节点存活（因为刚有心跳）
+        # 检查节点存活(因为刚有心跳)
         is_dead = monitor.is_dead("node1")
         expect_true(not is_dead, "节点应该存活")
 
@@ -348,7 +348,7 @@ class _TestPhiAccrualEndToEnd:
         monitor.record_heartbeat("node1", timestamp=base_time)
         monitor.record_heartbeat("node1", timestamp=base_time + 5.0)
 
-        # 应该能计算 phi（使用保守估计）
+        # 应该能计算 phi(使用保守估计)
         phi = monitor.calculate_phi("node1")
         expect_ge(phi, 0.0, "phi 应该是非负数")
 

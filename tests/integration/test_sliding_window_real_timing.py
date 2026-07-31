@@ -15,7 +15,7 @@ pytestmark = pytest.mark.integration
 _corecore = pytest.importorskip("corecore", reason="corecore 未编译")
 create_rate_limiter = getattr(_corecore, "create_rate_limiter", None)
 if create_rate_limiter is None:
-    pytest.skip("create_rate_limiter 不可用")
+    pytest.skip("create_rate_limiter 不可用", allow_module_level=True)
 
 
 class TestSlidingWindowRealTiming:

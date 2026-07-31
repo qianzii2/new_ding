@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     send_to=[Target(kind="bot", name="default", window="default")],
     priority=20,
 )
-def order_help(env: Envelope, send: Sender) -> list[Intent]:  # ruff:ignore[unused-function-argument]
+def order_help(env: Envelope, send: Sender) -> list[Intent]:
     """显示订单功能的使用帮助.
 
     Args:

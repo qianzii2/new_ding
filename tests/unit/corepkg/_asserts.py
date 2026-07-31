@@ -53,8 +53,7 @@ def expect_not_equal(actual: object, unexpected: object, label: str = "") -> Non
 
 
 def expect_true(condition: object, label: str = "") -> None:
-    """检查 ``condition`` 为真值（truthy）。
-
+    """检查 ``condition`` 为真值(truthy)。
     参数:
         condition: 测试通过所必须成立的谓词。
         label: ``condition`` 为假值时暴露的诊断信息。
@@ -64,8 +63,7 @@ def expect_true(condition: object, label: str = "") -> None:
 
 
 def expect_false(condition: object, label: str = "") -> None:
-    """检查 ``condition`` 为假值（falsy）。
-
+    """检查 ``condition`` 为假值(falsy)。
     参数:
         condition: 必须为假值的谓词。
         label: ``condition`` 为真值时暴露的诊断信息。
@@ -75,8 +73,7 @@ def expect_false(condition: object, label: str = "") -> None:
 
 
 def expect_is(actual: object, expected: object, label: str = "") -> None:
-    """检查身份相等（``actual is expected``）。
-
+    """检查身份相等(``actual is expected``)。
     参数:
         actual: 被测单元产生的值。
         expected: 结果必须指向的参考对象。
@@ -166,7 +163,7 @@ def expect_gt(actual: float, threshold: float, label: str) -> None:
 
     参数:
         actual: 待测的数值。
-        threshold: 下界（不含）。
+        threshold: 下界(不含)。
         label: 谓词失败时暴露的诊断信息。
     """
     if not actual > threshold:
@@ -178,7 +175,7 @@ def expect_lt(actual: float, threshold: float, label: str) -> None:
 
     参数:
         actual: 待测的数值。
-        threshold: 上界（不含）。
+        threshold: 上界(不含)。
         label: 谓词失败时暴露的诊断信息。
     """
     if not actual < threshold:
@@ -190,7 +187,7 @@ def expect_ge(actual: float, threshold: float, label: str) -> None:
 
     参数:
         actual: 待测的数值。
-        threshold: 下界（含）。
+        threshold: 下界(含)。
         label: 谓词失败时暴露的诊断信息。
     """
     if not actual >= threshold:
@@ -202,7 +199,7 @@ def expect_le(actual: float, threshold: float, label: str) -> None:
 
     参数:
         actual: 待测的数值。
-        threshold: 上界（含）。
+        threshold: 上界(含)。
         label: 谓词失败时暴露的诊断信息。
     """
     if not actual <= threshold:
@@ -247,8 +244,7 @@ def expect_raises(
 
 
 def expect_subset(superset: Mapping[Any, object], subset: Mapping[Any, object]) -> None:
-    """检查 ``subset`` 是 ``superset`` 的子集（键与值都匹配）。
-
+    """检查 ``subset`` 是 ``superset`` 的子集(键与值都匹配)。
     参数:
         superset: 应该包含 ``subset`` 中全部条目的映射。
         subset: 必须以相同的值出现在 ``superset`` 中的条目。

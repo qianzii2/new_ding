@@ -5,13 +5,13 @@ Corecore 自动化性能优化迭代器
 直到连续 N 次优化无显著进步后停止。
 """
 
-import time
-import statistics
 import gc
-import tracemalloc
+import statistics
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, Optional, Any
 from enum import Enum, auto
+from typing import Any
 
 
 class OptimizationCategory(Enum):
@@ -20,7 +20,7 @@ class OptimizationCategory(Enum):
     ALGORITHM = auto()   # 算法优化
     CACHE = auto()       # 缓存优化
     FFI = auto()         # FFI 边界优化
-    CONCURRENCY = auto() # 并发优化
+    CONCURRENCY = auto()  # 并发优化
 
 
 @dataclass
@@ -127,7 +127,7 @@ class AutoOptimizer:
         self,
         baseline_func: Callable[[], Any],
         optimizations: list[tuple[str, Callable[[], Callable[[], Any]], str]],
-    ) -> tuple[bool, Optional[dict], Optional[str]]:
+    ) -> tuple[bool, dict | None, str | None]:
         """
         运行一轮优化尝试
 
@@ -140,7 +140,6 @@ class AutoOptimizer:
         best_improvement = 0.0
         best_result = None
         best_optimization_name = None
-        best_optimized_func = None
 
         for opt_name, opt_func, opt_desc in optimizations:
             print(f"\n  {'─' * 50}")
@@ -152,8 +151,10 @@ class AutoOptimizer:
                 result = self._measure(optimized_func, f"{self.name} ({opt_name})")
                 self._print_result(result, "    ")
 
-                improvement_pct = ((baseline_result['mean_ms'] - result['mean_ms']) / baseline_result['mean_ms']) * 100
-                speedup = baseline_result['mean_ms'] / result['mean_ms'] if result['mean_ms'] > 0 else 1.0
+                baseline_mean = baseline_result['mean_ms']
+                result_mean = result['mean_ms']
+                improvement_pct = ((baseline_mean - result_mean) / baseline_mean) * 100
+                speedup = baseline_mean / result_mean if result_mean > 0 else 1.0
 
                 print(f"    Improvement: {improvement_pct:+.2f}% (speedup: {speedup:.2f}x)")
 
@@ -161,7 +162,6 @@ class AutoOptimizer:
                     best_improvement = improvement_pct
                     best_result = result
                     best_optimization_name = opt_name
-                    best_optimized_func = optimized_func
 
             except Exception as e:
                 print(f"    Error: {e}")
@@ -177,13 +177,13 @@ class AutoOptimizer:
         """
         运行完整的优化循环
 
-        optimization_strategies: dict of module_name -> list of (optimization_name, func_to_optimize, description)
+        optimization_strategies: dict[str, list[tuple[str, Callable, str]]]
         """
         print(f"\n{'=' * 70}")
-        print(f"Corecore Automated Optimization Loop")
+        print("Corecore Automated Optimization Loop")
         print(f"{'=' * 70}")
         print(f"Target: {self.name}")
-        print(f"Parameters:")
+        print("Parameters:")
         print(f"  Iterations:     {self.iterations}")
         print(f"  Warmup:        {self.warmup}")
         print(f"  Min improvement: {self.min_improvement_pct}%")
@@ -198,7 +198,8 @@ class AutoOptimizer:
         for round_num in range(1, self.max_rounds + 1):
             if no_improve_count >= self.max_no_improve:
                 print(f"\n{'=' * 70}")
-                print(f"STOPPED: {no_improve_count} consecutive rounds without significant improvement")
+                print(f"STOPPED: {no_improve_count} consecutive rounds "
+                  f"without significant improvement")
                 break
 
             print(f"\n{'=' * 70}")
@@ -216,11 +217,13 @@ class AutoOptimizer:
                 )
 
                 if has_improvement and result:
+                    baseline_measure = self._measure(current_baseline_func, "baseline")
+                    baseline_mean = baseline_measure['mean_ms']
+                    result_mean = result['mean_ms']
                     round_results[module_name] = {
                         "optimization": opt_name,
                         "result": result,
-                        "improvement": ((self._measure(current_baseline_func, "baseline")['mean_ms'] - result['mean_ms'])
-                                       / self._measure(current_baseline_func, "baseline")['mean_ms'] * 100)
+                        "improvement": ((baseline_mean - result_mean) / baseline_mean * 100),
                     }
                 elif result:
                     round_results[module_name] = {
@@ -242,10 +245,16 @@ class AutoOptimizer:
                 )
                 total_improvement += total_round_improvement
                 no_improve_count = 0
-                print(f"\n>>> Round {round_num}: Significant improvement found! Total: {total_improvement:.2f}%")
+                print(
+                    f"\n>>> Round {round_num}: Significant improvement found! "
+                    f"Total: {total_improvement:.2f}%"
+                )
             else:
                 no_improve_count += 1
-                print(f"\n>>> Round {round_num}: No significant improvement ({no_improve_count}/{self.max_no_improve})")
+                print(
+                    f"\n>>> Round {round_num}: No significant improvement "
+                    f"({no_improve_count}/{self.max_no_improve})"
+                )
 
             all_results.append({
                 "round": round_num,
@@ -267,7 +276,7 @@ class AutoOptimizer:
     def _print_summary(self, results: list[dict], total_improvement: float):
         """打印优化总结"""
         print(f"\n{'=' * 70}")
-        print(f"OPTIMIZATION SUMMARY")
+        print("OPTIMIZATION SUMMARY")
         print(f"{'=' * 70}")
         print(f"  Total rounds:      {len(results)}")
         print(f"  Total improvement: {total_improvement:+.2f}%")
@@ -276,7 +285,7 @@ class AutoOptimizer:
             best_round = max(results, key=lambda x: x["total_improvement"])
             print(f"  Best round:        {best_round['round']}")
 
-        print(f"  Stopped because:   ", end="")
+        print("  Stopped because:   ", end="")
         if len(results) >= self.max_rounds:
             print(f"Reached max rounds ({self.max_rounds})")
         elif results and results[-1]["no_improve_count"] >= self.max_no_improve:
@@ -287,7 +296,7 @@ class AutoOptimizer:
 
 def create_baseline_benchmarks():
     """创建基线基准测试函数"""
-    from corecore import RuleEngine, IdempotencyStore, SlidingWindowRateLimiter, Envelope
+    from corecore import Envelope, IdempotencyStore, RuleEngine, SlidingWindowRateLimiter
 
     def bench_rule_engine():
         engine = RuleEngine(cache_capacity=10000)
@@ -307,7 +316,7 @@ def create_baseline_benchmarks():
 
     def bench_rate_limiter():
         limiter = SlidingWindowRateLimiter(max_per_window=10000, window_seconds=60.0)
-        requests = [(f"dingtalk", f"user{i}") for i in range(1000)]
+        requests = [("dingtalk", f"user{i}") for i in range(1000)]
         limiter.check_batch(requests)
 
     def bench_envelope():

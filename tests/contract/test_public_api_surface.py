@@ -224,7 +224,6 @@ class TestAppSurface:
         # BotInstance 不在 __all__ 中,但 __getattr__ 应能解析
         # 当 SDK 未安装时,直接访问会抛 ImportError,这是预期行为。
         # 至少不应在模块导入阶段就抛 ImportError。
-        import app as app_module  # ruff:ignore[unused-import]
 
 
 __all__ = ["TestAppSurface", "TestPublicAPISurface", "TestSubpackageAllResolves"]

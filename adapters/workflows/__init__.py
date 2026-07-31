@@ -6,8 +6,8 @@ Protocol:
 
 实现:
     - base.py          : SagaStore Protocol
-    - memory_store.py  : 进程内 dict 实现（测试用）
-    - duckdb_store.py  : DuckDB 多 worker 并发生产实现（v1 首选）
+    - memory_store.py  : 进程内 dict 实现(测试用)
+    - duckdb_store.py  : DuckDB 多 worker 并发生产实现(v1 首选)
 """
 
 from adapters.workflows.duckdb_store import DuckDbSagaStore

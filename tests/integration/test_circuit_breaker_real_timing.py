@@ -15,7 +15,7 @@ pytestmark = pytest.mark.integration
 _corecore = pytest.importorskip("corecore", reason="corecore 未编译")
 create_circuit_breaker = getattr(_corecore, "create_circuit_breaker", None)
 if create_circuit_breaker is None:
-    pytest.skip("create_circuit_breaker 不可用")
+    pytest.skip("create_circuit_breaker 不可用", allow_module_level=True)
 
 
 async def _can_go(cb: object) -> bool:

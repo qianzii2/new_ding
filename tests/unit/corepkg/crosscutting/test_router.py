@@ -132,8 +132,8 @@ class _TestAppIntegration:
 
         @handler(rules=[RegexRule(r".*")], block=True)
         async def h(env: Envelope, send: Any) -> list[send_text]:
-            del send
             await asyncio.sleep(0)
+            del send
             captured["topic"] = env.topic
             return [send_text("ok")]
 
@@ -155,8 +155,8 @@ class _TestAppIntegration:
 
         @handler(rules=[RegexRule(r".*")], block=True)
         async def h(env: Envelope, send: Any) -> list[send_text]:
-            del send
             await asyncio.sleep(0)
+            del send
             captured["topic"] = env.topic
             return [send_text("ok")]
 
@@ -178,14 +178,13 @@ class _TestAppIntegration:
             @staticmethod
             async def classify(env: Envelope) -> tuple[SemanticTopic | None, float]:
                 del env
-                await asyncio.sleep(0)
                 # 故意返回低于阈值的置信度。
                 return topic_from_type("order.query"), 0.5
 
         @handler(rules=[RegexRule(r".*")], block=True)
         async def h(env: Envelope, send: Any) -> list[send_text]:
-            del send
             await asyncio.sleep(0)
+            del send
             captured["topic"] = env.topic
             return [send_text("ok")]
 

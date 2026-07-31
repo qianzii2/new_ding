@@ -10,8 +10,6 @@ import gc
 import time
 from dataclasses import dataclass
 
-import pytest
-
 
 @dataclass
 class BenchmarkResult:
@@ -73,7 +71,7 @@ class TestRuleEngineBenchmark:
                 engine.match_batch(texts, types, msg_kinds)
 
         result = run_benchmark("RuleEngine.match_batch (1000x10)", run_match)
-        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        print(f"\n{result.name}: {result.mean_us:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
         return result
 
     def test_cache_hit_performance(self):
@@ -94,7 +92,7 @@ class TestRuleEngineBenchmark:
             engine.match_batch(texts, types, msg_kinds)
 
         result = run_benchmark("RuleEngine (cached 100 msgs)", run_cached)
-        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        print(f"\n{result.name}: {result.mean_us:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
         return result
 
 
@@ -111,7 +109,7 @@ class TestIdempotencyBenchmark:
             store.claim_batch(keys)
 
         result = run_benchmark("IdempotencyStore.claim_batch (1000)", run_claim)
-        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        print(f"\n{result.name}: {result.mean_us:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
         return result
 
     def test_complete_batch(self):
@@ -125,7 +123,7 @@ class TestIdempotencyBenchmark:
             store.complete_batch(pairs)
 
         result = run_benchmark("IdempotencyStore.complete_batch (1000)", run_complete)
-        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        print(f"\n{result.name}: {result.mean_us:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
         return result
 
 
@@ -143,7 +141,7 @@ class TestRateLimiterBenchmark:
                 limiter.check_batch(requests)
 
         result = run_benchmark("SlidingWindowRateLimiter.check_batch (1000x10)", run_check)
-        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        print(f"\n{result.name}: {result.mean_us:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
         return result
 
 
@@ -168,21 +166,25 @@ class TestEnvelopeBenchmark:
                 env.to_json()
 
         result = run_benchmark("Envelope.to_json (10000)", run_to_json)
-        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        print(f"\n{result.name}: {result.mean_us:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
         return result
 
     def test_from_json(self):
         """测试反序列化性能"""
         from corecore import Envelope
 
-        json_str = '{"id":"test_id","type":"dingtalk.message","source_kind":"dingtalk","source_name":"bot","msg_kind":"text","text":"测试消息"}'
+        json_str = (
+            '{"id":"test_id","type":"dingtalk.message",'
+            '"source_kind":"dingtalk","source_name":"bot",'
+            '"msg_kind":"text","text":"测试消息"}'
+        )
 
         def run_from_json():
             for _ in range(10000):
                 Envelope.from_json(json_str)
 
         result = run_benchmark("Envelope.from_json (10000)", run_from_json)
-        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+        print(f"\n{result.name}: {result.mean_us:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
         return result
 
 
@@ -191,7 +193,7 @@ class TestIntegrationBenchmark:
 
     def test_message_processing_pipeline(self):
         """模拟消息处理管道性能"""
-        from corecore import RuleEngine, IdempotencyStore, SlidingWindowRateLimiter
+        from corecore import IdempotencyStore, RuleEngine, SlidingWindowRateLimiter
 
         def run_pipeline():
             engine = RuleEngine(cache_capacity=10000)
@@ -215,7 +217,7 @@ class TestIntegrationBenchmark:
                         store.complete(f"msg_{i}", result.generation)
 
         result = run_benchmark("Message pipeline (100 msgs)", run_pipeline)
-        print(f"\n{result.name}: {result.mean_us:.2f} µs ({result.ops_per_sec:.0f} runs/s)")
+        print(f"\n{result.name}: {result.mean_us:.2f} μs ({result.ops_per_sec:.0f} runs/s)")
         return result
 
 
@@ -264,10 +266,10 @@ def run_all_benchmarks():
     print("\n\n" + "=" * 70)
     print("基准测试结果摘要")
     print("=" * 70)
-    print(f"{'名称':<30} {'平均(µs)':<12} {'Ops/sec':<15}")
+    print(f"{'名称':<30} {'平均(μs)':<12} {'Ops/sec':<15}")
     print("-" * 70)
     for name, result in sorted(results, key=lambda x: x[1].mean_us):
-        print(f"{name:<30} {result.mean_us:>10.2f} µs  {result.ops_per_sec:>12.0f}")
+        print(f"{name:<30} {result.mean_us:>10.2f} μs  {result.ops_per_sec:>12.0f}")
     print("=" * 70)
 
 

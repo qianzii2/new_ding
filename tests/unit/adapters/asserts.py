@@ -41,13 +41,13 @@ def expect_not_equal(actual: object, unexpected: object, label: str = "") -> Non
 
 
 def expect_true(condition: object, label: str) -> None:
-    """检查 ``condition`` 为真值（truthy）。"""
+    """检查 ``condition`` 为真值(truthy)。"""
     if not condition:
         _fail(label)
 
 
 def expect_false(condition: object, label: str) -> None:
-    """检查 ``condition`` 为假值（falsy）。"""
+    """检查 ``condition`` 为假值(falsy)。"""
     if condition:
         _fail(label)
 
@@ -187,7 +187,7 @@ def expect_attr(
 
 
 def expect_truthy(value: object, label: str) -> None:
-    """检查 ``value`` 为真值（truthy）。"""
+    """检查 ``value`` 为真值(truthy)。"""
     if not value:
         _fail(label)
 

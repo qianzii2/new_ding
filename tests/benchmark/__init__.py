@@ -1,3 +1,4 @@
+# Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 # tests/benchmark
 
 """性能基线 — 关注"hot path"的微基准.

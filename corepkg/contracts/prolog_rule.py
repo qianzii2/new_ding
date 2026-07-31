@@ -19,16 +19,20 @@
 
 from __future__ import annotations
 
+import logging
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
-from .prolog_adapter import PrologEngine
+from corepkg.contracts.rule import Rule
 
 if TYPE_CHECKING:
     from .envelope import Envelope
+    from .prolog_adapter import PrologEngine
+
+logger = logging.getLogger(__name__)
 
 
-class PrologRule:
+class PrologRule(Rule):
     """Prolog 推理规则.
 
     基于 SWI-Prolog 推理引擎, 将 Envelope 字段注入为 facts,
@@ -37,15 +41,10 @@ class PrologRule:
     注意: 此规则继承 Rule 基类以保持接口一致, 但实际推理逻辑
     在 matches() 方法中调用 PrologEngine.query().
 
-    Args:
-        engine: PrologEngine 实例, 通常通过 get_prolog_engine() 获取.
-        rule_id: 唯一标识符, 用于日志和调试.
-        query: Prolog 查询目标, 如 "matches(X)" 或 "intent(X)".
-
     Attributes:
-        engine: Prolog 推理引擎.
-        rule_id: 规则唯一标识.
-        query: Prolog 查询目标.
+        _engine: Prolog 推理引擎.
+        _rule_id: 规则唯一标识.
+        _query: Prolog 查询目标.
     """
 
     def __init__(
@@ -63,6 +62,7 @@ class PrologRule:
         """返回规则唯一标识."""
         return self._rule_id
 
+    @override
     def matches(self, env: Envelope) -> re.Match[str] | None:
         """判断 Envelope 是否匹配 Prolog 规则.
 
@@ -97,13 +97,20 @@ class PrologRule:
             if results:
                 return re.match(r".*", "")
         except Exception:
-            # Prolog 查询失败时静默跳过, 避免单条规则影响整体
-            pass
+            logger.debug(
+                "Prolog 查询失败 | rule=%s | query=%s",
+                self._rule_id,
+                self._query,
+            )
 
         return None
 
     def __repr__(self) -> str:
-        """返回规则的字符串表示."""
+        """返回规则的字符串表示.
+
+        Returns:
+            str: 规则的可读字符串表示.
+        """
         return f"PrologRule(rule_id={self._rule_id!r}, query={self._query!r})"
 
 

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
-from corepkg.crosscutting.trace_store import DispatchTrace, TraceStore
+from corepkg.crosscutting.trace_store import TraceStore
 
 
 def _env(
@@ -36,7 +36,7 @@ class TestTraceSampling:
     def test_full_sampling_keeps_all() -> None:
         """全采样模式 (sample_rate=1.0) 应保留所有 trace."""
         store = TraceStore(root=tempfile.mkdtemp(), sample_rate=1.0)
-        assert store.sample_rate == 1.0
+        assert store.sample_rate == pytest.approx(1.0)
 
         # 创建多个 trace
         for i in range(10):
@@ -59,7 +59,7 @@ class TestTraceSampling:
             sample_rate=0.0,
             rng=rng,
         )
-        assert store.sample_rate == 0.0
+        assert store.sample_rate == pytest.approx(0.0)
 
         # 创建多个无错误 trace
         for i in range(20):
@@ -125,7 +125,7 @@ class TestTraceSampling:
     def test_sampling_rate_injectable() -> None:
         """采样器应该可注入,用于测试."""
         fixed_rng = random.Random(0)
-        store = TraceStore(
+        TraceStore(
             root=tempfile.mkdtemp(),
             sample_rate=0.5,
             rng=fixed_rng,

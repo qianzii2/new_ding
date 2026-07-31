@@ -13,7 +13,7 @@ pytestmark = [pytest.mark.benchmark, pytest.mark.contract]
 _corecore = pytest.importorskip("corecore", reason="corecore 未编译")
 create_store = getattr(_corecore, "create_idempotency_store", None)
 if create_store is None:
-    pytest.skip("create_idempotency_store 不可用")
+    pytest.skip("create_idempotency_store 不可用", allow_module_level=True)
 
 
 class TestIdempotencyClaimBenchmark:

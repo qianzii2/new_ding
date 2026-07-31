@@ -36,7 +36,7 @@ def _clear_trace_context() -> None:
     Raises:
         RuntimeError: TraceContext 初始化失败.
     """
-    from corepkg.runtime.trace import (  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+    from corepkg.runtime.trace import (
         TraceContext,
     )
 

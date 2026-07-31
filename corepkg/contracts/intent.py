@@ -14,6 +14,7 @@ Intent 类型安全设计:
 
 from __future__ import annotations
 
+from collections import UserDict
 from typing import Any, Literal
 
 import msgspec
@@ -37,7 +38,7 @@ IntentKind = Literal[
 # ---------------------------------------------------------------------------
 
 
-class AuditLogPayload(dict[str, Any]):
+class AuditLogPayload(UserDict[str, Any]):
     """audit_log 意图的 payload 结构.
 
     使用 dict 而非 TypedDict, 因为 **fields 是动态的,
@@ -45,16 +46,16 @@ class AuditLogPayload(dict[str, Any]):
     """
 
 
-class RememberPayload(dict[str, Any]):
+class RememberPayload(UserDict[str, Any]):
     """remember 意图的 payload 结构."""
 
 
-class RaiseCommandPayload(dict[str, Any]):
+class RaiseCommandPayload(UserDict[str, Any]):
     """raise_command 意图的 payload 结构."""
 
 
 # ---------------------------------------------------------------------------
-# Intent 基类（仅包含共享字段）
+# Intent 基类(仅包含共享字段)
 # ---------------------------------------------------------------------------
 
 
@@ -75,11 +76,6 @@ class Intent(msgspec.Struct, frozen=True, kw_only=True):
     target: Target | None = None
     trace_id: str = ""
     env_id: str = ""
-
-
-# ---------------------------------------------------------------------------
-# 发送文本意图（类型安全）
-# ---------------------------------------------------------------------------
 
 
 class SendTextIntent(Intent, frozen=True, kw_only=True):
@@ -146,11 +142,6 @@ AnyIntent = (
 )
 
 
-# ---------------------------------------------------------------------------
-# 工厂函数（推荐入口）
-# ---------------------------------------------------------------------------
-
-
 def send_text(
     text: str,
     target: Target | None = None,
@@ -161,6 +152,14 @@ def send_text(
     env_id: str = "",
 ) -> SendTextIntent:
     """构造 send_text 意图 (类型安全).
+
+    Args:
+        text: 要发送的文本内容.
+        target: 发送目标 (user_id 或 staff_id).
+        at: 需要 @ 的用户列表.
+        is_at_all: 是否 @所有人.
+        trace_id: trace ID.
+        env_id: envelope ID.
 
     Returns:
         SendTextIntent: 类型安全的发送文本意图.
@@ -184,6 +183,12 @@ def send_image(
 ) -> SendImageIntent:
     """构造 send_image 意图 (类型安全).
 
+    Args:
+        path_or_url: 图片路径或 URL.
+        target: 发送目标 (user_id 或 staff_id).
+        trace_id: trace ID.
+        env_id: envelope ID.
+
     Returns:
         SendImageIntent: 类型安全的发送图片意图.
     """
@@ -203,6 +208,12 @@ def send_file(
     env_id: str = "",
 ) -> SendFileIntent:
     """构造 send_file 意图 (类型安全).
+
+    Args:
+        path: 文件路径.
+        target: 发送目标 (user_id 或 staff_id).
+        trace_id: trace ID.
+        env_id: envelope ID.
 
     Returns:
         SendFileIntent: 类型安全的发送文件意图.
@@ -226,6 +237,8 @@ def audit_log(
 
     Args:
         action: 审计动作名.
+        trace_id: trace ID.
+        env_id: envelope ID.
         **fields: 审计附加字段 (如 order_id, user_id 等).
 
     Returns:
@@ -249,10 +262,17 @@ def remember(
 ) -> RememberIntent:
     """构造 remember 意图 (写到缓存).
 
+    Args:
+        key: 缓存键名.
+        value: 要缓存的值.
+        ttl: 过期时间(秒), None 表示永不过期.
+        trace_id: trace ID.
+        env_id: envelope ID.
+
     Returns:
         RememberIntent: 记忆/缓存意图.
     """
-    payload: RememberPayload = {"key": key, "value": value}
+    payload: dict[str, Any] = {"key": key, "value": value}
     if ttl is not None:
         payload["ttl"] = ttl
     return RememberIntent(
@@ -269,7 +289,13 @@ def raise_command(
     env_id: str = "",
 ) -> RaiseCommandIntent:
     """构造 raise_command 意图.
+
     App.dispatch 阶段会识别这种 Intent, 把它转给 CommandBus.dispatch(cmd).
+
+    Args:
+        cmd: 命令对象.
+        trace_id: trace ID.
+        env_id: envelope ID.
 
     Returns:
         RaiseCommandIntent: 命令触发意图.
@@ -282,35 +308,21 @@ def raise_command(
     )
 
 
-# ---------------------------------------------------------------------------
-# 向后兼容：保留 Intent 基类
-# ---------------------------------------------------------------------------
-
-# 注意：移除 Intent = AnyIntent 别名，因为 isinstance(x, UnionType) 在运行时会导致 TypeError。
-# 正确的用法是：
-#   - isinstance(x, SendTextIntent)  # 检查具体子类
-#   - isinstance(x, (SendTextIntent, SendImageIntent))  # 检查多个子类
-#
-# 已检查所有 isinstance(Intent) 调用，均使用具体子类检查，故 Intent 保持为基类。
-# 如果有代码使用 Intent 作为联合类型，需要改为导入具体类型后使用 Union。
-#
-
-
 __all__ = [
-    # 类型
-    "Intent",
     "AnyIntent",
-    "IntentKind",
-    "SendTextIntent",
-    "SendImageIntent",
-    "SendFileIntent",
     "AuditLogIntent",
-    "RememberIntent",
-    "RaiseCommandIntent",
     # TypedDict
     "AuditLogPayload",
-    "RememberPayload",
+    # 类型
+    "Intent",
+    "IntentKind",
+    "RaiseCommandIntent",
     "RaiseCommandPayload",
+    "RememberIntent",
+    "RememberPayload",
+    "SendFileIntent",
+    "SendImageIntent",
+    "SendTextIntent",
     # 工厂函数
     "audit_log",
     "raise_command",

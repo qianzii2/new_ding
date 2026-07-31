@@ -80,7 +80,7 @@ def test_event_is_frozen(event_cls: type) -> None:
     instance = _instance_of(event_cls)
     target = _mutator_kwargs(event_cls)
     ((field_name, _new_value),) = target.items()
-    with pytest.raises(Exception):
+    with pytest.raises((AttributeError, msgspec.ValidationError)):
         setattr(instance, field_name, "x")  # type: ignore[arg-type]
 
 

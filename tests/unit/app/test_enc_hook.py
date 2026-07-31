@@ -103,8 +103,9 @@ def test_make_enc_hook_returns_isolated_instance() -> None:
 
 
 def test_enc_hook_circular_reference_via_enc_hook_call() -> None:
-    """通过 ``EncHook`` 实例显式制造环: 第一次调用把对象加入栈, 第二次再遇到触发 ``RecursionError``。
+    """通过 ``EncHook`` 实例显式制造环, 触发 RecursionError.
 
+    第一次调用把对象加入栈, 第二次再遇到时命中 seen 表, 触发 RecursionError。
     之前的全局计数器实现里这种用例会受其他测试干扰; 现在 per-call 实例
     应当独立抛出 RecursionError.
     """
@@ -113,7 +114,7 @@ def test_enc_hook_circular_reference_via_enc_hook_call() -> None:
     # 第一次进入 EncHook, 会把 obj 加入 _seen_ids; 返回基础类型后自动清理.
     first = hook(obj)
     expect_true(isinstance(first, dict), "第一次调用应返回 dict")
-    # 现在再次占用 _seen_ids 并强制 hook 再处理同一对象, 此时 seen 不为空且 id 命中, 触发 RecursionError.
+    # 现在再次占用 _seen_ids 并强制 hook 再处理同一对象.
     hook._seen_ids.add(id(obj))
     with pytest.raises(RecursionError):
         hook(obj)

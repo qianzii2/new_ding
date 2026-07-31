@@ -17,7 +17,7 @@ from corepkg.contracts.commands import (
     SwapOnCall,
 )
 from corepkg.contracts.envelope import Envelope
-from corepkg.contracts.intent import audit_log, raise_command, send_text
+from corepkg.contracts.intent import Intent, audit_log, raise_command, send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.runtime.handler import handler as _handler
 from tests.unit.corepkg.asserts import expect_equal, expect_in, expect_is, expect_true
@@ -52,9 +52,7 @@ class _TestCommandBusBasics:
     def test_subscribe_then_subscribed() -> None:
         bus = CommandBus()
 
-        async def h(cmd: CancelOrder) -> list[Intent]:
-            del cmd
-            await asyncio.sleep(0)
+        def h(cmd: CancelOrder) -> list[Intent]:
             return []
 
         bus.subscribe(CancelOrder, h)
@@ -83,8 +81,8 @@ class _TestCommandBusBasics:
         bus = CommandBus()
 
         async def boom(cmd: CancelOrder) -> Never:
-            del cmd
             await asyncio.sleep(0)
+            del cmd
             msg = "boom"
             raise RuntimeError(msg)
 
@@ -125,9 +123,7 @@ class _TestAppIntegration:
         # 构造一个 trace 内 raise_command 的 Intent,直接喂给 apply_intents 路径:
 
         @_handler(rules=[KeywordRule("hi")], block=True)
-        async def h(env: Envelope, send: Any) -> list[Intent]:
-            del env, send
-            await asyncio.sleep(0)
+        def h(env: Envelope, send: Any) -> list[Intent]:
             # 业务 handler return RaiseCommand
             return [raise_command(CancelOrder(order_id="O99", reason="user"))]
 
@@ -148,8 +144,8 @@ class _TestCommandRaisedEvent:
         seen: list[CommandRaised] = []
 
         async def handler(cmd: CancelOrder) -> list[Intent]:
-            del cmd
             await asyncio.sleep(0)
+            del cmd
             return []
 
         app = App()
@@ -159,8 +155,8 @@ class _TestCommandRaisedEvent:
 
         @_handler(rules=[KeywordRule("hi")], block=True)
         async def h(env: Envelope, send: Any) -> list[Intent]:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             return [raise_command(CancelOrder(order_id="O1"))]
 
         app.register_handler(h)

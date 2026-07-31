@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""MemorySagaStore - 进程内 dict 实现(PR-14 测试用)。.
+"""MemorySagaStore - 进程内 dict 实现(PR-14 测试用)..
 
-非持久化;进程重启即清空。
+非持久化;进程重启即清空.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class _MemorySagaStore:
-    """基于内存 dict 的 Saga 存储(非持久化)。."""
+    """基于内存 dict 的 Saga 存储(非持久化).."""
 
     def __init__(self) -> None:
         self._items: dict[str, dict[str, Any]] = {}
@@ -26,7 +26,7 @@ class _MemorySagaStore:
         workflow_name: str,
         steps: list[dict[str, Any]],
     ) -> None:
-        """保存 Saga 状态。.
+        """保存 Saga 状态..
 
         Args:
             saga_id: Saga ID.
@@ -40,7 +40,7 @@ class _MemorySagaStore:
         }
 
     async def get(self, saga_id: str) -> dict[str, Any] | None:
-        """获取 Saga 状态。.
+        """获取 Saga 状态..
 
         Args:
             saga_id: Saga ID.
@@ -51,7 +51,7 @@ class _MemorySagaStore:
         return self._items.get(saga_id)
 
     async def list_by_status(self, status: str) -> list[str]:
-        """返回当前最末 step status == status 的 saga_id 列表。.
+        """返回当前最末 step status == status 的 saga_id 列表..
 
         Args:
             status: 要匹配的状态.

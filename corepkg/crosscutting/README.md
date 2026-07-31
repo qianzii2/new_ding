@@ -60,12 +60,14 @@ Container 支持通过 `PillarContext` 自动向 Pillar 注入上下文：
 ```python
 from corepkg.crosscutting.pillar import PillarContext, AutoInjectable
 
+
 class MyPillar(AutoInjectable):
     def inject_context(self, ctx: PillarContext) -> None:
         self.bus = ctx.bus
         self.peers = ctx.peers
         self.deps = ctx.deps
         self.trace = ctx.trace
+
 
 container.install(my_pillar=MyPillar())  # 自动注入
 ```

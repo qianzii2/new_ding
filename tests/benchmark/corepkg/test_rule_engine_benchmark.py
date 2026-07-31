@@ -20,8 +20,7 @@ RuleEngine = getattr(_corecore, "RuleEngine", None)
 def engine() -> object:
     if RuleEngine is None:
         pytest.skip("RuleEngine 不可用")
-    eng = RuleEngine(cache_capacity=1000)
-    return eng
+    return RuleEngine(cache_capacity=1000)
 
 
 class TestRuleEngineKeywordBenchmark:

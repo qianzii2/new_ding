@@ -27,7 +27,7 @@ _SUBMIT_MIN_ARGS = 4
 )
 async def order_submit_handler(
     env: Envelope,
-    send: Sender,  # ruff:ignore[unused-function-argument]
+    send: Sender,
     *,
     order_usecase: OrderUseCase,
 ) -> list[Intent]:

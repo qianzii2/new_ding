@@ -229,7 +229,6 @@ def _make_bot(name: str) -> Any:
             self.name = name
 
         async def send_text(self, _content: str, **_kw: Any) -> bool:
-            await asyncio.sleep(0)
             return True
 
         async def send_image(self, _path: str, **_kw: Any) -> bool:
@@ -279,8 +278,8 @@ class _TestDispatchEmitsSpan:
     async def test_dispatch_use_otel_trace_false_no_span() -> None:
         @handler(rules=[KeywordRule("hi")], block=False)
         async def h(env: Envelope, send: Any) -> None:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
 
         app = App(use_otel_trace=False)
         bot = _make_bot("b")

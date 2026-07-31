@@ -93,7 +93,7 @@ class _TestErpServerSourceSmoke:
     @staticmethod
     async def test_client_id_becomes_source_name() -> None:
         """验证 client_id 成为 source.name。."""
-        import socket  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+        import socket
 
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -108,7 +108,7 @@ class _TestErpServerSourceSmoke:
 
         await src.start(dispatch)
         try:
-            import websockets  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+            import websockets
 
             ws = None
             last_err: Exception | None = None
@@ -164,14 +164,14 @@ class _TestErpClientSource:
         Raises:
             AssertionError: 验证失败.
         """
-        import socket  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+        import socket
 
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         del s
 
-        from aiohttp import web  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+        from aiohttp import web
 
         first_client_holder: dict[str, Any] = {}
 

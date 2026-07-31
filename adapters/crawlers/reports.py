@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar, override
 
 import polars as pl
 
@@ -29,6 +29,33 @@ from adapters.crawlers.base import (
 )
 
 PLATFORM_URL = "http://10.238.0.247:4035/cem/custom/system/user/login"
+_CAPTCHA_CODE_LENGTH = 4
+
+try:
+    import ddddocr as _ddddocr
+except ImportError:  # pragma: no cover
+    _ddddocr = None  # type: ignore[assignment]
+
+
+def _get_exclude_labels(report_key: str) -> list[str]:
+    """各报表需要取消勾选的标签.
+
+    Returns:
+        List of label patterns to exclude.
+    """
+    exclude_map = {
+        "03客服代表工作量": ["日"],
+        "服水效能(含帮接)分员工汇总表": ["服水效能"],
+        "热线呼入ivr": ["热线呼入ivr"],
+        "轮询未接起": ["轮询未接起"],
+        "份额数据表": ["份额数据表"],
+        "满意度统计表": ["日"],
+        "自闭环工单": ["自闭环工单"],
+        "人工重复来电分省": ["日累"],
+        "重要客户": ["分工号"],
+        "省分满意度": ["省分满意度"],
+    }
+    return exclude_map.get(report_key, [])
 
 
 # =============================================================================
@@ -78,10 +105,10 @@ class ReportDownloader(BaseCrawler):
 
     name: str = "reports"
 
-    TABLE_DEFS: dict[str, ReportConfig] = {
+    TABLE_DEFS: ClassVar[dict[str, ReportConfig]] = {
         "03客服代表工作量": ReportConfig("03客服代表工作量"),
         "客服代表接话量": ReportConfig("客服代表接话量"),
-        "服水效能（含帮接）分员工汇总表": ReportConfig("服水效能（含帮接）分员工汇总表"),
+        "服水效能(含帮接)分员工汇总表": ReportConfig("服水效能(含帮接)分员工汇总表"),
         "热线呼入ivr": ReportConfig("热线呼入ivr"),
         "轮询未接起": ReportConfig("轮询未接起"),
         "份额数据表": ReportConfig("份额数据表"),
@@ -97,34 +124,58 @@ class ReportDownloader(BaseCrawler):
         self,
         identities: list[IdentityConfig] | None = None,
         download_dir: str = "./downloads",
+        *,
         ddddocr_beta: bool = True,
         **kwargs: Any,
     ) -> None:
+        """Initialize ReportDownloader.
+
+        Args:
+            identities: List of identity configurations.
+            download_dir: Download directory path.
+            ddddocr_beta: Whether to use beta OCR model.
+            **kwargs: Additional keyword arguments.
+        """
         super().__init__(identities=identities, **kwargs)
         self.download_dir = Path(download_dir)
         self.download_dir.mkdir(parents=True, exist_ok=True)
-        self._ddddocr = self._init_ocr(ddddocr_beta)
+        self._ddddocr = self._init_ocr(beta=ddddocr_beta)
         self._ocr_lock = asyncio.Lock()
 
-    def _init_ocr(self, beta: bool) -> Any:
-        """初始化 ddddocr 验证码识别引擎."""
-        try:
-            import ddddocr
+    @staticmethod
+    def _init_ocr(*, beta: bool) -> Any:
+        """Initialize ddddocr engine.
 
-            return ddddocr.DdddOcr(beta=beta)
-        except ImportError:
+        Returns:
+            DdddOcr instance or None if not installed.
+        """
+        if _ddddocr is None:
             return None
+        return _ddddocr.DdddOcr(beta=beta)
 
     async def _ocr_verify(self, image_bytes: bytes) -> str:
-        """识别验证码 (ddddocr 专门为 4 位字母数字验证码训练)."""
+        """识别验证码 (ddddocr 专门为 4 位字母数字验证码训练).
+
+        Returns:
+            Recognized captcha code string.
+
+        Raises:
+            RuntimeError: ddddocr not installed.
+        """
         if self._ddddocr is None:
-            raise RuntimeError("ddddocr 未安装: pip install ddddocr")
+            msg = "ddddocr 未安装: pip install ddddocr"
+            raise RuntimeError(msg)
 
         async with self._ocr_lock:
             return self._ddddocr.classification(image_bytes)
 
+    @override
     async def _do_login(self, inst: Any) -> None:
-        """执行登录流程(带验证码 OCR)."""
+        """Execute login flow with OCR captcha.
+
+        Raises:
+            RuntimeError: Login failed after max retries.
+        """
         page = inst.page
         await page.goto(PLATFORM_URL, timeout=60000)
 
@@ -149,7 +200,7 @@ class ReportDownloader(BaseCrawler):
             image_bytes = base64.b64decode(base64_data)
             code = await self._ocr_verify(image_bytes)
 
-            if len(code) != 4:
+            if len(code) != _CAPTCHA_CODE_LENGTH:
                 await captcha_img.click()
                 await asyncio.sleep(0.5)
                 continue
@@ -159,16 +210,22 @@ class ReportDownloader(BaseCrawler):
 
             try:
                 await page.wait_for_selector(".ant-menu-title-content", timeout=5000)
-                return
             except Exception:
                 await page.fill("#validImg", "")
                 await captcha_img.click()
                 await asyncio.sleep(0.5)
+            else:
+                return
 
-        raise RuntimeError("登录失败: 验证码识别重试次数耗尽")
+        msg = "登录失败: 验证码识别重试次数耗尽"
+        raise RuntimeError(msg)
 
     async def _navigate_to_report(self, page: Any, report_key: str) -> None:
-        """导航到指定报表页面."""
+        """Navigate to specified report page.
+
+        Raises:
+            RuntimeError: Report not found.
+        """
         cfg = self.TABLE_DEFS[report_key]
 
         await page.click('[url="/AnalysisReport"]')
@@ -212,23 +269,33 @@ class ReportDownloader(BaseCrawler):
             await next_btn.click()
             await asyncio.sleep(1)
 
-        raise RuntimeError(f"未找到报表: {report_key}")
+        msg = f"未找到报表: {report_key}"
+        raise RuntimeError(msg)
 
-    async def _wait_page_ready(self, page: Any, timeout: int = 60000) -> None:
-        """等待页面加载完成."""
+    @staticmethod
+    async def _wait_page_ready(page: Any, timeout_ms: int = 60000) -> None:
+        """Wait for page to be ready.
+
+        Args:
+            page: Playwright page object.
+            timeout_ms: Timeout in milliseconds.
+
+        Raises:
+            TimeoutError: Page load timeout.
+        """
         start = time.monotonic()
-        while time.monotonic() - start < timeout:
+        while time.monotonic() - start < timeout_ms / 1000:
             spinner = await page.query_selector('[class*="circular"]')
             if spinner is None:
                 ready = await page.evaluate("() => document.readyState")
                 if ready == "complete":
                     return
             await asyncio.sleep(0.5)
-        raise TimeoutError("页面加载超时")
+        msg = "页面加载超时"
+        raise TimeoutError(msg)
 
-    async def _select_date_range(
-        self, page: Any, days_ago_start: int = 1, days_ago_end: int = 1
-    ) -> None:
+    @staticmethod
+    async def _select_date_range(page: Any, days_ago_start: int = 1, days_ago_end: int = 1) -> None:
         """选择日期范围."""
         clear_js = """
         const el = document.querySelector('[placeholder="选择日期"]');
@@ -273,7 +340,8 @@ class ReportDownloader(BaseCrawler):
             await cells2[max(0, today_idx - days_ago_end)].click()
             await asyncio.sleep(0.5)
 
-    async def _trigger_export(self, page: Any, report_key: str) -> None:
+    @staticmethod
+    async def _trigger_export(page: Any, report_key: str) -> None:
         """触发导出按钮."""
         await page.wait_for_selector(".com-btn-query", timeout=30000)
         buttons = await page.query_selector_all(".com-btn-query")
@@ -296,7 +364,7 @@ class ReportDownloader(BaseCrawler):
         await asyncio.sleep(2)
 
         labels = await dialog.query_selector_all("li label")
-        exclude_patterns = self._get_exclude_labels(report_key)
+        exclude_patterns = _get_exclude_labels(report_key)
         for label in labels:
             text = await label.inner_text()
             should_exclude = any(p in text for p in exclude_patterns)
@@ -310,32 +378,32 @@ class ReportDownloader(BaseCrawler):
         if footer:
             await footer.click()
 
-    def _get_exclude_labels(self, report_key: str) -> list[str]:
-        """各报表需要取消勾选的标签."""
-        exclude_map = {
-            "03客服代表工作量": ["日"],
-            "服水效能（含帮接）分员工汇总表": ["服水效能"],
-            "热线呼入ivr": ["热线呼入ivr"],
-            "轮询未接起": ["轮询未接起"],
-            "份额数据表": ["份额数据表"],
-            "满意度统计表": ["日"],
-            "自闭环工单": ["自闭环工单"],
-            "人工重复来电分省": ["日累"],
-            "重要客户": ["分工号"],
-            "省分满意度": ["省分满意度"],
-        }
-        return exclude_map.get(report_key, [])
+    @staticmethod
+    async def _wait_for_download(
+        expected_name: str, download_dir: Path, timeout_ms: int = 400
+    ) -> Path:
+        """Wait for download to complete.
 
-    async def _wait_for_download(self, page: Any, expected_name: str, timeout: int = 400) -> Path:
-        """等待下载完成并返回文件路径."""
-        deadline = time.monotonic() + timeout
+        Args:
+            expected_name: Expected file name pattern.
+            download_dir: Download directory path.
+            timeout_ms: Timeout in milliseconds.
+
+        Returns:
+            Path to downloaded file.
+
+        Raises:
+            TimeoutError: Download timeout.
+        """
+        deadline = time.monotonic() + timeout_ms / 1000
         while time.monotonic() < deadline:
-            files = list(self.download_dir.glob(expected_name))
+            files = list(download_dir.glob(expected_name))
             if files:
                 return files[0]
             await asyncio.sleep(3)
 
-        raise TimeoutError(f"下载超时: {expected_name}")
+        msg = f"下载超时: {expected_name}"
+        raise TimeoutError(msg)
 
     async def download(
         self,
@@ -354,9 +422,13 @@ class ReportDownloader(BaseCrawler):
 
         Returns:
             DataFrame.
+
+        Raises:
+            ValueError: 未知报表时抛出.
         """
         if report_key not in self.TABLE_DEFS:
-            raise ValueError(f"未知报表: {report_key}")
+            msg = f"未知报表: {report_key}"
+            raise ValueError(msg)
 
         inst = await self.ensure_session(identity)
         page = inst.page
@@ -375,16 +447,13 @@ class ReportDownloader(BaseCrawler):
         await self._trigger_export(report_page, report_key)
 
         cfg = self.TABLE_DEFS[report_key]
-        downloaded = await self._wait_for_download(report_page, cfg.file_glob)
+        downloaded = await self._wait_for_download(cfg.file_glob, self.download_dir)
 
-        df = pl.read_excel(downloaded)
-        df = df.with_columns(
+        return pl.read_excel(downloaded).with_columns(
             _fetched_at=pl.lit(datetime.now().isoformat()),
             _report_key=pl.lit(report_key),
             _identity=pl.lit(identity),
         )
-
-        return df
 
     async def download_all(
         self,
@@ -393,6 +462,11 @@ class ReportDownloader(BaseCrawler):
         skip: list[str] | None = None,
     ) -> dict[str, pl.DataFrame]:
         """下载所有报表.
+
+        Args:
+            days_ago: 数据起始天数(相对于今天).
+            identity: 身份名称.
+            skip: 跳过下载的报表 key 列表.
 
         Returns:
             {report_key: DataFrame}.
@@ -412,7 +486,13 @@ class ReportDownloader(BaseCrawler):
 
         return results
 
+    @override
     def __repr__(self) -> str:
+        """Return string representation.
+
+        Returns:
+            String representation of ReportDownloader.
+        """
         return f"ReportDownloader(reports={list(self.TABLE_DEFS.keys())})"
 
 

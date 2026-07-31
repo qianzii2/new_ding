@@ -77,7 +77,7 @@ class TestYamlLoad:
     @staticmethod
     def test_load_minimal(minimal_yaml: Path) -> None:
         """验证最小化 YAML 配置能正常加载."""
-        from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+        from app import App
 
         app = App.from_yaml(str(minimal_yaml))
         expect_in("default", app.peers.all(), '"default" in app.peers.all()')
@@ -87,7 +87,7 @@ class TestYamlLoad:
     @staticmethod
     def test_missing_yaml_raises(tmp_path: Path) -> None:
         """验证不存在的 YAML 文件会抛出 FileNotFoundError."""
-        from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+        from app import App
 
         with pytest.raises(FileNotFoundError):
             App.from_yaml(str(tmp_path / "missing.yaml"))
@@ -113,7 +113,7 @@ class TestLoadedAppDispatch:
 
         不重复测试业务 handler,Step 7 已经覆盖全链路。
         """
-        from app import App  # ruff:ignore[import-outside-top-level] - 测试隔离需要
+        from app import App
 
         app = App.from_yaml(str(minimal_yaml))
         await app.start()

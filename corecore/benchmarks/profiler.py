@@ -6,12 +6,12 @@ Corecore 性能优化基准测试框架
 """
 
 import gc
-import time
 import statistics
+import time
 import tracemalloc
-from dataclasses import dataclass, field
-from typing import Callable, Optional, Any
-from pathlib import Path
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass
@@ -48,7 +48,7 @@ class OptimizationResult:
 class OptimizationRound:
     """单轮优化结果"""
     round_num: int
-    baseline: Optional[BenchmarkResult]
+    baseline: BenchmarkResult | None
     results: list[OptimizationResult]
     improvements_found: list[str]
     total_improvement_pct: float
@@ -130,9 +130,13 @@ class ProfilerBenchmark:
     def _compute_comparison(
         self, before: BenchmarkResult, after: BenchmarkResult
     ) -> OptimizationResult:
-        improvement_pct = ((before.mean_ms - after.mean_ms) / before.mean_ms) * 100 if before.mean_ms > 0 else 0
-        speedup = before.mean_ms / after.mean_ms if after.mean_ms > 0 else 1.0
-        memory_reduction = ((before.memory_peak_mb - after.memory_peak_mb) / before.memory_peak_mb) * 100 if before.memory_peak_mb > 0 else 0
+        before_mean = before.mean_ms
+        after_mean = after.mean_ms
+        improvement_pct = ((before_mean - after_mean) / before_mean) * 100 if before_mean > 0 else 0
+        speedup = before_mean / after_mean if after_mean > 0 else 1.0
+        before_mem = before.memory_peak_mb
+        after_mem = after.memory_peak_mb
+        memory_reduction = ((before_mem - after_mem) / before_mem) * 100 if before_mem > 0 else 0
 
         # 统计显著性检验 (t-test 简化版)
         is_significant = abs(improvement_pct) > 2.0
@@ -174,8 +178,14 @@ def print_optimization_result(result: OptimizationResult, prefix: str = ""):
     print(f"\n{prefix}{'=' * 60}")
     print(f"{prefix}Optimization: {result.name}")
     print(f"{prefix}{'=' * 60}")
-    print(f"{prefix}  Before: {result.before.mean_ms:.4f} ms ({result.before.ops_per_sec:,.0f} ops/s)")
-    print(f"{prefix}  After:  {result.after.mean_ms:.4f} ms ({result.after.ops_per_sec:,.0f} ops/s)")
+    print(
+        f"{prefix}  Before: {result.before.mean_ms:.4f} ms "
+        f"({result.before.ops_per_sec:,.0f} ops/s)"
+    )
+    print(
+        f"{prefix}  After:  {result.after.mean_ms:.4f} ms "
+        f"({result.after.ops_per_sec:,.0f} ops/s)"
+    )
     print(f"{prefix}  Speedup:       {result.speedup:.2f}x")
     print(f"{prefix}  Improvement:    {result.improvement_pct:+.2f}%")
     if result.memory_reduction_pct != 0:
@@ -211,7 +221,7 @@ class OptimizationLoop:
         self.min_improvement_pct = min_improvement_pct
         self.max_rounds = max_rounds
         self.rounds: list[OptimizationRound] = []
-        self.best_result: Optional[BenchmarkResult] = None
+        self.best_result: BenchmarkResult | None = None
         self.best_round: int = 0
 
     def run(self) -> OptimizationRound:
@@ -249,8 +259,10 @@ class OptimizationLoop:
             print_benchmark_result(optimized_result, "  ")
 
             # 计算改进
-            improvement_pct = ((baseline.mean_ms - optimized_result.mean_ms) / baseline.mean_ms) * 100
-            speedup = baseline.mean_ms / optimized_result.mean_ms if optimized_result.mean_ms > 0 else 1.0
+            baseline_mean = baseline.mean_ms
+            optimized_mean = optimized_result.mean_ms
+            improvement_pct = ((baseline_mean - optimized_mean) / baseline_mean) * 100
+            speedup = baseline_mean / optimized_mean if optimized_mean > 0 else 1.0
 
             opt_result = OptimizationResult(
                 name=description,
@@ -287,8 +299,14 @@ class OptimizationLoop:
 
         # 打印总结
         self._print_summary()
-        return self.rounds[-1] if self.rounds else OptimizationRound(
-            round_num=0, baseline=baseline, results=[], improvements_found=[], total_improvement_pct=0
+        if self.rounds:
+            return self.rounds[-1]
+        return OptimizationRound(
+            round_num=0,
+            baseline=baseline,
+            results=[],
+            improvements_found=[],
+            total_improvement_pct=0,
         )
 
     def _print_summary(self):
@@ -298,12 +316,20 @@ class OptimizationLoop:
         print(f"{'=' * 70}")
         print(f"  Total rounds:          {len(self.rounds)}")
         print(f"  Best round:             {self.best_round}")
-        print(f"  Best mean:              {self.best_result.mean_ms:.4f} ms" if self.best_result else "  N/A")
         if self.best_result:
-            total_improvement = ((self.rounds[0].baseline.mean_ms - self.best_result.mean_ms) / self.rounds[0].baseline.mean_ms) * 100
+            print(f"  Best mean:              {self.best_result.mean_ms:.4f} ms")
+        else:
+            print("  N/A")
+        if self.best_result:
+            baseline_mean = self.rounds[0].baseline.mean_ms
+            best_mean = self.best_result.mean_ms
+            total_improvement = ((baseline_mean - best_mean) / baseline_mean) * 100
             print(f"  Total improvement:      {total_improvement:+.2f}%")
 
         if len(self.rounds) >= self.max_no_improve:
             recent = self.rounds[-self.max_no_improve:]
             if not any(r.total_improvement_pct >= self.min_improvement_pct for r in recent):
-                print(f"\n  Stopped: {self.max_no_improve} consecutive rounds without significant improvement")
+                print(
+                    f"\n  Stopped: {self.max_no_improve} consecutive rounds "
+                    f"without significant improvement"
+                )

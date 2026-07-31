@@ -16,11 +16,20 @@ class JsonFileStorage(Storage):
     """基于 JSON 文件的持久化存储."""
 
     def __init__(self, storage_dir: str = "./data") -> None:
+        """Initialize JsonFileStorage.
+
+        Args:
+            storage_dir: Directory to store JSON files, defaults to "./data".
+        """
         self.storage_dir = Path(storage_dir)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
-        """Get file path for key."""
+        """Get file path for key.
+
+        Returns:
+            Path: Full path to the JSON file for the given key.
+        """
         return self.storage_dir / f"{key}.json"
 
     @override
@@ -32,7 +41,11 @@ class JsonFileStorage(Storage):
 
     @override
     async def load(self, key: str) -> Any | None:
-        """从文件加载数据."""
+        """Load data from file.
+
+        Returns:
+            Loaded data or None if file does not exist.
+        """
         path = self._path(key)
         if not path.exists():
             return None

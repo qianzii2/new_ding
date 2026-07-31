@@ -265,6 +265,7 @@ class _TestHandlerExceptionIsolated:
         received: list[Any] = []
 
         async def _sink(event: Any) -> None:
+            await asyncio.sleep(0)
             received.append(event)
 
         bus = EventBus()

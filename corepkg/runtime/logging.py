@@ -10,12 +10,9 @@ import threading
 import time
 import traceback
 from logging.handlers import RotatingFileHandler
-from typing import TYPE_CHECKING, Literal, override
+from typing import Literal, override
 
 from .trace import current_trace_id
-
-if TYPE_CHECKING:
-    pass
 
 _LOCK = threading.Lock()
 
@@ -37,18 +34,22 @@ _LevelConfig = tuple[str, str]  # (console_level, file_level)
 
 
 def _parse_level(level_str: str) -> int:
-    """解析日志级别字符串."""
+    """解析日志级别字符串.
+
+    Args:
+        level_str: 日志级别字符串.
+
+    Returns:
+        int: 日志级别 int 值.
+    """
     return getattr(logging, level_str.upper(), logging.INFO)
 
 
 def _read_env_levels() -> _LevelConfig:
     """从环境变量读取日志级别配置.
 
-    支持的环境变量:
-    - APP_LOG_CONSOLE_LEVEL: 控制台日志级别 (默认 INFO)
-    - APP_LOG_FILE_LEVEL: 文件日志级别 (默认 DEBUG)
-    - APP_LOG_LEVEL: 同时设置两者
-    - APP_LOG_LEVEL_<MODULE>: 特定模块的级别覆盖 (如 APP_LOG_LEVEL_corepkg_sender=DEBUG)
+    Returns:
+        _LevelConfig: (console_level, file_level) 元组.
     """
     console = os.environ.get("APP_LOG_CONSOLE_LEVEL", "INFO").upper()
     file_level = os.environ.get("APP_LOG_FILE_LEVEL", "DEBUG").upper()
@@ -82,6 +83,13 @@ def _resolve_level(
     """解析 logger 的实际日志级别.
 
     优先级: 模块覆盖 > base_level
+
+    Args:
+        base_level: 基础日志级别.
+        logger_name: logger 名称.
+
+    Returns:
+        int: 日志级别 int 值.
     """
     # 检查模块级别覆盖
     for module_name, level in _MODULE_LEVEL_OVERRIDES.items():
@@ -159,7 +167,7 @@ class _StructuredExceptionFilter(logging.Filter):
             # 保留简短堆栈用于 error.log
             try:
                 record.exc_traceback = "".join(traceback.format_exception(*record.exc_info))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 record.exc_traceback = ""
         else:
             record.exc_type = ""
@@ -174,14 +182,25 @@ class _StructuredExceptionFilter(logging.Filter):
 
 
 def _ensure_log_dir() -> str:
-    """确保日志目录存在."""
+    """确保日志目录存在.
+
+    Returns:
+        str: 日志目录路径.
+    """
     log_dir = pathlib.Path.cwd() / "logs"
     log_dir.mkdir(exist_ok=True, parents=True)
     return str(log_dir)
 
 
 def _ensure_category_dir(category: _LogCategory) -> pathlib.Path:
-    """确保类别日志目录存在."""
+    """确保类别日志目录存在.
+
+    Args:
+        category: 日志类别.
+
+    Returns:
+        pathlib.Path: 类别目录路径.
+    """
     log_dir = pathlib.Path(_ensure_log_dir())
     if category != "main":
         cat_dir = log_dir / category
@@ -197,7 +216,18 @@ def _make_file_handler(
     trace_filter: logging.Filter,
     structured_filter: logging.Filter,
 ) -> RotatingFileHandler:
-    """创建旋转文件处理器."""
+    """创建旋转文件处理器.
+
+    Args:
+        filename: 日志文件名.
+        level: 日志级别.
+        formatter: 格式化器.
+        trace_filter: trace_id 过滤器.
+        structured_filter: 结构化异常过滤器.
+
+    Returns:
+        RotatingFileHandler: 旋转文件处理器.
+    """
     handler = RotatingFileHandler(
         filename,
         maxBytes=10 * 1024 * 1024,
@@ -212,6 +242,7 @@ def _make_file_handler(
 
 
 def _setup_handlers(
+    *,
     name: str,
     console_level: int,
     file_level: int,
@@ -219,7 +250,18 @@ def _setup_handlers(
     trace_filter: _TraceIdFilter,
     structured_filter: _StructuredExceptionFilter,
 ) -> list[logging.Handler]:
-    """根据 logger 名称设置处理器.
+    """创建并返回所需 handler 列表.
+
+    Args:
+        name: logger 名称.
+        console_level: 控制台日志级别.
+        file_level: 文件日志级别.
+        formatter: 日志格式化器.
+        trace_filter: trace_id 过滤器.
+        structured_filter: 结构化异常过滤器.
+
+    Returns:
+        list[logging.Handler]: handler 列表.
 
     日志分布:
     - app.log: 所有日志 (DEBUG+)
@@ -255,7 +297,7 @@ def _setup_handlers(
         )
         handlers.append(cat_file)
 
-    # 3. 错误日志 (所有 WARNING+，使用特殊格式)
+    # 3. 错误日志 (所有 WARNING+,使用特殊格式)
     error_dir = pathlib.Path(_ensure_log_dir())
     error_formatter = _MsFormatter(_ERROR_LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
     error_file = RotatingFileHandler(
@@ -284,7 +326,6 @@ def _setup_handlers(
 # 运行时级别调整
 # =============================================================================
 
-# 全局日志级别覆盖 (运行时)
 _RUNTIME_LEVELS: dict[str, int] = {}
 
 
@@ -300,7 +341,7 @@ def set_level(name: str, level: str) -> None:
 
     # 更新所有已存在的 logger
     root = logging.getLogger()
-    for logger in [_logger for _logger in root.manager.loggerDict.values()]:
+    for logger in list(root.manager.loggerDict.values()):
         if isinstance(logger, logging.Logger):
             logger_name = logger.name.lower()
             if logger_name == name.lower() or logger_name.startswith(f"{name.lower()}."):
@@ -315,7 +356,7 @@ def get_level(name: str) -> int:
         name: logger 名称.
 
     Returns:
-        日志级别 (int).
+        int: 日志级别.
     """
     logger = logging.getLogger(name)
     return logger.level
@@ -333,7 +374,6 @@ def _ensure_initialized() -> None:
     global _CONFIGURED
     if not _CONFIGURED:
         with _LOCK:
-            # 双重检查: 持有锁后再次检查
             if not _CONFIGURED:
                 _init_module_overrides()
                 _CONFIGURED = True
@@ -397,4 +437,4 @@ def get_logger(name: str = "app") -> logging.Logger:
     return logger
 
 
-__all__ = ["get_logger", "set_level", "get_level"]
+__all__ = ["get_level", "get_logger", "set_level"]

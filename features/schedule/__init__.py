@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""schedule feature - 排班能力聚合。.
+"""schedule feature - 排班能力聚合..
 
 子模块:
 - model.py        Schedule + ScheduleType + ScheduleRepository Protocol

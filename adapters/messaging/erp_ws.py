@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""ERP WS Peer - 主动连接外部 ERP 发送消息。.
+"""ERP WS Peer - 主动连接外部 ERP 发送消息..
 
-从 platform.runtime.peer 搬出。ErpInstance 实现 core.ports.MessageChannel Protocol。
+从 platform.runtime.peer 搬出.ErpInstance 实现 core.ports.MessageChannel Protocol.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ __message_channel__: bool = True
 
 
 class _ErpInstance:
-    """Erp peer:用 ws client 发,收消息由 ErpClientSource 负责。."""
+    """Erp peer:用 ws client 发,收消息由 ErpClientSource 负责.."""
 
     name: str = ""
 
@@ -38,18 +38,18 @@ class _ErpInstance:
         self._send_lock = asyncio.Lock()
 
     async def connect(self) -> None:
-        """连接 ERP ws。.
+        """连接 ERP ws..
 
-        警告:此方法仅用于单元测试 + 手工调试,生产代码不应调用。
+        警告:此方法仅用于单元测试 + 手工调试,生产代码不应调用.
 
         生产路径里,``ErpClientSource``(主动连)直接用 ``websockets.connect``
         自管理 ws 连接,绕开本实例;``ErpServerSource``(被动接)走 FastAPI 路由,
-        也不会调用本方法。
+        也不会调用本方法.
 
         ErpInstance 作为 Peer 注册到 App.peers 后,需要外部显式调用 connect()
-        并把 ws 句柄注入 _ws,否则 send_text 会因 _ws is None 返回 False。
+        并把 ws 句柄注入 _ws,否则 send_text 会因 _ws is None 返回 False.
         这就是为什么 config_loader 注册 erp peer 时不需要 .connect()
-        ——ERP 双向收发由对应的 ErpSource 接管。
+        --ERP 双向收发由对应的 ErpSource 接管.
         """
         self._ws = await websockets.connect(self._ws_url)
 
@@ -57,11 +57,11 @@ class _ErpInstance:
         self,
         content: str,
         *,
-        at: list[str] | None = None,  # ruff:ignore[unused-method-argument] - reserved for interface compatibility
-        is_at_all: bool = False,  # ruff:ignore[unused-method-argument] - reserved for interface compatibility
+        at: list[str] | None = None,
+        is_at_all: bool = False,
         message_type: str | None = None,
     ) -> bool:
-        """发送文本消息。.
+        """发送文本消息..
 
         Args:
             content: 消息内容.
@@ -86,7 +86,7 @@ class _ErpInstance:
                 })
                 send = getattr(self._ws, "send", None) or self._ws.do_send
                 await send(data)
-            except Exception as exc:  # ruff:ignore[blind-except] - WS 边界:吞掉网络错误转布尔
+            except Exception as exc:
                 logger.warning(
                     "erp 发送失败 | peer=%s | %s: %s",
                     self.name,
@@ -121,7 +121,7 @@ class _ErpInstance:
         return await self.send_text(f"[file] {path}", message_type=message_type)
 
     async def stop(self) -> None:
-        """停止并关闭 WebSocket 连接。."""
+        """停止并关闭 WebSocket 连接.."""
         if self._ws is not None:
             with contextlib.suppress(Exception):
                 await self._ws.close()

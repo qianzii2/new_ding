@@ -1,53 +1,76 @@
+# Ruff 统一代码质量与格式化配置（ruff.toml 独立配置文件格式）。
+# check.ps1 会显式传入本文件，避免因为执行目录不同而选中另一份配置。
+
+# 按 Python 3.12 的语法和标准库规则解析代码。
 target-version = "py312"
+# 同时作为 lint 与 formatter 的默认行宽上限。
 line-length = 100
+# 启用 Ruff 的预览规则和预览格式化行为；版本升级时应通过质量检查验证变化。
 preview = true
+# 扫描文件时额外遵循 Git 忽略规则，避免检查缓存、构建产物等非源码文件。
 respect-gitignore = true
+# Ruff 自身的缓存目录；与项目的其他质量工具缓存统一放在 .cache 下。
 cache-dir = ".cache/ruff"
+# 即使文件没有被 Git 忽略，也不检查以下生成物、环境目录和历史目录。
 exclude = [
-    ".cache",
-    ".git",
-    ".venv",
-    "build",
-    "dist",
-    "downloads",
-    "logs",
-    "tests_old",
+    ".cache",      # 各类工具运行缓存。
+    ".git",        # Git 内部元数据，不是 Python 源码。
+    ".venv",       # 项目虚拟环境中的第三方包。
+    "build",       # 打包或构建产生的临时目录。
+    "dist",        # 发布制品目录。
+    "downloads",   # 下载的外部文件或临时资源。
+    "logs",        # 运行日志目录。
+    "tests_old",   # 已废弃的历史测试，不纳入当前质量门禁。
 ]
 
 [lint]
-# Ruff is the single static style gate. ALL keeps newly added rule families
-# enabled as Ruff grows; explicit ignores document project-level exceptions.
-select = ["ALL"]
-ignore = [
-    "any-type", # Dynamic adapter payloads are intentionally accepted.
-    "missing-trailing-comma", # Conflicts with Ruff formatter.
-    "incorrect-blank-line-before-class",   # Keep one blank line before class docstrings.
-    "multi-line-summary-second-line",   # Keep summaries on the first docstring line.
-    "single-line-implicit-string-concatenation", # Conflicts with Ruff formatter.
-    "too-many-arguments", # Some protocol constructors have stable wide signatures.
+# 只启用项目明确选择的规则族，避免 Ruff 新增规则后无意中扩大门禁范围。
+# 目前没有配置 ignore；下列规则族中的诊断默认全部有效。
+select = [
+    "E",    # pycodestyle 错误：缩进、空白、语法风格等基础规范。
+    "W",    # pycodestyle 警告：容易被忽略但会降低可读性的格式问题。
+    "F",    # Pyflakes：未使用导入、未定义名称等静态错误。
+    "UP",   # pyupgrade：将旧式 Python 写法升级为现代 Python 3.12 写法。
+    "I",    # isort：导入分组、排序和空行规范。
+    "ICN",  # flake8-import-conventions：导入别名和约定用法。
+    "B",    # flake8-bugbear：容易隐藏运行时缺陷的常见代码模式。
+    "C4",   # flake8-comprehensions：列表/集合/字典推导式的简化建议。
+    "SIM",  # flake8-simplify：可简化的条件、控制流和重复结构。
+    "RET",  # flake8-return：返回语句结构和无效返回路径检查。
+    "ISC",  # flake8-implicit-str-concat：隐式字符串拼接风险检查。
+    "PIE",  # flake8-pie：额外的 Python 代码质量和可维护性检查。
+    "RUF",  # Ruff 原生规则：针对 Ruff/Python 特性的补充检查。
+]
+# 在中英文混排的代码中,全角括号、逗号、冒号、分号、句号、感叹号、问号、
+# 顿号、破折号、省略号都是中文文本中的正常用法,不应被 Ruff 标记为
+# ambiguous unicode character。把它们加入允许列表即可关闭 ambiguous-unicode-*
+# 在这些字符上的告警,而无需逐条添加 noqa 或修改中文文本。
+allowed-confusables = [
+    "，",  # FULLWIDTH COMMA
+    "：",  # FULLWIDTH COLON
+    "；",  # FULLWIDTH SEMICOLON
+    "。",  # IDEOGRAPHIC FULL STOP
+    "！",  # FULLWIDTH EXCLAMATION MARK
+    "？",  # FULLWIDTH QUESTION MARK
+    "、",  # IDEOGRAPHIC COMMA
 ]
 
 [lint.mccabe]
+# 单个函数允许的最大圈复杂度；超过 10 通常意味着应拆分职责或简化分支。
 max-complexity = 10
 
 [lint.pydocstyle]
+# 统一要求使用 Google 风格的文档字符串结构。
 convention = "google"
 
-[lint.per-file-ignores]
-"../../tests/**/*.py" = [
-    "ANN",
-    "D",
-    "implicit-namespace-package",
-    "magic-value-comparison",
-    "assert",
-    "private-member-access",
-    "import-private-name",
-]
-"*.py" = ["implicit-namespace-package"]
-
 [format]
+# 格式化器优先使用双引号；必要时仍会根据 Python 语义保留可行的转义。
 quote-style = "double"
+# 使用空格缩进，禁止格式化器输出 Tab 缩进。
 indent-style = "space"
+# 强制所有格式化结果使用 LF 换行，减少跨平台提交造成的换行差异。
 line-ending = "lf"
+# 同时格式化文档字符串中的 Python 代码示例，保持示例与项目代码风格一致。
 docstring-code-format = true
+# 文档字符串代码示例使用与项目源码相同的 100 列行宽。
 docstring-code-line-length = 100

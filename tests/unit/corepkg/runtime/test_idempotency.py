@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -118,7 +117,6 @@ def _make_bot(name: str) -> Any:
 
         async def send_text(self, content: str, **_kw: Any) -> bool:
             del content
-            await asyncio.sleep(0)
             return True
 
         async def send_image(self, _p: str, **_kw: Any) -> bool:
@@ -140,7 +138,6 @@ class MockPeer:
 
     async def send_text(self, content: str, **kw: Any) -> bool:
         del content, kw
-        await asyncio.sleep(0)
         self.send_count += 1
         return True
 

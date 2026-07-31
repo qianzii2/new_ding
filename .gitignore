@@ -18,6 +18,7 @@ configs/*.yaml
 
 # 日志与下载
 logs/
+!logs/README.md
 downloads/
 *.log
 
@@ -25,6 +26,12 @@ downloads/
 .cache/
 .coverage
 htmlcov/
+
+# pytest 内置 cache（默认目录；当前 pytest.ini 已重定向到 .cache/pytest，但留作兜底）
+.pytest_cache/
+
+# pytest-benchmark 默认 storage 目录（当前 pytest.ini 已指向 .cache/benchmarks，保留兜底）
+.benchmarks/
 
 # IDE
 .idea/
@@ -36,3 +43,6 @@ corecore/target/
 corecore/Cargo.lock
 corecore/.venv/
 corecore/.benchmarks/
+
+# uv
+uv.lock

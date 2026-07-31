@@ -10,6 +10,8 @@ import asyncio
 
 import pytest
 
+# corecore 是 InMemoryIdempotencyCache 的必需依赖
+pytest.importorskip("corecore")
 from corepkg.runtime.idempotency import InMemoryIdempotencyCache
 
 pytestmark = pytest.mark.concurrency
@@ -46,6 +48,7 @@ class TestConcurrentClaim:
         key = "complete-key"
 
         async def claim_and_complete() -> bool:
+            await asyncio.sleep(0)
             if cache.claim(key):
                 cache.complete(key)
                 return True
@@ -61,6 +64,7 @@ class TestConcurrentClaim:
         key = "release-key"
 
         async def cycle() -> bool:
+            await asyncio.sleep(0)
             if cache.claim(key):
                 cache.release(key)
                 return True
@@ -79,6 +83,7 @@ class TestConcurrentClaimBatch:
         keys_b = [f"b-key-{i}" for i in range(20)]
 
         async def batch_claim(keys: list[str]) -> int:
+            await asyncio.sleep(0)
             results = cache._store.claim_batch(keys)
             return sum(1 for _, claimed, _ in results if claimed)
 

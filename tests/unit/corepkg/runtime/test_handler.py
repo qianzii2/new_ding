@@ -46,15 +46,12 @@ class _FakePeer:
         self.result = result
 
     async def send_text(self, _content: str, **_kwargs: Any) -> bool:
-        await asyncio.sleep(0)
         return self.result
 
     async def send_image(self, _path_or_url: str, **_kwargs: Any) -> bool:
-        await asyncio.sleep(0)
         return self.result
 
     async def send_file(self, _path: str, **_kwargs: Any) -> bool:
-        await asyncio.sleep(0)
         return self.result
 
     async def stop(self) -> None:

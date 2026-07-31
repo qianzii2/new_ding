@@ -24,8 +24,8 @@ _MAX_MULTIPLE_DISPATCH_ATTEMPTS = 40
 
 async def _record(seen: list[Envelope], env: Envelope) -> None:
     """带一次事件循环切换的 record helper,避免 unused-async 警告."""
-    seen.append(env)
     await asyncio.sleep(0)
+    seen.append(env)
 
 
 class _TestStubSourceProduce:

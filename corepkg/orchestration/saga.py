@@ -48,11 +48,11 @@ class SagaCompleted:
 
 
 # 导出事件类型供外部订阅
-__all__ = ["Saga", "SagaStatus", "SagaCompleted"]
+__all__ = ["Saga", "SagaCompleted", "SagaStatus"]
 
 
 class SagaStatus(enum.StrEnum):
-    """Saga 生命周期状态枚举：运行中 -> 终态。"""
+    """Saga 生命周期状态枚举:运行中 -> 终态."""
 
     RUNNING = "running"
     DONE = "done"
@@ -63,10 +63,10 @@ class SagaStatus(enum.StrEnum):
 
 @dataclass
 class Saga:
-    """Saga 编排器：驱动 Workflow 的 Step 执行，处理补偿逻辑。
+    """Saga 编排器:驱动 Workflow 的 Step 执行,处理补偿逻辑.
 
-    ``status`` 在 Saga 生命周期内会变化，因此 dataclass 是非 frozen 的；
-    从调用方的视角看，其他字段都是不可变的。
+    ``status`` 在 Saga 生命周期内会变化,因此 dataclass 是非 frozen 的;
+    从调用方的视角看,其他字段都是不可变的.
 
     事件发布:
     - Saga 完成时发布 SagaCompleted 事件到 runner 的 EventBus (如果有).
@@ -74,12 +74,20 @@ class Saga:
     """
 
     workflow: Workflow
-    runner: Any  # WorkflowPillar 或测试桩；提供 EventBus 和 SagaStore
+    runner: Any  # WorkflowPillar 或测试桩;提供 EventBus 和 SagaStore
     saga_id: str = field(default_factory=new_envelope_id)
     status: SagaStatus = SagaStatus.RUNNING
 
-    def _get_trace_id(self, env: Envelope) -> str:
-        """从 envelope 获取 trace_id."""
+    @staticmethod
+    def _get_trace_id(env: Envelope) -> str:
+        """从 envelope 获取 trace_id.
+
+        Args:
+            env: envelope.
+
+        Returns:
+            str: trace_id 或空字符串.
+        """
         return getattr(env, "trace_id", "") or ""
 
     async def _publish_event(self, event: SagaCompleted) -> None:
@@ -100,7 +108,7 @@ class Saga:
         """顺序执行 step; 失败触发逆序补偿.
 
         Args:
-            env: 触发本 Saga 的 Envelope。
+            env: 触发本 Saga 的 Envelope.
 
         Returns:
             list[Intent]: 目前为空, 业务如需 "成功返回 Intent" 可在 step.run
@@ -223,4 +231,4 @@ class Saga:
             logger.warning("Saga 持久化失败 | saga=%s | %s", self.saga_id, exc)
 
 
-__all__ = ["Saga", "SagaStatus", "SagaCompleted"]
+__all__ = ["Saga", "SagaCompleted", "SagaStatus"]

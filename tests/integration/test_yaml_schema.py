@@ -39,8 +39,8 @@ def full_config() -> dict:
                 {
                     "kind": "bot",
                     "name": "test_bot",
-                    "app_key": "test_key",
-                    "app_secret": "test_secret",
+                    "app_key": "test_key",  # pragma: allowlist secret
+                    "app_secret": "test_secret",  # pragma: allowlist secret
                     "robot_code": "test_robot",
                 },
                 {
@@ -53,8 +53,8 @@ def full_config() -> dict:
                 {
                     "kind": "dingtalk",
                     "name": "dt_source",
-                    "app_key": "app_key",
-                    "app_secret": "app_secret",
+                    "app_key": "app_key",  # pragma: allowlist secret
+                    "app_secret": "app_secret",  # pragma: allowlist secret
                 },
                 {
                     "kind": "tick",
@@ -129,7 +129,7 @@ class TestYamlSchemaValidation:
 
     @staticmethod
     def test_unknown_field_rejected(minimal_config: dict) -> None:
-        """未知字段应该被拒绝（extra=forbid）."""
+        """未知字段应该被拒绝(extra=forbid)."""
         from pydantic import ValidationError
 
         from app.schemas import RootConfig
@@ -151,8 +151,8 @@ class TestYamlSchemaValidation:
                     {
                         "kind": "bot",
                         "name": "test_bot",
-                        "app_key": "test_key",
-                        "app_secret": "test_secret",
+                        "app_key": "test_key",  # pragma: allowlist secret
+                        "app_secret": "test_secret",  # pragma: allowlist secret
                         "robot_code": "test_robot",
                         "extra_field": "should_fail",
                     }
@@ -175,7 +175,7 @@ class TestYamlSchemaValidation:
                 "deps": [],
             }
         }
-        # 这应该通过验证（rules 不在 app 顶层）
+        # 这应该通过验证(rules 不在 app 顶层)
         RootConfig.model_validate(config)
 
 

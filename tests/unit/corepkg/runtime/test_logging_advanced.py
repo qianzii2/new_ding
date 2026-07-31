@@ -7,19 +7,14 @@ PR-20 日志体系改进测试覆盖.
 from __future__ import annotations
 
 import logging
-import os
-import random
-import tempfile
-from pathlib import Path
 
 import pytest
 
 from corepkg.runtime.logging import (
-    get_logger,
-    set_level,
-    get_level,
     _infer_category,
     _parse_level,
+    get_logger,
+    set_level,
 )
 from corepkg.runtime.trace import TraceContext
 
@@ -65,7 +60,7 @@ class TestLogLevel:
             for handler in logger.handlers:
                 if hasattr(handler, "setLevel"):
                     for h in original_handlers:
-                        if type(h) == type(handler):
+                        if type(h) is type(handler):
                             handler.setLevel(h.level)
                             break
 
@@ -127,6 +122,7 @@ class TestTraceIdInjection:
     def test_trace_context_works() -> None:
         """验证 TraceContext 功能正常."""
         from corepkg.runtime.trace import current_trace_id
+
         with TraceContext().use("abc123"):
             assert current_trace_id() == "abc123"
 
@@ -203,7 +199,9 @@ class TestModuleLevelOverride:
         corepkg.runtime.logging._MODULE_LEVEL_OVERRIDES = {}
         corepkg.runtime.logging._init_module_overrides()
 
-        assert corepkg.runtime.logging._MODULE_LEVEL_OVERRIDES.get("corepkg.sender") == logging.DEBUG
+        assert (
+            corepkg.runtime.logging._MODULE_LEVEL_OVERRIDES.get("corepkg.sender") == logging.DEBUG
+        )
 
 
 # pytest.ini python_classes 要求顶层 Test 前缀

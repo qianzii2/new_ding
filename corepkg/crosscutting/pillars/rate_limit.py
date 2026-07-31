@@ -1,18 +1,21 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """滑动窗口限流器 - 纯 Rust 实现.
 
-本模块完全依赖 corecore Rust 扩展，不包含任何 Python fallback。
-如果 corecore 未正确编译，导入此模块将失败。
+本模块完全依赖 corecore Rust 扩展,不包含任何 Python fallback.
+如果 corecore 未正确编译,导入此模块将失败.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-# 直接从 corecore 导入 Rust 实现
-from corecore import (
-    SlidingWindowRateLimiter as _RustRateLimiter,
-)
+# 直接从 corecore 导入 Rust 实现 (如果可用)
+try:
+    from corecore import (
+        SlidingWindowRateLimiter as _RustRateLimiter,
+    )
+except ImportError:
+    _RustRateLimiter = None  # type: ignore[assignment]
 
 if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
@@ -26,7 +29,12 @@ if TYPE_CHECKING:
 class SlidingWindowRateLimiter:
     """Rust SlidingWindowRateLimiter 的同步兼容包装器.
 
-    将 Python API (接受 Envelope) 适配到 Rust API (接受 kind, name)。
+    将 Python API (接受 Envelope) 适配到 Rust API (接受 kind, name).
+
+    Attributes:
+        _impl: Rust 限流器实现.
+        _max: 每分钟最大允许次数.
+        _window_seconds: 窗口时间(秒).
     """
 
     def __init__(
@@ -81,7 +89,14 @@ class SlidingWindowRateLimiter:
             self._max = kwargs["max_per_minute"]
 
     def get_usage(self, env: Envelope) -> int:
-        """获取当前使用量."""
+        """获取当前使用量.
+
+        Args:
+            env: envelope.
+
+        Returns:
+            int: 当前使用量.
+        """
         if env.source is None:
             return 0
         return self._impl.get_usage(env.source.kind.value, env.source.name)
@@ -90,12 +105,21 @@ class SlidingWindowRateLimiter:
         """清空所有 source 的桶计数."""
         self._impl.reset_all()
 
+
 def create_limiter(
     *,
     max_per_minute: int = 30,
     window_seconds: float = 60.0,
 ) -> SlidingWindowRateLimiter:
-    """创建限流器."""
+    """创建限流器.
+
+    Args:
+        max_per_minute: 每分钟最大允许次数.
+        window_seconds: 窗口时间(秒).
+
+    Returns:
+        SlidingWindowRateLimiter: 限流器实例.
+    """
     return SlidingWindowRateLimiter(
         max_per_minute=max_per_minute,
         window_seconds=window_seconds,

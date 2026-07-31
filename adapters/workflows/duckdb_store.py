@@ -1,10 +1,10 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""DuckDbSagaStore - DuckDB 实现(多 worker 并发生产)。
+"""DuckDbSagaStore - DuckDB 实现(多 worker 并发生产)..
 
 DuckDB 特性:
-    - 单文件嵌入式数据库，无服务端依赖
-    - 支持真正的并发读写（多个 worker 同时写入）
-    - 列式存储，批量读取性能优秀
+    - 单文件嵌入式数据库,无服务端依赖
+    - 支持真正的并发读写(多个 worker 同时写入)
+    - 列式存储,批量读取性能优秀
 
 表结构:
     sagas(
@@ -14,10 +14,10 @@ DuckDB 特性:
         updated_at   DOUBLE NOT NULL
     )
 
-迁移说明（PR-14 SQLite -> DuckDB）:
-    DuckDB 和 SQLite 字段完全兼容，但写入语义不同:
+迁移说明(PR-14 SQLite -> DuckDB):
+    DuckDB 和 SQLite 字段完全兼容,但写入语义不同:
     - SQLite: INSERT OR REPLACE 原子完成
-    - DuckDB: 需要 DELETE + INSERT 两步，或用 MERGE
+    - DuckDB: 需要 DELETE + INSERT 两步,或用 MERGE
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import duckdb
 
 
 class _DuckDbSagaStore:
-    """基于 DuckDB 的 Saga 持久化存储，支持多 worker 并发."""
+    """基于 DuckDB 的 Saga 持久化存储,支持多 worker 并发."""
 
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
@@ -52,10 +52,12 @@ class _DuckDbSagaStore:
         """关闭连接."""
         self._con.close()
 
-    def _serialize(self, steps: list[dict[str, Any]]) -> str:
+    @staticmethod
+    def _serialize(steps: list[dict[str, Any]]) -> str:
         return json.dumps(steps, ensure_ascii=False)
 
-    def _deserialize(self, raw: str) -> list[dict[str, Any]]:
+    @staticmethod
+    def _deserialize(raw: str) -> list[dict[str, Any]]:
         return json.loads(raw)
 
     async def put(
@@ -64,7 +66,7 @@ class _DuckDbSagaStore:
         workflow_name: str,
         steps: list[dict[str, Any]],
     ) -> None:
-        """保存或更新 Saga 状态（MERGE 实现 UPSERT）.
+        """保存或更新 Saga 状态(MERGE 实现 UPSERT).
 
         Args:
             saga_id: Saga ID.
@@ -76,7 +78,10 @@ class _DuckDbSagaStore:
         self._con.execute(
             """
             MERGE INTO sagas AS target
-            USING (SELECT ? AS saga_id, ? AS workflow_name, ? AS steps_json, ? AS updated_at) AS source
+            USING (
+                SELECT ? AS saga_id, ? AS workflow_name,
+                       ? AS steps_json, ? AS updated_at
+            ) AS source
             ON target.saga_id = source.saga_id
             WHEN MATCHED THEN UPDATE SET
                 workflow_name = source.workflow_name,
@@ -85,7 +90,8 @@ class _DuckDbSagaStore:
             WHEN NOT MATCHED THEN INSERT
                 (saga_id, workflow_name, steps_json, updated_at)
                 VALUES
-                (source.saga_id, source.workflow_name, source.steps_json, source.updated_at)
+                (source.saga_id, source.workflow_name,
+                 source.steps_json, source.updated_at)
             """,
             [saga_id, workflow_name, steps_json, ts],
         )
@@ -97,7 +103,7 @@ class _DuckDbSagaStore:
             saga_id: Saga ID.
 
         Returns:
-            dict[str, Any] | None: Saga 状态字典，不存在返回 None.
+            dict[str, Any] | None: Saga 状态字典,不存在返回 None.
         """
         rows = self._con.execute(
             "SELECT saga_id, workflow_name, steps_json FROM sagas WHERE saga_id = ?",

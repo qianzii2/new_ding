@@ -46,7 +46,7 @@ from corepkg.runtime import (
 from corepkg.runtime.peer import Peer, PeerRegistry
 
 # EnvelopeSerializer 与 SerializationFormat 由 ``corepkg.serialization`` 提供,
-# 不放在 ``corepkg`` 顶层 ``__all__`` 中(避免与 contracts/runtime 子包混淆)。
+# 不放在 ``corepkg`` 顶层 ``__all__`` 中(避免与 contracts/runtime 子包混淆).
 
 __all__ = [
     "CircuitBreaker",

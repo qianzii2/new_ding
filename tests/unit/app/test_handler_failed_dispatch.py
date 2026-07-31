@@ -53,8 +53,8 @@ class _TestHandlerFailedDispatch:
 
         @handler(rules=[RegexRule("boom")], block=True)
         async def failing_handler(env: Envelope, send: Any) -> Never:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             msg = "boom"
             raise RuntimeError(msg)
 
@@ -93,8 +93,8 @@ class _TestHandlerFailedDispatch:
 
         @handler(rules=[RegexRule(r".*")], block=True)
         async def h(env: Envelope, send: Any) -> list[Intent]:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             return [raise_command(CancelOrder(order_id="O1"))]
 
         app.register_handler(h)
@@ -103,8 +103,8 @@ class _TestHandlerFailedDispatch:
         captured: dict[str, Any] = {}
 
         async def fake_apply(intents: list[Intent], **kw: Any) -> SendResult:
-            del kw
             await asyncio.sleep(0)
+            del kw
             captured["intents"] = list(intents)
             return SendResult(succeeded=len(intents), failed=0, errors={})
 

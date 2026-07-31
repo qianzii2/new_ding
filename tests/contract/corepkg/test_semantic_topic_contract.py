@@ -23,7 +23,7 @@ class TestTopicFromTypeFormat:
 
     @staticmethod
     def test_basic_type_format() -> None:
-        """topic_from_type("order.query") 应返回 kind=intent, action=order.query 的 SemanticTopic."""
+        """``topic_from_type("order.query")`` 应返回 ``order.query`` 形式的 SemanticTopic."""
         topic = topic_from_type("order.query")
         expect_equal(topic.kind, "intent", 'kind == "intent"')
         expect_equal(topic.action, "order.query", 'action == "order.query"')

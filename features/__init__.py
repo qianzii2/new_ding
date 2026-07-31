@@ -1,10 +1,10 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""features - 业务能力模块。.
+"""features - 业务能力模块..
 
 原则:
-- 每个 feature 自包含:model + repository + services + usecase + handlers(,可选 _common.py)。
-- handler / service / repository 都从 platform 层导入,反之禁止。
-- 不在 features 间直接互引用;需要共享 → 抽到 shared/。
+- 每个 feature 自包含:model + repository + services + usecase + handlers(,可选 _common.py).
+- handler / service / repository 都从 platform 层导入,反之禁止.
+- 不在 features 间直接互引用;需要共享 → 抽到 shared/.
 
 子模块:
 - order:    订单查询/帮助/提交 + 工单转接

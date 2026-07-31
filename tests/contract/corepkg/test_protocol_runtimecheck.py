@@ -16,7 +16,7 @@ pytestmark = pytest.mark.contract
 class _GoodClassifier:
     """满足 IntentClassifier 的最小实现."""
 
-    async def classify(self, env):  # ruff:ignore[unused-method-argument] - type 演示
+    async def classify(self, env):
         from corepkg.contracts.semantic import topic_from_type
 
         return topic_from_type("order.query"), 1.0

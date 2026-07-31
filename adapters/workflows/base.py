@@ -1,8 +1,8 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """SagaStore Protocol (PR-14).
 
-Saga 运行期持久化每一步状态(供恢复 / 审计)。
-接口足够简单,后端可以换 SQLite / Redis / PG。
+Saga 运行期持久化每一步状态(供恢复 / 审计).
+接口足够简单,后端可以换 SQLite / Redis / PG.
 """
 
 from __future__ import annotations

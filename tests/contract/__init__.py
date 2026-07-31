@@ -4,7 +4,8 @@
 
 涵盖:
 - 公共 API 表面(README 列出的符号必须真实可导入) — ``test_public_api_surface``
-- msgspec Struct / frozen + Literal 在运行时的边界行为 — ``corepkg/test_envelope_contract`` + ``corepkg/test_intent_contract``
+- msgspec Struct / frozen + Literal 在运行时的边界行为 — ``corepkg/test_envelope_contract``
+  + ``corepkg/test_intent_contract``
 - ``@runtime_checkable`` Protocol 在实例层的实现校验 — ``corepkg/test_protocol_runtimecheck``
 
 与 tests/unit/ 的区别:本目录的失败信号不是"逻辑错",而是"接口漂移 /
@@ -25,6 +26,4 @@ __all__ 或实现。
 
 from __future__ import annotations
 
-import pytest
-
-pytestmark = pytest.mark.contract
+__all__: list[str] = []

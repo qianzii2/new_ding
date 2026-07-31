@@ -8,7 +8,6 @@ import importlib
 import os
 import signal
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -61,9 +60,12 @@ from corepkg.runtime.sender import (
 from corepkg.runtime.trace import TraceContext
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
     from corepkg.contracts.envelope import Envelope
-    from corepkg.contracts.intent import Intent
     from corepkg.runtime.source import Source
+
+from corepkg.contracts.intent import AnyIntent, Intent, RaiseCommandIntent
 
 logger = get_logger(__name__)
 
@@ -168,7 +170,6 @@ class AppConfig:
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
 
-    # 核心行为配置 (不在分组中)
     use_anyio: bool = False
     hop_limit: int = 5
 
@@ -254,7 +255,7 @@ class _App:
         # App.stop() 完成后置 True; 之后 _emit 直接丢弃, 防止 task 跨循环生命周期泄漏.
         # App.start() 会重新置回 False, 允许 stop -> start 循环.
         self._stopped: bool = False
-        # 细粒度生命周期状态，供外部 watchdog 探测使用.
+        # 细粒度生命周期状态,供外部 watchdog 探测使用.
         self._lifecycle: AppLifecycle = AppLifecycle.STOPPED
         # resilience 配置 (即使 use_resilience=False 也初始化为 None)
         self.use_resilience = use_resilience
@@ -290,7 +291,7 @@ class _App:
         if use_router_hook:
             # 走 install() 而不是直接 setattr; 白名单在 corepkg.crosscutting.pillar.Container
             # 显式列了 classifier (与 _ALLOWED_PILLARS 对齐), 任何后续 __setattr__ 上的
-            # invariant / audit hook 在这里与业务方一致生效 —— 历史教训: 之前 setattr
+            # invariant / audit hook 在这里与业务方一致生效 -- 历史教训: 之前 setattr
             # container.classifier 是把 Container 自身当成了第一个破窗者, 与
             # ``install(_ALLOWED_PILLARS)`` 收紧动机背道而驰.
             self.container.install(
@@ -491,7 +492,7 @@ class _App:
             新注册的 handler 只会处理之后收到的消息, 不会回溯已处理的消息.
         """
         # 运行时警告: 在 App 运行后调用时提示行为边界
-        if self._lifecycle not in (AppLifecycle.STOPPED, AppLifecycle.STARTING):
+        if self._lifecycle not in {AppLifecycle.STOPPED, AppLifecycle.STARTING}:
             logger.warning(
                 "install_command 在 App 运行中调用 (lifecycle=%s); "
                 "新 handler 只处理之后收到的消息, 不会回溯已处理的消息",
@@ -520,7 +521,7 @@ class _App:
             config: 健康监控配置 (含 self_node_id / health_port / phi_threshold).
             peers: 对端列表.
             lifecycle_getter: 返回 App 当前 lifecycle 枚举值的无参回调,
-                用于 /health/ready 探测; 缺省时该端点恒返 200（向后兼容）。
+                用于 /health/ready 探测; 缺省时该端点恒返 200(向后兼容).
         """
         if self._health_monitor is not None:
             # 已经在 __init__ 配置过 (use_health_monitor=True),
@@ -549,6 +550,7 @@ class _App:
             RuntimeError: 启动过程中 source / health monitor 回滚也失败,
                 引发嵌套故障; 这是 "启动失败 + rollback 也失败" 的兜底异常,
                 比静默更利于诊断.
+            BaseException: 启动失败时向上传播原始异常.
         """
         # 已在 READY 状态时直接返回, 避免重复启动
         if self._lifecycle == AppLifecycle.READY:
@@ -599,8 +601,8 @@ class _App:
         """
         # 标记已停止, _emit 之后再调用直接丢弃, 避免产生游离 task.
         self._stopped = True
-        # STOPPING: stop() 被调用瞬间立即变 STOPPING（不等清理完成），
-        # 让 watchdog /health/ready 立刻返回 503，避免探测窗口内的静默拒绝。
+        # STOPPING: stop() 被调用瞬间立即变 STOPPING(不等清理完成),
+        # 让 watchdog /health/ready 立刻返回 503,避免探测窗口内的静默拒绝.
         self._lifecycle = AppLifecycle.STOPPING
         # 停止健康监控
         if self._health_monitor is not None:
@@ -609,7 +611,7 @@ class _App:
         for src in self.sources:
             try:
                 await src.stop()
-            except Exception:  # ruff:ignore[blind-except] - best-effort shutdown, suppress warning
+            except Exception:
                 logger.warning(
                     "source stop error | name=%s",
                     getattr(src, "name", "?"),
@@ -617,7 +619,7 @@ class _App:
         for name, peer in self.peers.all().items():
             try:
                 await peer.stop()
-            except Exception:  # ruff:ignore[blind-except] - best-effort shutdown, suppress warning
+            except Exception:
                 logger.warning(
                     "peer stop error | name=%s",
                     name,
@@ -630,8 +632,8 @@ class _App:
                 t.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
-        # 全部清理完成后才标记 STOPPED，此时 /health/ready 仍可响应（事件循环还活着），
-        # 但 watchdog 可通过 /health/live 判断进程是否还在。
+        # 全部清理完成后才标记 STOPPED,此时 /health/ready 仍可响应(事件循环还活着),
+        # 但 watchdog 可通过 /health/live 判断进程是否还在.
         self._lifecycle = AppLifecycle.STOPPED
 
     async def run(self) -> None:
@@ -668,6 +670,7 @@ class _App:
                 早期的实现上, ``_emit`` 之后丢弃事件, 但 ``dispatch`` 仍
                 会执行整条 ``_dispatch_with_trace``, 继续向已关停的 peer
                 发消息; 现在第一时间拒收, 行为更可控.
+            BaseException: 处理过程中发生错误时.
         """
         if self._stopped:
             msg = (
@@ -797,7 +800,7 @@ class _App:
                 return False
         return True
 
-    async def _collect_intents(self, env: Envelope) -> list[Intent]:
+    async def _collect_intents(self, env: Envelope) -> list[AnyIntent]:
         """收集所有匹配的 Intent.
 
         Args:
@@ -816,18 +819,18 @@ class _App:
             hop_limit=self.hop_limit,
         )
 
-    def _emit_intent_raised_events(self, intents: list[Intent], tid: str) -> None:
+    def _emit_intent_raised_events(self, intents: list[AnyIntent], tid: str) -> None:
         """发布 IntentRaised 事件."""
         for intent in intents:
             self._emit(IntentRaised(intent=intent, trace_id=tid))
 
     async def _process_raise_commands(
         self,
-        intents: list[Intent],
+        intents: Sequence[Intent],
         tid: str,
         *,
         env_id: str,
-    ) -> tuple[list[Intent], list[Intent]]:
+    ) -> tuple[list[AnyIntent], list[AnyIntent]]:
         """处理 RaiseCommand Intent, 转换为其他 Intent.
 
         Args:
@@ -845,11 +848,13 @@ class _App:
         """
         if self._command_bus is None:
             self._command_bus = CommandBus()
-        executable: list[Intent] = []
-        raised: list[Intent] = []
+        executable: list[AnyIntent] = []
+        raised: list[AnyIntent] = []
         for intent in intents:
             if intent.kind != "raise_command":
-                executable.append(intent)
+                executable.append(intent)  # type: ignore[arg-type]
+                continue
+            if not isinstance(intent, RaiseCommandIntent):
                 continue
             cmd = intent.payload.get("command") if intent.payload else None
             if cmd is None:
@@ -863,9 +868,12 @@ class _App:
                 #    - MessageDelivered.intent_id 是空串, 事件溯源无法关联 envelope
                 #    - apply_intents 后续若按 env_id 排重, 会把派生 Intent 误判为新消息
                 # frozen=True 不允许直接赋值, 用 msgspec.structs.replace 构造新实例.
-                stamped = [_stamp_intent(p, env_id=env_id, trace_id=tid) for p in produced]
-                executable.extend(stamped)
-                raised.extend(stamped)
+                stamped: list[AnyIntent] = [  # type: ignore[assignment]
+                    _stamp_intent(p, env_id=env_id, trace_id=tid)
+                    for p in produced  # type: ignore[misc]
+                ]
+                executable.extend(stamped)  # type: ignore[arg-type]
+                raised.extend(stamped)  # type: ignore[arg-type]
             self._emit(
                 CommandRaised(
                     command_kind=getattr(cmd, "kind", type(cmd).__name__),
@@ -876,7 +884,7 @@ class _App:
 
     async def _apply_intents_and_record(
         self,
-        intents: list[Intent],
+        intents: Sequence[AnyIntent],
         tid: str,
         trace_impl: Any,
     ) -> Any:

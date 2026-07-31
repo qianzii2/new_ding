@@ -9,17 +9,16 @@ Corecore 自动性能优化循环
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import json
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
-
-import msgspec
 
 # ============================================================================
 # 配置
@@ -78,9 +77,7 @@ class OptimizationResult:
 
 def run_corecore_benchmark() -> dict[str, BenchmarkResult]:
     """运行 corecore 基准测试，返回各模块性能数据"""
-    from corecore import (
-        RuleEngine, IdempotencyStore, SlidingWindowRateLimiter, Envelope
-    )
+    from corecore import Envelope, IdempotencyStore, RuleEngine, SlidingWindowRateLimiter
 
     results = {}
 
@@ -387,10 +384,10 @@ class OptimizationApplicator:
         return content
 
     def rollback(self, changes: list[str]):
-        """回滚更改（通过 git）"""
+        """回滚更改(通过 git)"""
         if changes:
             subprocess.run(
-                ["git", "checkout", "--"] + changes,
+                ["git", "checkout", "--", *changes],
                 cwd=PROJECT_ROOT,
                 capture_output=True
             )
@@ -490,7 +487,7 @@ def run_optimization_loop():
         print("\n[1/5] 运行基准测试...")
         try:
             baseline = run_corecore_benchmark()
-            opt_result.baseline = {k: v for k, v in baseline.items()}
+            opt_result.baseline = dict(baseline.items())
         except Exception as e:
             print(f"  基准测试失败: {e}")
             consecutive_failures += 1
@@ -499,8 +496,7 @@ def run_optimization_loop():
         # 打印基准结果
         print("  基准测试结果:")
         for name, result in baseline.items():
-            print(f"    {name}: {result.mean_ns/1000:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
-
+            print(f"    {name}: {result.mean_ns / 1000:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
         # 2. 分析优化机会
         print("\n[2/5] 分析优化机会...")
         opportunities = analyze_optimization_opportunities()
@@ -544,10 +540,10 @@ def run_optimization_loop():
 
         # 5. 运行测试
         print("\n[5/5] 运行测试...")
-        test_success, test_output = run_tests()
+        test_success, _test_output = run_tests()
 
         if not test_success:
-            print(f"  ✗ 测试失败，回滚更改")
+            print("  ✗ 测试失败，回滚更改")
             applicator.rollback([c["file"] for c in applicator.changes])
             consecutive_failures += 1
             continue
@@ -558,7 +554,7 @@ def run_optimization_loop():
         print("\n[6/6] 重新运行基准测试...")
         try:
             after_bench = run_corecore_benchmark()
-            opt_result.after = {k: v for k, v in after_bench.items()}
+            opt_result.after = dict(after_bench.items())
         except Exception as e:
             print(f"  基准测试失败: {e}")
             applicator.rollback([c["file"] for c in applicator.changes])
@@ -577,21 +573,21 @@ def run_optimization_loop():
                 total_improvement += improvement
 
                 if improvement > IMPROVEMENT_THRESHOLD:
-                    print(f"    {key}: {improvement*100:.2f}% 改善")
+                    print(f"    {key}: {improvement * 100:.2f}% 改善")
                 elif improvement < -IMPROVEMENT_THRESHOLD:
-                    print(f"    {key}: {abs(improvement)*100:.2f}% 退化 ⚠️")
+                    print(f"    {key}: {abs(improvement) * 100:.2f}% 退化 ⚠️")
                 else:
-                    print(f"    {key}: {improvement*100:.2f}% 无显著变化")
+                    print(f"    {key}: {improvement * 100:.2f}% 无显著变化")
 
         avg_improvement = total_improvement / len(improvements) if improvements else 0
         opt_result.improvements = improvements
         opt_result.duration_seconds = time.time() - start_time
 
-        print(f"\n  平均改善: {avg_improvement*100:.2f}%")
+        print(f"\n  平均改善: {avg_improvement * 100:.2f}%")
 
         # 判断是否有效改善
         if avg_improvement > IMPROVEMENT_THRESHOLD:
-            print(f"  ✓ 优化有效！连续失败计数重置")
+            print("  ✓ 优化有效！连续失败计数重置")
             consecutive_failures = 0
 
             # 保存成功的优化
@@ -602,7 +598,7 @@ def run_optimization_loop():
             _commit_changes(opt_result)
 
         else:
-            print(f"  ✗ 改善不足 ({avg_improvement*100:.2f}% < {IMPROVEMENT_THRESHOLD*100}%)")
+            print(f"  ✗ 改善不足 ({avg_improvement * 100:.2f}% < {IMPROVEMENT_THRESHOLD * 100}%)")
             consecutive_failures += 1
 
             # 回滚不有效的更改
@@ -639,7 +635,7 @@ def run_optimization_loop():
     try:
         final_baseline = run_corecore_benchmark()
         for name, result in final_baseline.items():
-            print(f"  {name}: {result.mean_ns/1000:.2f} µs ({result.ops_per_sec:.0f} ops/s)")
+            print(f"  {name}: {result.mean_ns / 1000:.2f} μs ({result.ops_per_sec:.0f} ops/s)")
     except Exception as e:
         print(f"  基准测试失败: {e}")
 
@@ -652,10 +648,8 @@ def _save_optimization_result(result: OptimizationResult):
     history = []
 
     if history_file.exists():
-        try:
+        with contextlib.suppress(BaseException):
             history = json.loads(history_file.read_text(encoding="utf-8"))
-        except:
-            pass
 
     record = {
         "iteration": result.iteration,

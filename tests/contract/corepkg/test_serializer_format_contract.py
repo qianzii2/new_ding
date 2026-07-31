@@ -35,8 +35,8 @@ class TestEnvelopeSerializerFormat:
 
     @staticmethod
     def test_available_json_always_true() -> None:
-        """JSON 永远可用."""
-        serializer = EnvelopeSerializer(format=SerializationFormat.JSON)
+        """JSON永远可用."""
+        serializer = EnvelopeSerializer(fmt=SerializationFormat.JSON)
         assert serializer.available, "JSON 应永远可用"
 
 
@@ -46,9 +46,9 @@ class TestEnvelopeSerializerJsonRoundtrip:
     @staticmethod
     def test_json_serialize_then_parse() -> None:
         """JSON 序列化 -> 直接 from_json 往返."""
-        serializer = EnvelopeSerializer(format=SerializationFormat.JSON)
+        serializer = EnvelopeSerializer(fmt=SerializationFormat.JSON)
         env_dict = {
-            "id": "abc123def456",
+            "id": "abc123def456",  # pragma: allowlist secret
             "type_": "test",
             "text": "hello",
             "msg_kind": "text",

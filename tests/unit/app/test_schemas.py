@@ -38,8 +38,8 @@ class _TestBotPeerSpec:
         spec = BotPeerSpec(
             kind="bot",
             name="test_bot",
-            app_key="test_key",
-            app_secret="test_secret",
+            app_key="test_key",  # pragma: allowlist secret
+            app_secret="test_secret",  # pragma: allowlist secret
             robot_code="test_robot",
         )
         expect_equal(spec.name, "test_bot")
@@ -50,8 +50,8 @@ class _TestBotPeerSpec:
         spec = BotPeerSpec(
             kind="bot",
             name="test_bot",
-            app_key="test_key",
-            app_secret="test_secret",
+            app_key="test_key",  # pragma: allowlist secret
+            app_secret="test_secret",  # pragma: allowlist secret
             robot_code="test_robot",
             conversation_windows={"window1": "chat_id_1"},
         )
@@ -63,8 +63,8 @@ class _TestBotPeerSpec:
             BotPeerSpec(
                 kind="bot",
                 name="test_bot",
-                app_key="test_key",
-                app_secret="test_secret",
+                app_key="test_key",  # pragma: allowlist secret
+                app_secret="test_secret",  # pragma: allowlist secret
                 robot_code="test_robot",
                 unknown_field="should_fail",
             )
@@ -103,8 +103,8 @@ class _TestDingtalkSourceSpec:
         spec = DingtalkSourceSpec(
             kind="dingtalk",
             name="dt_source",
-            app_key="app_key",
-            app_secret="app_secret",
+            app_key="app_key",  # pragma: allowlist secret
+            app_secret="app_secret",  # pragma: allowlist secret
         )
         expect_equal(spec.name, "dt_source")
         expect_equal(spec.kind, "dingtalk")
@@ -387,8 +387,8 @@ class _TestAppConfig:
                 BotPeerSpec(
                     kind="bot",
                     name="bot1",
-                    app_key="key",
-                    app_secret="secret",
+                    app_key="key",  # pragma: allowlist secret
+                    app_secret="secret",  # pragma: allowlist secret
                     robot_code="robot",
                 ),
             ],
@@ -396,8 +396,8 @@ class _TestAppConfig:
                 DingtalkSourceSpec(
                     kind="dingtalk",
                     name="dt1",
-                    app_key="app_key",
-                    app_secret="app_secret",
+                    app_key="app_key",  # pragma: allowlist secret
+                    app_secret="app_secret",  # pragma: allowlist secret
                 ),
             ],
             handlers=["features.handlers.my_handler"],
@@ -420,8 +420,8 @@ class _TestRootConfig:
                     BotPeerSpec(
                         kind="bot",
                         name="bot1",
-                        app_key="key",
-                        app_secret="secret",
+                        app_key="key",  # pragma: allowlist secret
+                        app_secret="secret",  # pragma: allowlist secret
                         robot_code="robot",
                     ),
                 ],

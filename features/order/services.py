@@ -4,7 +4,7 @@
 * is_refundable / is_cancelable:Order 状态判定
 * format:Order -> 多行中文描述
 
-OrderUseCase 在 ``usecase.py``(为了保持原 API 形状 ``OrderUseCase(repository)``)。
+OrderUseCase 在 ``usecase.py``(为了保持原 API 形状 ``OrderUseCase(repository)``).
 """
 
 from __future__ import annotations

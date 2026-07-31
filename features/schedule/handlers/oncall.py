@@ -21,8 +21,8 @@ if TYPE_CHECKING:
     priority=40,
 )
 async def oncall_today(
-    env: Envelope,  # ruff:ignore[unused-function-argument]
-    send: Sender,  # ruff:ignore[unused-function-argument]
+    env: Envelope,
+    send: Sender,
     *,
     schedule_usecase: ScheduleUseCase,
 ) -> list[Intent]:

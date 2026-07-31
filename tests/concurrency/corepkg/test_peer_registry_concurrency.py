@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Any
 
 import pytest
@@ -47,6 +48,7 @@ class TestConcurrentRegister:
         peer = _FakePeer("bot-a")
 
         async def reg() -> bool:
+            await asyncio.sleep(0)
             try:
                 registry.register(peer)
                 return True
@@ -63,6 +65,7 @@ class TestConcurrentRegister:
         registry = PeerRegistry()
 
         async def reg(n: int) -> bool:
+            await asyncio.sleep(0)
             try:
                 registry.register(_FakePeer(f"bot-{n}"))
                 return True
@@ -89,6 +92,7 @@ class TestConcurrentGet:
         registry.register(peer)
 
         async def get() -> str:
+            await asyncio.sleep(0)
             return registry.get("bot-a").name
 
         results = await asyncio.gather(*(get() for _ in range(50)))
@@ -101,6 +105,7 @@ class TestConcurrentGet:
         registry = PeerRegistry()
 
         async def get() -> bool:
+            await asyncio.sleep(0)
             try:
                 registry.get("never-existed")
                 return True
@@ -134,6 +139,7 @@ class TestConcurrentRegisterAndGet:
             registered.set()
 
         async def get() -> None:
+            await asyncio.sleep(0)
             try:
                 got_name[0] = registry.get("new-bot").name
             except KeyError:
@@ -152,8 +158,8 @@ class TestConcurrentRegisterAndGet:
         names = [f"peer-{i}" for i in range(20)]
 
         async def reg_get(name: str) -> str | None:
-            registry.register(_FakePeer(name))
             await asyncio.sleep(0)
+            registry.register(_FakePeer(name))
             try:
                 return registry.get(name).name
             except KeyError:
@@ -195,10 +201,9 @@ class TestConcurrentErrorIsolation:
         registry.register(_FakePeer("good"))
 
         async def bad_reg() -> None:
-            try:
+            await asyncio.sleep(0)
+            with contextlib.suppress(ValueError):
                 registry.register(_FakePeer("good"))
-            except ValueError:
-                pass
 
         await asyncio.gather(bad_reg(), bad_reg())
         expect_equal(len(registry.all()), 1, "失败后 registry 仍应为 1 个 peer")
@@ -210,6 +215,7 @@ class TestConcurrentErrorIsolation:
         registry.register(_FakePeer("good"))
 
         async def try_get(name: str) -> bool:
+            await asyncio.sleep(0)
             try:
                 registry.get(name)
                 return True

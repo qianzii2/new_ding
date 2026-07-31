@@ -48,14 +48,14 @@ def intent_sample() -> object:
 class TestEnvelopeSerializerJsonBenchmark:
     @staticmethod
     def test_dumps_json(benchmark, env_sample: Envelope) -> None:
-        serializer = EnvelopeSerializer(format=SerializationFormat.JSON)
+        serializer = EnvelopeSerializer(fmt=SerializationFormat.JSON)
         result = benchmark(serializer.dumps, env_sample)
         assert isinstance(result, bytes)
         assert len(result) > 0
 
     @staticmethod
     def test_dumps_many_json(benchmark, env_sample: Envelope) -> None:
-        serializer = EnvelopeSerializer(format=SerializationFormat.JSON)
+        serializer = EnvelopeSerializer(fmt=SerializationFormat.JSON)
         batch = [env_sample for _ in range(100)]
         result = benchmark(serializer.dumps_many, batch)
         assert len(result) == 100
@@ -69,7 +69,7 @@ class TestEnvelopeSerializerJsonBenchmark:
 class TestEnvelopeSerializerLargeBenchmark:
     @staticmethod
     def test_dumps_large_json(benchmark, env_large: Envelope) -> None:
-        serializer = EnvelopeSerializer(format=SerializationFormat.JSON)
+        serializer = EnvelopeSerializer(fmt=SerializationFormat.JSON)
         result = benchmark(serializer.dumps, env_large)
         assert isinstance(result, bytes)
         assert len(result) > 1000
@@ -115,7 +115,7 @@ class TestEnvelopeSerializerWithMetadata:
 class TestIntentSerializationBenchmark:
     @staticmethod
     def test_intent_dumps_json(benchmark, intent_sample: object) -> None:
-        serializer = EnvelopeSerializer(format=SerializationFormat.JSON)
+        serializer = EnvelopeSerializer(fmt=SerializationFormat.JSON)
         benchmark(serializer.dumps, intent_sample)
 
 

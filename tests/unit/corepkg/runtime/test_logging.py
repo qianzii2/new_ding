@@ -42,9 +42,7 @@ class _TestTraceIdInjection:
         token = set_trace_id("test_trace_123")
         try:
             # 检查是否有 trace_id filter
-            has_trace_filter = any(
-                hasattr(h, "trace_id") or hasattr(h, "_filter") for h in logger.handlers
-            )
+            any(hasattr(h, "trace_id") or hasattr(h, "_filter") for h in logger.handlers)
             # 实际上 get_logger 会添加 TraceIdFilter
             expect_true(len(logger.handlers) > 0, "logger has handlers")
         finally:

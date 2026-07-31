@@ -19,13 +19,13 @@ if TYPE_CHECKING:
     name="urgent",
     rules=[RegexRule(r"^/紧急\s+(.+)$")],
     # PR-18:必须显式声明 send_to,否则 matching._stamp 在 target=None 时会
-    # 拿不到兜底 target,导致 urgent 消息错发到其他 handler 的 peer。
+    # 拿不到兜底 target,导致 urgent 消息错发到其他 handler 的 peer.
     send_to=[Target(kind="bot", name="default", window="default")],
     priority=5,
 )
 async def urgent(
     env: Envelope,
-    send: Sender,  # ruff:ignore[unused-function-argument]
+    send: Sender,
     *,
     schedule_usecase: ScheduleUseCase,
 ) -> list[Intent]:

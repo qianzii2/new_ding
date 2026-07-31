@@ -52,7 +52,11 @@
 
 ---
 
+
+
 ## 快速开始
+
+
 
 ### 1. 环境要求
 
@@ -60,6 +64,8 @@
 - **Rust**: stable（用于编译 corecore 扩展）
 - **操作系统**: Windows / Linux / macOS
 - **推荐**: 使用虚拟环境
+
+
 
 ### 2. 安装
 
@@ -84,6 +90,8 @@ cd corecore
 maturin develop --release
 cd ..
 ```
+
+
 
 ### 3. 配置
 
@@ -123,26 +131,54 @@ app:
 
 > **环境变量配置**（推荐）：在生产环境使用 `${ENV_VAR}` 语法读取环境变量，而不是明文配置。
 
+
+
 ### 4. 启动
 
 ```bash
 python main.py --config configs/app.yaml
 ```
 
+
+
 ### 5. 测试与质量检查
+
+> **提示**：脚本会自动从 `tools/` 解析仓库根，并使用 `.venv\Scripts\python.exe`，
+> 因此可以在任意当前目录下调用。`.cache/` 下的生成物均被 Git 忽略。
 
 Windows PowerShell 下使用 `tools/` 中的统一入口：
 
 ```powershell
-.\tools\testing\test.ps1                              # 运行全套测试
-.\tools\testing\test.ps1 -Path tests\unit\corepkg       # 运行指定测试目录
-.\tools\testing\coverage.ps1                          # 测试并生成覆盖率报告
-.\tools\quality\check.ps1                             # 运行全部静态分析
+# 测试入口（仅运行 pytest，不收集覆盖率）
+.\tools\testing\test.ps1                                # 运行全套测试（默认排除 benchmark）
+.\tools\testing\test.ps1 -Path tests\unit\corepkg       # 仅运行指定测试目录
+.\tools\testing\test.ps1 -k handler -m "not benchmark"   # 按关键字 + 标记过滤
+.\tools\testing\test.ps1 -x -q                          # 失败即停 + 简洁输出
+
+# 覆盖率入口（启用 pytest-cov，HTML 写入 .cache\coverage\html）
+.\tools\testing\coverage.ps1                            # 全量测试并生成覆盖率报告
+.\tools\testing\coverage.ps1 -Path tests\contract        # 仅对契约测试做覆盖率
+
+# 统一质量门禁（静态分析 + 测试 + 安全 + 可选变异测试 + Go watchdog）
+.\tools\quality\check.ps1                               # 默认运行所有质量检查
+.\tools\quality\check.ps1 -SkipAudit                    # 跳过 pip_audit 漏洞审计
+.\tools\quality\check.ps1 -SkipMutation                 # 跳过 mutmut 变异测试
+.\tools\quality\check.ps1 -SkipHeavy                    # 跳过变异测试和 typeguard
 ```
+
+各脚本的细节、参数语义与缓存位置请参阅：
+
+- `tests/README.md` — 测试组织、标记、契约与并发约定。
+- `tools/testing/README.md` — `test.ps1` / `coverage.ps1` 的全部参数和行为。
+- `tools/quality/check.ps1` 顶部注释 — 质量门禁的退出码与开关选项说明。
 
 ---
 
+
+
 ## 核心概念
+
+
 
 ### 1. Envelope - 统一消息体
 
@@ -159,6 +195,8 @@ env = Envelope(
     sender_name="Alice",
 )
 ```
+
+
 
 ### 2. Handler - 消息处理函数
 
@@ -188,6 +226,8 @@ async def order_query(env, send, *, order_usecase):
 - 前两个参数必须是 `env` 和 `send`（位置参数）
 - 依赖注入通过 `kw-only` 参数（`*` 之后）
 
+
+
 ### 3. Intent - 声明式意图
 
 Handler 返回 Intent 声明"想做什么"，实际发送由 App 统一处理：
@@ -204,6 +244,8 @@ send_image("https://example.com/image.png")
 # 审计日志
 audit_log("order.queried", order_id="12345")
 ```
+
+
 
 ### 4. App - 应用容器
 
@@ -228,6 +270,8 @@ app = App.from_yaml("configs/app.yaml")
 ```
 
 ---
+
+
 
 ## 项目结构
 
@@ -275,6 +319,8 @@ new_ding/
 └── main.py                     # 入口
 ```
 
+
+
 ### 目录职责
 
 
@@ -295,6 +341,8 @@ new_ding/
 
 ---
 
+
+
 ## Pillar 横切关注点
 
 
@@ -308,6 +356,8 @@ new_ding/
 
 
 ---
+
+
 
 ## 序列化层
 
@@ -337,7 +387,13 @@ maturin develop --features flatbuffers
 
 ---
 
+
+
 ## 质量检查与测试工具
+
+> **目录约定**：`tools/` 下按职责拆分为 `quality/`（静态分析 + 架构门禁 + 安全审计）
+> 与 `testing/`（pytest + pytest-cov）。脚本以 `$PSScriptRoot` 为基准解析项目根，
+> 因此既可从仓库根调用，也可从任意子目录调用。
 
 开发工具统一放在 `tools/` 下，脚本会自动定位项目根目录并使用 `.venv`，可从项目内任意位置调用。
 
@@ -348,6 +404,8 @@ maturin develop --features flatbuffers
 ```
 
 该入口统一运行 Ruff 全量静态规则、Pyrefly strict 类型门禁、架构与依赖检查、动态测试质量、安全审计和文档拼写检查。门禁固定 Python 3.12，要求 branch coverage 不低于 70.0%；Pyrefly 是唯一类型硬门禁。
+脚本内嵌了 `-SkipAudit` / `-SkipMutation` / `-SkipHeavy` 三个开关，
+分别在 CI 离线或本地快速反馈时使用；退出码 0 = 全部通过，1 = 至少一项失败，2 = 环境前置条件不满足。
 
 ### 测试与覆盖率
 
@@ -357,11 +415,31 @@ maturin develop --features flatbuffers
 .\tools\testing\coverage.ps1
 ```
 
-Pytest 缓存写入 `.cache/pytest/`，覆盖率数据与 HTML 报告写入 `.cache/coverage/`。这些生成物均由 Git 忽略。
+Pytest 缓存写入 `.cache/pytest/`，覆盖率数据与 HTML 报告写入 `.cache/coverage/`。
+这些生成物均由 Git 忽略。`test.ps1` 只调用 pytest；`coverage.ps1` 在此基础上追加
+`--cov-*` 选项，并显式设置 `COVERAGE_FILE`，与 `tools/quality/.coveragerc` 中的
+`fail_under = 70.0` 保持一致。
+
+### 推荐工作流
+
+```powershell
+# 1. 先用快速测试入口验证当前改动
+.\tools\testing\test.ps1 -Path tests\unit\<your_pkg> -q
+
+# 2. 验证整体覆盖率仍达门禁
+.\tools\testing\coverage.ps1
+
+# 3. 提交前跑完整质量门禁
+.\tools\quality\check.ps1
+```
 
 ---
 
+
+
 ## 开发指南
+
+
 
 ### 新增一个 Handler
 
@@ -396,6 +474,8 @@ handlers:
   - features.order.handlers.notify   # 新增
 ```
 
+
+
 ### 依赖注入
 
 Handler 声明依赖后，在 App 中注册：
@@ -416,6 +496,8 @@ deps:
     factory: app.factories.make_order_usecase
 ```
 
+
+
 ### 使用 Pillar
 
 Pillar 提供横切功能，无需修改核心代码：
@@ -426,6 +508,8 @@ app.install_pillar(guard=MyCustomGuard())
 ```
 
 ---
+
+
 
 ## 健康监控
 
@@ -439,6 +523,8 @@ app.install_pillar(guard=MyCustomGuard())
 | φ < 4     | 正常                    |
 | 4 ≤ φ < 8 | 可疑                    |
 | φ ≥ 8     | **确认死亡**（99.9999% 置信） |
+
+
 
 
 ### 配置
@@ -457,6 +543,8 @@ health_monitor:
       restart_command: "ssh user@192.168.1.101 'systemctl restart erp-service'"
 ```
 
+
+
 ### 健康检查端点
 
 
@@ -468,6 +556,8 @@ health_monitor:
 
 
 ---
+
+
 
 ## Rust 扩展 (corecore)
 
@@ -482,6 +572,8 @@ corecore 以 Rust 实现了 corepkg 中若干性能关键模块：
 | TokenBucketRateLimiter   | 令牌桶限流                      | O(1) check     |
 | CircuitBreaker           | tokio 异步状态机                | -              |
 | Envelope 序列化             | serde_json / FlatBuffers   | ~300,000 ops/s |
+
+
 
 
 ### 构建
@@ -503,6 +595,8 @@ cargo build --features flatbuffers
 maturin develop --features flatbuffers
 ```
 
+
+
 ### Fallback 保护机制
 
 即使没有 Rust 扩展，应用仍能正常运行（降级到纯 Python 实现）：
@@ -515,13 +609,15 @@ print(f"正在使用 Rust 后端: {RUST_AVAILABLE}")
 
 ---
 
+
+
 ## 常见问题
 
 **Q: 为什么用 msgspec.Struct 而不是 dataclass？**
 
 A: msgspec 比 dataclasses 快约 5-10x，且原生支持 frozen、kw_only。
 
-**Q: Handler 应该用 `await send.text()` 还是 `return [send_text(...)]`？**
+**Q: Handler 应该用** `await send.text()` **还是** `return [send_text(...)]`**？**
 
 A: 两种都支持。Intent 风格更声明式，便于审计；旧风格写起来更顺。新 handler 建议 Intent 风格。
 
@@ -545,6 +641,8 @@ A: 检查两处配置：
 A: 需要在 corecore 目录执行 `cargo build --features flatbuffers` 和 `maturin develop --features flatbuffers`，然后在 YAML 中配置 `pillars.serialization.storage_format: "flatbuffers"`。
 
 ---
+
+
 
 ## 公共 API
 
@@ -619,7 +717,11 @@ from adapters.workflows import (
 
 ---
 
+
+
 ## 部署注意事项
+
+
 
 ### 日志
 
@@ -628,10 +730,14 @@ from adapters.workflows import (
 - 生产环境挂载独立日志目录
 - 配置日志轮转（默认 10MB/文件，保留 5 个备份）
 
+
+
 ### Windows 部署
 
 - 使用 NSSM 或 Windows Service Wrapper 包装成服务
 - 注意：Windows 不支持 SIGTERM，已做兼容处理
+
+
 
 ### 健康检查
 
@@ -641,6 +747,8 @@ from adapters.workflows import (
 - 对端 `restart_command` 需确保 SSH 免密登录
 
 ---
+
+
 
 ## License
 

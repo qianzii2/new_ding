@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""事件类型 —— HandlerFailed / IntentRaised / MessageDelivered。.
+"""事件类型 -- HandlerFailed / IntentRaised / MessageDelivered..
 
 放在 runtime 层而非 app 层:
 - matching.py / HandlerGroup 需要发布 HandlerFailed
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class HandlerFailed(msgspec.Struct, frozen=True, kw_only=True):
-    """handler 抛异常时发布的事件。."""
+    """handler 抛异常时发布的事件.."""
 
     handler_name: str
     error: str
@@ -26,15 +26,15 @@ class HandlerFailed(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class IntentRaised(msgspec.Struct, frozen=True, kw_only=True):
-    """每个 Intent 派发前发布。."""
+    """每个 Intent 派发前发布.."""
 
     # 使用字符串形式 "Intent" 避免运行时循环导入
-    intent: "Intent"  # type: ignore[valid-type]
+    intent: Intent  # type: ignore[valid-type]
     trace_id: str = ""
 
 
 class MessageDelivered(msgspec.Struct, frozen=True, kw_only=True):
-    """消息实际发送后发布。."""
+    """消息实际发送后发布.."""
 
     target_kind: str
     target_name: str
@@ -51,9 +51,9 @@ class MessageDelivered(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class PeerHealthChanged(msgspec.Struct, frozen=True, kw_only=True):
-    """对端健康状态变更时发布。.
+    """对端健康状态变更时发布..
 
-    用于告警、监控等。
+    用于告警,监控等.
     """
 
     peer_name: str
@@ -64,9 +64,9 @@ class PeerHealthChanged(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class PeerDied(msgspec.Struct, frozen=True, kw_only=True):
-    """对端节点死亡时发布。.
+    """对端节点死亡时发布..
 
-    发生在执行重启命令之前。
+    发生在执行重启命令之前.
     """
 
     peer_name: str
@@ -76,7 +76,7 @@ class PeerDied(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class PeerRestarted(msgspec.Struct, frozen=True, kw_only=True):
-    """对端节点重启成功时发布。."""
+    """对端节点重启成功时发布.."""
 
     peer_name: str
     success: bool

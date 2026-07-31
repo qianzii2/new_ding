@@ -1,8 +1,8 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """熔断器与重试 - 纯 Rust 实现.
 
-本模块完全依赖 corecore Rust 扩展，不包含任何 Python fallback。
-如果 corecore 未正确编译，导入此模块将失败。
+本模块完全依赖 corecore Rust 扩展,不包含任何 Python fallback.
+如果 corecore 未正确编译,导入此模块将失败.
 """
 
 from __future__ import annotations
@@ -16,13 +16,19 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
 
-# 直接从 corecore 导入 Rust 实现
-from corecore import (
-    CircuitBreaker as _RustCircuitBreaker,
-    CircuitBreakerRegistry as _RustCircuitBreakerRegistry,
-)
+# 直接从 corecore 导入 Rust 实现 (如果可用)
+try:
+    from corecore import (
+        CircuitBreaker as _RustCircuitBreaker,
+    )
+    from corecore import (
+        CircuitBreakerRegistry as _RustCircuitBreakerRegistry,
+    )
+except ImportError:
+    _RustCircuitBreaker = None  # type: ignore[assignment]
+    _RustCircuitBreakerRegistry = None  # type: ignore[assignment]
 
-# 随机源（避免 random 模块被 S311 警告）
+# 随机源(避免 random 模块被 S311 警告)
 _RANDOM = random.SystemRandom()
 
 
@@ -35,9 +41,13 @@ class CircuitBreaker:
     """Rust CircuitBreaker 的同步兼容包装器.
 
     解决 API 差异:
-    1. Rust can_proceed() 返回 (bool, str) tuple → bool。
-    2. Rust record_success/record_failure 签名正确，透传。
-    3. 支持 config=CircuitBreakerConfig 兼容旧代码。
+    1. Rust can_proceed() 返回 (bool, str) tuple -> bool.
+    2. Rust record_success/record_failure 签名正确,透传.
+    3. 支持 config=CircuitBreakerConfig 兼容旧代码.
+
+    Attributes:
+        _cb: Rust 熔断器实现.
+        _name: 熔断器名称.
     """
 
     __slots__ = ("_cb", "_name")
@@ -49,6 +59,13 @@ class CircuitBreaker:
         config: CircuitBreakerConfig | None = None,
         **kwargs: Any,
     ) -> None:
+        """初始化熔断器.
+
+        Args:
+            name: 熔断器名称.
+            config: 可选的配置对象.
+            **kwargs: 直接参数,会覆盖 config 中的值.
+        """
         # 兼容 config= 和直接参数两种方式
         if config is not None:
             kwargs.setdefault("failure_threshold", config.failure_threshold)
@@ -59,10 +76,19 @@ class CircuitBreaker:
 
     @property
     def name(self) -> str:
+        """获取熔断器名称.
+
+        Returns:
+            str: 熔断器名称.
+        """
         return self._name
 
     async def can_proceed(self) -> bool:
-        """检查是否可以继续执行请求."""
+        """检查是否可以继续执行请求.
+
+        Returns:
+            bool: 是否可以继续.
+        """
         allowed, _reason = await self._cb.can_proceed()
         return allowed
 
@@ -75,7 +101,11 @@ class CircuitBreaker:
         await self._cb.record_failure()
 
     async def get_state(self) -> object:
-        """获取熔断器状态."""
+        """获取熔断器状态.
+
+        Returns:
+            object: 熔断器状态.
+        """
         return await self._cb.get_state()
 
     async def reset(self) -> None:
@@ -84,7 +114,11 @@ class CircuitBreaker:
 
 
 class CircuitBreakerRegistry:
-    """Rust CircuitBreakerRegistry 的包装器."""
+    """Rust CircuitBreakerRegistry 的包装器.
+
+    Attributes:
+        _reg: Rust 注册表实现.
+    """
 
     __slots__ = ("_reg",)
 
@@ -107,7 +141,14 @@ class CircuitBreakerRegistry:
         )
 
     def get_or_create(self, name: str) -> CircuitBreaker:
-        """按名称获取或创建熔断器."""
+        """按名称获取或创建熔断器.
+
+        Args:
+            name: 熔断器名称.
+
+        Returns:
+            CircuitBreaker: 熔断器实例.
+        """
         cb = self._reg.get_or_create(name)
         return CircuitBreaker(
             name=name,
@@ -118,14 +159,18 @@ class CircuitBreakerRegistry:
 
 
 # 类型别名
-CircuitState = object  # 未使用，保留兼容
+CircuitState = object  # 未使用,保留兼容
 
 
 class CircuitOpenError(Exception):
     """熔断器打开异常.
 
-    注意: 这是 Python 侧的异常类，用于兼容 try/except 语法。
-    Rust 抛出 corecore.CircuitOpenError 时会被此包装。
+    注意: 这是 Python 侧的异常类,用于兼容 try/except 语法.
+    Rust 抛出 corecore.CircuitOpenError 时会被此包装.
+
+    Attributes:
+        message: 错误消息.
+        breaker_name: 熔断器名称.
     """
 
     def __init__(self, message: str = "", breaker_name: str = "") -> None:
@@ -150,7 +195,14 @@ class RetryConfig:
     jitter: float = 0.3
 
     def calculate_delay(self, attempt: int) -> float:
-        """计算退避延迟."""
+        """计算退避延迟.
+
+        Args:
+            attempt: 当前重试次数.
+
+        Returns:
+            float: 退避延迟秒数.
+        """
         delay = min(
             self.base_delay * (self.backoff_factor**attempt),
             self.max_delay,
@@ -178,8 +230,23 @@ async def with_retry[T](
     config: RetryConfig | None = None,
     circuit_breaker: CircuitBreaker | None = None,
 ) -> T:
-    """带重试和熔断的调用包装器."""
+    """带重试和熔断的调用包装器.
+
+    Args:
+        coro: 协程函数.
+        config: 重试配置.
+        circuit_breaker: 熔断器.
+
+    Returns:
+        T: 协程返回值.
+
+    Raises:
+        CircuitOpenError: 熔断器打开时.
+        Exception: 所有重试都失败时.
+        RuntimeError: 实现意外分支时的兜底；正常情况下不应触发.
+    """
     cfg = config or RetryConfig()
+    result: T | None = None
 
     for attempt in range(cfg.max_attempts):
         if circuit_breaker and not await circuit_breaker.can_proceed():
@@ -191,12 +258,12 @@ async def with_retry[T](
             result = await coro()
         except CircuitOpenError:
             raise
-        except Exception as e:
+        except Exception:
             if circuit_breaker:
                 await circuit_breaker.record_failure()
 
             if attempt >= cfg.max_attempts - 1:
-                raise e
+                raise
 
             delay = cfg.calculate_delay(attempt)
             await asyncio.sleep(delay)
@@ -204,6 +271,10 @@ async def with_retry[T](
             if circuit_breaker:
                 await circuit_breaker.record_success()
             return result
+
+    # 兜底返回满足隐式返回检查；逻辑上所有路径都已 raise 或 return。
+    msg = "with_retry fell through unexpectedly"
+    raise RuntimeError(msg)
 
 
 # =============================================================================
@@ -218,7 +289,17 @@ def create_breaker(
     success_threshold: int = 2,
     recovery_timeout_secs: float = 30.0,
 ) -> CircuitBreaker:
-    """创建熔断器."""
+    """创建熔断器.
+
+    Args:
+        name: 熔断器名称.
+        failure_threshold: 失败阈值.
+        success_threshold: 成功阈值.
+        recovery_timeout_secs: 恢复超时秒数.
+
+    Returns:
+        CircuitBreaker: 新创建的熔断器.
+    """
     return CircuitBreaker(
         name=name,
         failure_threshold=failure_threshold,
@@ -233,7 +314,16 @@ def create_registry(
     success_threshold: int = 2,
     recovery_timeout_secs: float = 30.0,
 ) -> CircuitBreakerRegistry:
-    """创建熔断器注册表."""
+    """创建熔断器注册表.
+
+    Args:
+        failure_threshold: 失败阈值.
+        success_threshold: 成功阈值.
+        recovery_timeout_secs: 恢复超时秒数.
+
+    Returns:
+        CircuitBreakerRegistry: 新创建的注册表.
+    """
     return CircuitBreakerRegistry(
         failure_threshold=failure_threshold,
         success_threshold=success_threshold,

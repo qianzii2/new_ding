@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 )
 async def swap(
     env: Envelope,
-    send: Sender,  # ruff:ignore[unused-function-argument]
+    send: Sender,
     *,
     schedule_usecase: ScheduleUseCase,
 ) -> list[Intent]:

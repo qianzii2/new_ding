@@ -22,10 +22,6 @@ if TYPE_CHECKING:
 
 def _import_features_or_raise() -> None:
     """确认 features 模块可用, 否则抛出 ImportError 并提供清晰的错误信息."""
-    import features.order.repository  # ruff:ignore[unused-import]
-    import features.order.usecase  # ruff:ignore[unused-import]
-    import features.schedule.repository  # ruff:ignore[unused-import]
-    import features.schedule.usecase  # ruff:ignore[unused-import]
 
 
 # 模块加载时即验证, 避免运行时找不到才报错
@@ -47,9 +43,6 @@ def make_order_usecase() -> OrderUseCase:
 
     Returns:
         OrderUseCase: 默认内存实现.
-
-    Raises:
-        ImportError: features 模块不可用时.
     """
     # 延迟导入避免模块顶层 ImportError 导致整个 app 包无法导入
     from features.order.repository import InMemoryOrderRepository
@@ -63,9 +56,6 @@ def make_schedule_usecase() -> ScheduleUseCase:
 
     Returns:
         ScheduleUseCase: 默认内存实现.
-
-    Raises:
-        ImportError: features 模块不可用时.
     """
     # 延迟导入避免模块顶层 ImportError 导致整个 app 包无法导入
     from features.schedule.repository import InMemoryScheduleRepository

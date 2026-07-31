@@ -70,7 +70,7 @@ class _OrderUseCase:
             sender=sender,
         )
 
-    async def handle_issue(self) -> str:  # ruff:ignore[no-self-use]
+    async def handle_issue(self) -> str:
         """处理工单.
 
         Returns:
@@ -78,7 +78,7 @@ class _OrderUseCase:
         """
         return "已为您转接值班客服, 请稍候回复您的工单"
 
-    async def handle_submit(  # ruff:ignore[no-self-use]
+    async def handle_submit(
         self,
         order_id: str,
         product: str,
@@ -94,7 +94,7 @@ class _OrderUseCase:
         Returns:
             list[Intent]: Intent 列表.
         """
-        from corepkg.contracts.intent import send_text  # ruff:ignore[import-outside-top-level]
+        from corepkg.contracts.intent import send_text
 
         return [send_text(f"订单 {order_id} 提交成功: {product} x{qty}")]
 

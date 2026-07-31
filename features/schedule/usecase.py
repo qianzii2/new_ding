@@ -63,8 +63,8 @@ class _ScheduleUseCase:
             str: 广播消息.
         """
         schedule = await self._repo.get_today()
-        staff = "、".join(schedule.oncall_staff)
-        return f"【紧急】{description}\n值班: {staff}"
+        staff = ",".join(schedule.oncall_staff)
+        return f"[紧急]{description}\n值班: {staff}"
 
 
 ScheduleUseCase = _ScheduleUseCase

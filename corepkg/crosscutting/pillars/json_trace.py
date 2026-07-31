@@ -13,14 +13,11 @@ import datetime
 import logging
 import pathlib
 from logging.handlers import RotatingFileHandler
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 
 import msgspec
 
 from corepkg.runtime.trace import current_trace_id
-
-if TYPE_CHECKING:
-    pass
 
 
 class _JsonFormatter(logging.Formatter):
@@ -40,12 +37,13 @@ class _JsonFormatter(logging.Formatter):
     """
 
     def __init__(self) -> None:
+        """初始化格式化器."""
         super().__init__()
 
     @override
     def format(self, record: logging.LogRecord) -> str:
         entry: dict[str, Any] = {
-            "ts": datetime.datetime.utcfromtimestamp(record.created).strftime(
+            "ts": datetime.datetime.fromtimestamp(record.created, tz=datetime.UTC).strftime(
                 "%Y-%m-%dT%H:%M:%S.%f"
             )[:-3]
             + "Z",
@@ -100,14 +98,22 @@ class _JsonFileHandler(RotatingFileHandler):
     def __init__(
         self,
         filename: str,
-        maxBytes: int = 10 * 1024 * 1024,
-        backupCount: int = 5,
+        max_bytes: int = 10 * 1024 * 1024,
+        backup_count: int = 5,
         encoding: str = "utf-8",
     ) -> None:
+        """初始化 JSON 文件处理器.
+
+        Args:
+            filename: 日志文件路径.
+            max_bytes: 单个文件最大字节数.
+            backup_count: 保留的备份文件数.
+            encoding: 编码格式.
+        """
         super().__init__(
             filename,
-            maxBytes=maxBytes,
-            backupCount=backupCount,
+            maxBytes=max_bytes,
+            backupCount=backup_count,
             encoding=encoding,
         )
         self.setFormatter(_JsonFormatter())
@@ -171,7 +177,7 @@ class _StructuredLoggerAdapter(logging.LoggerAdapter):
         return msg, kwargs
 
 
-def get_structured_logger(name: str, **context: Any) -> logging.LoggerAdapter:
+def get_structured_logger(name: str, **context: Any) -> _StructuredLoggerAdapter:  # type: ignore[return-value]
     """获取结构化日志记录器.
 
     Args:
@@ -182,8 +188,7 @@ def get_structured_logger(name: str, **context: Any) -> logging.LoggerAdapter:
         结构化日志适配器.
     """
     base = logging.getLogger(name)
-    adapter = _StructuredLoggerAdapter(base, {"context": context})
-    return adapter
+    return _StructuredLoggerAdapter(base, {"context": context})
 
 
 # =============================================================================
@@ -215,8 +220,8 @@ def setup_json_logging(
 
     handler = _JsonFileHandler(
         str(log_path / filename),
-        maxBytes=max_bytes,
-        backupCount=backup_count,
+        max_bytes=max_bytes,
+        backup_count=backup_count,
     )
     handler.setLevel(getattr(logging, level.upper(), logging.DEBUG))
 
@@ -224,11 +229,7 @@ def setup_json_logging(
 
 
 __all__ = [
-    "JsonFileHandler",
-    "JsonConsoleHandler",
-    "with_context",
     "get_structured_logger",
     "setup_json_logging",
-    "_JsonFileHandler as JsonFileHandler",
-    "_JsonConsoleHandler as JsonConsoleHandler",
+    "with_context",
 ]

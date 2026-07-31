@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import warnings
 from typing import TYPE_CHECKING, Any
 
 import msgspec
@@ -37,21 +38,23 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 # 模块级默认上限, 作为最后的回退值.
-# 已废弃：推荐通过 App(hop_limit=N) 或 AppConfig.yaml 配置覆盖.
+# 已废弃:推荐通过 App(hop_limit=N) 或 AppConfig.yaml 配置覆盖.
 # 访问 HOP_LIMIT (不是 _HOP_LIMIT_DEFAULT) 时会发出 DeprecationWarning.
 
 _DEPRECATION_WARNED = False
 
-# 内部默认值，供模块内部使用，不触发警告
+# 内部默认值,供模块内部使用,不触发警告
 _HOP_LIMIT_DEFAULT = 5
 
 
 def _get_hop_limit() -> int:
-    """获取 HOP_LIMIT 值, 触发一次性警告."""
+    """获取 HOP_LIMIT 值, 触发一次性警告.
+
+    Returns:
+        int: HOP_LIMIT 默认值.
+    """
     global _DEPRECATION_WARNED
     if not _DEPRECATION_WARNED:
-        import warnings
-
         warnings.warn(
             "HOP_LIMIT 已废弃, 请使用 App(hop_limit=...) 或 YAML 配置.",
             DeprecationWarning,
@@ -64,7 +67,12 @@ def _get_hop_limit() -> int:
 def __getattr__(name: str) -> Any:
     if name == "HOP_LIMIT":
         return _get_hop_limit()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
+
+
+# 模块级别名,惰性加载
+HOP_LIMIT = _get_hop_limit()
 
 
 class _HandlerGroup:
@@ -100,6 +108,9 @@ class _HandlerGroup:
         ``None`` 表示"已发送/丢弃", 但实际上没发出 — 调用方需要意识到
         这种悄默丢弃是早期 ``HandlerGroup`` 行为, 默认 ``App`` 部署中
         不会出现.
+
+        Returns:
+            Any: 事件发送结果或 None.
         """
         if self._dispatch_evt is not None:
             return self._dispatch_evt(event)
@@ -130,7 +141,11 @@ class _HandlerGroup:
         bisect.insort(self._specs, spec, key=lambda s: s.priority)
 
     def specs(self) -> tuple[HandlerSpec, ...]:
-        """返回已注册 handler 规范的只读快照。"""
+        """返回已注册 handler 规范的只读快照.
+
+        Returns:
+            tuple[HandlerSpec, ...]: 规范只读快照.
+        """
         return tuple(self._specs)
 
     def add_specs(self, objs: Sequence[Any]) -> None:

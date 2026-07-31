@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """调度系统爬虫 — 10.238.1.245 运营平台数据抓取.
 
-使用 @CrawlerRegistry.register 注册到爬虫中心。
+使用 @CrawlerRegistry.register 注册到爬虫中心.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import json
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, override
 
 import polars as pl
 import requests
@@ -26,6 +26,7 @@ QUEUE_API = f"{BASE_URL}/yy/cmos-sdp/callInSkill/getSkillGroup"
 LOGIN_SKILL_API = f"{BASE_URL}/yy/cmos-sdp/agentOpera/getLoginSkillIds"
 TOUCH_API = f"{BASE_URL}/yy/cmos-sdp/reportForm/getDailyTouch"
 TOUCH_RECORD_API = f"{BASE_URL}/yy/cmos-sdp/reportForm/getTouchRecord"
+_DEFAULT_CONCURRENCY = 8
 
 
 @dataclass
@@ -91,6 +92,14 @@ def _build_headers(session: DispatchSession) -> dict[str, str]:
 
 
 def _form_encode(data: dict[str, Any]) -> str:
+    """Encode a dictionary into URL form format.
+
+    Args:
+        data: Dictionary to encode.
+
+    Returns:
+        URL-encoded string in key=value&key=value format.
+    """
     return "&".join(f"{k}={v}" for k, v in data.items())
 
 
@@ -98,6 +107,15 @@ def fetch_queue_status(
     session: DispatchSession,
     skill_group_ids: list[str],
 ) -> pl.DataFrame:
+    """Fetch the current queue status for skill groups.
+
+    Args:
+        session: Dispatch session with authentication.
+        skill_group_ids: List of skill group IDs to query.
+
+    Returns:
+        Polars DataFrame with queue metrics (group_name, queue_size, etc.).
+    """
     form = {
         "jsessionId": session.permission_sec_cert_session,
         "agentId": session.agent_code,
@@ -143,6 +161,21 @@ def fetch_daily_touch(
     end_time: datetime | None = None,
     rows: int = 200,
 ) -> pl.DataFrame:
+    """Fetch daily touch records for the specified time range.
+
+    If start_time or end_time is not provided, defaults to:
+    - start_time: yesterday 22:00
+    - end_time: today 08:00
+
+    Args:
+        session: Dispatch session with authentication.
+        start_time: Start of the time range (default: yesterday 22:00).
+        end_time: End of the time range (default: today 08:00).
+        rows: Maximum number of records to return (default: 200).
+
+    Returns:
+        Polars DataFrame with daily touch records.
+    """
     if start_time is None:
         yesterday = datetime.now() - timedelta(days=1)
         start_time = yesterday.replace(hour=22, minute=0, second=0, microsecond=0)
@@ -150,7 +183,7 @@ def fetch_daily_touch(
     if end_time is None:
         today = datetime.now()
         end_time = today.replace(hour=8, minute=0, second=0, microsecond=0)
-        if today.hour < 8:
+        if today.hour < _DEFAULT_CONCURRENCY:
             end_time = (today - timedelta(days=1)).replace(hour=8)
 
     params = {
@@ -183,9 +216,24 @@ def fetch_touch_records(
     end_time: datetime | None = None,
     org_id_map: dict[str, str] | None = None,
     pattern: str = "",
+    *,
     page: int = 1,
     rows: int = 200,
 ) -> pl.DataFrame:
+    """Fetch detailed touch records with pagination.
+
+    Args:
+        session: Dispatch session with authentication.
+        start_time: Start of the time range.
+        end_time: End of the time range.
+        org_id_map: Optional mapping of organization IDs.
+        pattern: Optional search pattern.
+        page: Page number for pagination (default: 1).
+        rows: Number of rows per page (default: 200).
+
+    Returns:
+        Polars DataFrame with touch record details.
+    """
     form: dict[str, Any] = {
         "page": page,
         "rows": rows,
@@ -217,6 +265,14 @@ def fetch_touch_records(
 
 
 def fetch_login_skill_ids(session: DispatchSession) -> list[str]:
+    """Fetch the list of login skill IDs for the current agent.
+
+    Args:
+        session: Dispatch session with authentication.
+
+    Returns:
+        List of skill IDs as strings.
+    """
     form = {
         "agentId": session.agent_code,
         "guid": session.guid,
@@ -259,27 +315,67 @@ class DispatchCrawler(BaseCrawler):
         identities: list[IdentityConfig] | None = None,
         **kwargs: Any,
     ) -> None:
+        """Initialize the DispatchCrawler.
+
+        Args:
+            identities: Optional list of identity configurations.
+            **kwargs: Additional keyword arguments passed to base class.
+        """
         super().__init__(identities=identities, **kwargs)
         self._sessions: dict[str, DispatchSession] = {}
 
+    @override
     async def ensure_session(self, identity: str | None = None) -> DispatchSession:
+        """Ensure a valid dispatch session is established.
+
+        Args:
+            identity: Optional identity identifier.
+
+        Returns:
+            DispatchSession with valid authentication tokens.
+
+        Raises:
+            RuntimeError: If session extraction fails or user is not logged in.
+        """
         inst = await super().ensure_session(identity)
         session = _extract_session(inst.page)
         if session is None:
             ident = identity or next(iter(self.identities))
-            raise RuntimeError(f"无法从 {ident} 提取会话信息，请确认已成功登录")
+            msg = f"无法从 {ident} 提取会话信息,请确认已成功登录"
+            raise RuntimeError(msg)
         self._sessions[identity or ""] = session
         return session
 
     def get_session(self, identity: str | None = None) -> DispatchSession | None:
+        """Get the cached session for the given identity.
+
+        Args:
+            identity: Optional identity identifier.
+
+        Returns:
+            DispatchSession if found, None otherwise.
+        """
         return self._sessions.get(identity or "")
 
     def fetch_queue_status(
         self, skill_group_ids: list[str], identity: str | None = None
     ) -> pl.DataFrame:
+        """Fetch current queue status for skill groups.
+
+        Args:
+            skill_group_ids: List of skill group IDs to query.
+            identity: Optional identity identifier.
+
+        Returns:
+            Polars DataFrame with queue metrics.
+
+        Raises:
+            RuntimeError: If ensure_session() has not been called first.
+        """
         session = self._sessions.get(identity or "")
         if session is None:
-            raise RuntimeError("请先调用 ensure_session()")
+            msg = "请先调用 ensure_session()"
+            raise RuntimeError(msg)
         return fetch_queue_status(session, skill_group_ids)
 
     def fetch_daily_touch(
@@ -289,9 +385,24 @@ class DispatchCrawler(BaseCrawler):
         rows: int = 200,
         identity: str | None = None,
     ) -> pl.DataFrame:
+        """Fetch daily touch records.
+
+        Args:
+            start_time: Start of the time range.
+            end_time: End of the time range.
+            rows: Maximum number of records to return (default: 200).
+            identity: Optional identity identifier.
+
+        Returns:
+            Polars DataFrame with daily touch records.
+
+        Raises:
+            RuntimeError: If ensure_session() has not been called first.
+        """
         session = self._sessions.get(identity or "")
         if session is None:
-            raise RuntimeError("请先调用 ensure_session()")
+            msg = "请先调用 ensure_session()"
+            raise RuntimeError(msg)
         return fetch_daily_touch(session, start_time, end_time, rows)
 
     def fetch_touch_records(
@@ -300,19 +411,52 @@ class DispatchCrawler(BaseCrawler):
         end_time: datetime | None = None,
         org_id_map: dict[str, str] | None = None,
         pattern: str = "",
+        *,
         page: int = 1,
         rows: int = 200,
         identity: str | None = None,
     ) -> pl.DataFrame:
+        """Fetch detailed touch records with pagination.
+
+        Args:
+            start_time: Start of the time range.
+            end_time: End of the time range.
+            org_id_map: Optional mapping of organization IDs.
+            pattern: Optional search pattern.
+            page: Page number for pagination (default: 1).
+            rows: Number of rows per page (default: 200).
+            identity: Optional identity identifier.
+
+        Returns:
+            Polars DataFrame with touch record details.
+
+        Raises:
+            RuntimeError: If ensure_session() has not been called first.
+        """
         session = self._sessions.get(identity or "")
         if session is None:
-            raise RuntimeError("请先调用 ensure_session()")
-        return fetch_touch_records(session, start_time, end_time, org_id_map, pattern, page, rows)
+            msg = "请先调用 ensure_session()"
+            raise RuntimeError(msg)
+        return fetch_touch_records(
+            session, start_time, end_time, org_id_map, pattern, page=page, rows=rows
+        )
 
     def fetch_login_skill_ids(self, identity: str | None = None) -> list[str]:
+        """Fetch login skill IDs for the current agent.
+
+        Args:
+            identity: Optional identity identifier.
+
+        Returns:
+            List of skill IDs as strings.
+
+        Raises:
+            RuntimeError: If ensure_session() has not been called first.
+        """
         session = self._sessions.get(identity or "")
         if session is None:
-            raise RuntimeError("请先调用 ensure_session()")
+            msg = "请先调用 ensure_session()"
+            raise RuntimeError(msg)
         return fetch_login_skill_ids(session)
 
 

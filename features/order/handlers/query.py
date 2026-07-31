@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 )
 async def order_query(
     env: Envelope,
-    send: Sender,  # ruff:ignore[unused-function-argument]
+    send: Sender,
     *,
     order_usecase: OrderUseCase,
 ) -> list[Intent]:

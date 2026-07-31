@@ -103,7 +103,7 @@ class _TestMaybeAwait:
     @staticmethod
     @pytest.mark.asyncio
     async def test_await_awaitable() -> None:
-        async def coro() -> int:
+        def coro() -> int:
             return 42
 
         result = await _maybe_await(coro())
@@ -163,7 +163,7 @@ class _TestGroupIntents:
         intent = send_text("hello")
         result = _group_intents([intent], default_targets=[default])
         expect_len(result, 1, "one group created")
-        expect_equal(list(result.keys())[0][1], ("bot", "default_bot"), "uses default target")
+        expect_equal(next(iter(result.keys()))[1], ("bot", "default_bot"), "uses default target")
 
 
 class _TestSenderBasics:

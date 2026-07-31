@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import random
 import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +29,8 @@ from corepkg.runtime.ids import new_trace_id
 from corepkg.runtime.logging import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from corepkg.contracts.envelope import Envelope
 
 logger = get_logger(__name__)
@@ -123,6 +124,7 @@ class _TraceStore:
         self,
         root: str = "logs/traces",
         today: Callable[[], str] | None = None,
+        *,
         sample_rate: float = 1.0,
         always_keep_errors: bool = True,
         rng: random.Random | None = None,
@@ -158,7 +160,7 @@ class _TraceStore:
         return self._sample_rate
 
     @property
-    def sampling_stats(self) -> dict[str, int]:
+    def sampling_stats(self) -> dict[str, float | int]:
         """采样统计信息."""
         total = self._sampled_count + self._dropped_count
         return {
@@ -207,7 +209,8 @@ class _TraceStore:
             total = self._sampled_count + self._dropped_count
             actual_rate = self._sampled_count / total if total > 0 else 0.0
             logger.debug(
-                "trace sampling stats | total=%d | sampled=%d | dropped=%d | errors=%d | actual_rate=%.2f",
+                "trace sampling stats "
+                "| total=%d | sampled=%d | dropped=%d | errors=%d | actual_rate=%.2f",
                 total,
                 self._sampled_count,
                 self._dropped_count,

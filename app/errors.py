@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from pydantic import ValidationError
@@ -51,9 +51,9 @@ class ConfigLoadError(ValueError):
             err: ValidationError 或 ValueError.
         """
         lines = [f"配置加载失败: {path}"]
-        errors_attr = getattr(err, "errors", None)
-        if callable(errors_attr):
-            field_errors = list(errors_attr())
+        errors_method = getattr(err, "errors", None)
+        if callable(errors_method):
+            field_errors: list[dict[str, Any]] = list(errors_method())  # type: ignore[operator]
             for e in field_errors:
                 loc = ".".join(str(p) for p in e.get("loc", ()))
                 lines.append(f"  {loc}: {e.get('msg')} ({e.get('type')})")

@@ -2,9 +2,9 @@
 """SnapshotStore — DuckDB 快照层.
 
 设计原则:
-- 爬虫层只负责抓取，不做业务逻辑
+- 爬虫层只负责抓取,不做业务逻辑
 - 每个快照附带: source(来源)/identity(身份)/fetched_at(抓取时间)
-- 业务层只读快照，不直接访问爬虫
+- 业务层只读快照,不直接访问爬虫
 """
 
 from __future__ import annotations
@@ -13,12 +13,14 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 import duckdb
 
 if TYPE_CHECKING:
     import polars as pl
+
+import polars as pl
 
 
 @dataclass
@@ -37,10 +39,15 @@ class SnapshotMeta:
 class SnapshotStore:
     """DuckDB 快照存储.
 
-    每个表一个 parquet 文件，快照时间戳作为版本标记。
+    每个表一个 parquet 文件,快照时间戳作为版本标记.
     """
 
     def __init__(self, db_path: str = "./data/snapshots.db") -> None:
+        """Initialize SnapshotStore.
+
+        Args:
+            db_path: Path to DuckDB database file.
+        """
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._con: duckdb.DuckDBPyConnection | None = None
@@ -56,6 +63,7 @@ class SnapshotStore:
         table_name: str,
         source: str,
         identity: str,
+        *,
         date_from: str | None = None,
         date_to: str | None = None,
         extra: dict[str, Any] | None = None,
@@ -74,8 +82,6 @@ class SnapshotStore:
         Returns:
             SnapshotMeta: 本次快照元数据.
         """
-        import polars as pl
-
         meta = SnapshotMeta(
             source=source,
             table_name=table_name,
@@ -90,7 +96,7 @@ class SnapshotStore:
 
         snapshot_name = f"{table_name}_{meta.fetched_at.replace(':', '-').replace('.', '_')}"
 
-        df_with_meta = df.with_columns(
+        df.with_columns(
             _snapshot_at=pl.lit(meta.fetched_at),
             _source=pl.lit(meta.source),
             _identity=pl.lit(meta.identity),
@@ -116,8 +122,8 @@ class SnapshotStore:
 
         Args:
             table_name: 表名.
-            source: 可选，限定来源.
-            limit: 可选，限制返回行数.
+            source: 可选,限定来源.
+            limit: 可选,限制返回行数.
 
         Returns:
             (DataFrame, SnapshotMeta) 或 (None, None).
@@ -170,7 +176,7 @@ class SnapshotStore:
             table_name: 表名.
             start_iso: 起始 ISO 时间.
             end_iso: 截止 ISO 时间.
-            source: 可选，限定来源.
+            source: 可选,限定来源.
 
         Returns:
             [(DataFrame, SnapshotMeta), ...].
@@ -209,7 +215,11 @@ class SnapshotStore:
         return result
 
     def list_tables(self) -> list[str]:
-        """列出所有已快照的表名(去重)."""
+        """List all snapped table names (deduplicated).
+
+        Returns:
+            list[str]: List of unique table names.
+        """
         con = self._ensure_con()
         rows = con.execute(
             """
@@ -221,7 +231,14 @@ class SnapshotStore:
         return [r[0] for r in rows]
 
     def list_snapshots(self, table_name: str) -> list[SnapshotMeta]:
-        """列出某表所有快照(最新在前)."""
+        """List all snapshots for a table (newest first).
+
+        Args:
+            table_name: Table name.
+
+        Returns:
+            list[SnapshotMeta]: List of snapshot metadata.
+        """
         con = self._ensure_con()
         pattern = f"{table_name}_%"
         rows = con.execute(
@@ -235,14 +252,21 @@ class SnapshotStore:
         return [SnapshotMeta(**json.loads(r[0])) for r in rows]
 
     def close(self) -> None:
+        """Close the DuckDB connection."""
         if self._con:
             self._con.close()
             self._con = None
 
-    def __enter__(self) -> SnapshotStore:
+    def __enter__(self) -> Self:
+        """Enter context manager.
+
+        Returns:
+            Self: The SnapshotStore instance.
+        """
         return self
 
     def __exit__(self, *_: object) -> None:
+        """Exit context manager."""
         self.close()
 
 

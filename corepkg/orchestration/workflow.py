@@ -1,9 +1,9 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """@workflow 装饰器.
 
-业务侧写一个类,标注 steps:Saga 编排所需的若干 Step 对象(顺序由 __post_init__ 决定)。
+业务侧写一个类,标注 steps:Saga 编排所需的若干 Step 对象(顺序由 __post_init__ 决定).
 装饰器把类变成 Workflow 对象,提供 run(env) -> list[Intent] 入口,
-并可选地把 steps 注册到 TopicRegistry.instance()(与 topic_router 复用同一张表)。
+并可选地把 steps 注册到 TopicRegistry.instance()(与 topic_router 复用同一张表).
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ class Workflow:
         Returns:
             list[Intent]: Intent 列表.
         """
-        from .saga import Saga  # ruff:ignore[import-outside-top-level]
+        from .saga import Saga
 
         saga = Saga(workflow=self, runner=saga_runner)
         return await saga.run(env)
@@ -56,7 +56,7 @@ class Workflow:
         """让 Workflow 满足 TopicRegistry.subscribe 所需的 Callable[..., Any].
 
         调用入口是 ``TopicRouterPillar.resolve`` 返回的订阅者列表,消费者
-        会以 ``handler(env, ...)`` 形式触发,因此这里需要暴露 __call__。
+        会以 ``handler(env, ...)`` 形式触发,因此这里需要暴露 __call__.
 
         Args:
             env: Envelope.
@@ -71,7 +71,7 @@ class Workflow:
         """把 step.topic 非空者注册到 TopicRegistry.
 
         这样 topic_router 在收到匹配 topic 的 envelope 时,会把这个 Workflow
-        视为候选 handler(由 HandlerGroup 走 WorkflowPillar 分支)。
+        视为候选 handler(由 HandlerGroup 走 WorkflowPillar 分支).
 
         Args:
             registry: 可选, TopicRegistry 实例; 默认使用全局单例.
@@ -98,7 +98,7 @@ def workflow(
             step_confirm = Step(name="confirm", topic=..., run=..., compensate=...)
             step_send = Step(...)
 
-    装饰器自动采集类属性中 Step 类型的字段(以声明顺序)并组装为 Workflow。
+    装饰器自动采集类属性中 Step 类型的字段(以声明顺序)并组装为 Workflow.
 
     Args:
         name: 可选的工作流名称,默认使用类名.

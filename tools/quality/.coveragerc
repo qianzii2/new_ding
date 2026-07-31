@@ -1,25 +1,42 @@
+# Coverage.py 覆盖率配置。
+# 质量检查脚本会显式传入本文件，并将报告输出到 .cache/coverage；
+# 这里集中定义“测什么、排除什么、报告如何判定失败”。
+
 [run]
+# 同时统计语句覆盖率和分支覆盖率，避免只执行到一条分支就被误判为完整覆盖。
 branch = True
+# 覆盖率数据库的保存位置；放在 .cache 下可以避免把运行产物混入项目根目录。
 data_file = .cache/coverage/.coverage
+# 需要测量的源码包或模块。测试目录不应作为被测源代码计入覆盖率。
 source =
     corepkg
     adapters
     app
     features
     main
+# 明确排除测试代码和历史测试代码；这些路径即使被执行也不参与覆盖率统计。
 omit =
     tests/*
     tests_old/*
 
 [report]
+# 覆盖率低于 70% 时让 coverage.py 返回失败状态；check.ps1 也会传入同样的门槛。
 fail_under = 70.0
+# 在终端中列出没有被覆盖的源码行，便于定位需要补测试的区域。
 show_missing = True
+# 不展开已经达到 100% 覆盖率的文件，让质量门禁输出聚焦于未覆盖代码。
 skip_covered = True
+# 百分比保留一位小数，保证终端、CI 日志和 HTML 报告中的显示精度一致。
 precision = 1
+# 在默认排除规则之外追加项目统一认可的“通常无需运行”的代码模式。
+# - TYPE_CHECKING 分支只在静态类型检查时使用，运行时不会进入。
+# - __main__ 入口通常由直接启动脚本的场景覆盖，而不是单元测试覆盖。
+# - NotImplementedError 表示抽象或刻意保留的未实现路径。
 exclude_also =
     if TYPE_CHECKING:
     if __name__ == .__main__.:
     raise NotImplementedError
 
 [html]
+# HTML 覆盖率报告目录；目录位于缓存区，避免生成大量未跟踪文件污染源码树。
 directory = .cache/coverage/html

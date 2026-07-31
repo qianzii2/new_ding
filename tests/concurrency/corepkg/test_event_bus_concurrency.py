@@ -112,7 +112,8 @@ class TestConcurrentSubscribe:
         bus = EventBus()
 
         async def subscribe_many(n: int) -> None:
-            for i in range(n):
+            await asyncio.sleep(0)
+            for _i in range(n):
                 bus.subscribe(HandlerFailed, _CountingHandler())
 
         await asyncio.gather(*(subscribe_many(10) for _ in range(5)))

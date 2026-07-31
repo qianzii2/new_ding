@@ -323,7 +323,7 @@ class _TestLoadAppIntegration:
             path = f.name
 
         try:
-            app = load_app_from_yaml(path)
+            load_app_from_yaml(path)
             # Health monitor 应该在 app 内部正确配置
         finally:
             Path(path).unlink()

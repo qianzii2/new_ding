@@ -352,7 +352,7 @@ class _TestTopicRouterPillarProtocol:
     @staticmethod
     def test_topic_router_resolves_none_topic() -> None:
         router = _FakeTopicRouter(allowed_handlers=["default_handler"])
-        result = router.resolve(None)
+        router.resolve(None)
         expect_equal(len(router._resolves), 1, "记录了一次 resolve")
         expect_none(router._resolves[0], "resolve 传入 None topic")
 

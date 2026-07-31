@@ -12,11 +12,16 @@ class MemoryCache(Cache):
     """基于 dict 的内存缓存实现."""
 
     def __init__(self) -> None:
+        """Initialize MemoryCache."""
         self._cache: dict[str, object] = {}
 
     @override
     async def get(self, key: str) -> Any | None:
-        """获取缓存值."""
+        """Get cached value.
+
+        Returns:
+            Cached value or None if not found.
+        """
         return self._cache.get(key)
 
     @override

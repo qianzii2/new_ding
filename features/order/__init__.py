@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""features.order - 订单能力聚合。.
+"""features.order - 订单能力聚合..
 
 子模块:
 - model.py        Order + OrderStatus + OrderRepository Protocol

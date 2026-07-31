@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""钉钉 Bot - SDK 边界。.
+"""钉钉 Bot - SDK 边界..
 
-BotInstance 实现 core.ports.MessageChannel Protocol。
+BotInstance 实现 core.ports.MessageChannel Protocol.
 """
 
 from __future__ import annotations
@@ -43,14 +43,14 @@ def _file_kind(path: str) -> str:
 
 
 class _BotInstance:
-    """钉钉 Bot:OAuth2 + Robot + Webhook 通道。.
+    """钉钉 Bot:OAuth2 + Robot + Webhook 通道..
 
-    通过 platform.runtime.peer re-export,保持向后兼容。
+    通过 platform.runtime.peer re-export,保持向后兼容.
     """
 
-    # 测试夹具使用的占位密钥,允许一些通常为 sensitive 的字段出现在测试里。
-    # Ruff S105 提示这是"硬编码密码",但它是测试 fixture 的常量值,不是真实凭据。
-    _TEST_APP_SECRET = "test-only-app-secret"  # ruff:ignore[hardcoded-password-string]  # pragma: allowlist secret
+    # 测试夹具使用的占位密钥,允许一些通常为 sensitive 的字段出现在测试里.
+    # Ruff S105 提示这是"硬编码密码",但它是测试 fixture 的常量值,不是真实凭据.
+    _TEST_APP_SECRET = "test-only-app-secret"  # pragma: allowlist secret
 
     name: str = ""
 
@@ -90,7 +90,7 @@ class _BotInstance:
         self._token = DingtalkToken(app_key=app_key, app_secret=app_secret)
         self._session = requests.Session()
         # 访问 _sdk_config 是必要的,因为 SDK 需要此配置对象
-        self._robot_client = RobotClient(self._token._sdk_config)  # ruff:ignore[private-member-access]
+        self._robot_client = RobotClient(self._token._sdk_config)
 
     def _resolve_window(self, window: str | None) -> str:
         chosen = window if window is not None else self._default_window
@@ -103,10 +103,10 @@ class _BotInstance:
         return chosen
 
     async def stop(self) -> None:
-        """关闭底层 HTTP Session。.
+        """关闭底层 HTTP Session..
 
         PR-18:_session = requests.Session() 在 __init__ 创建,若 App.stop 不显式关闭,
-        进程退出前会一直挂着,造成资源泄漏 + 连接不释放。
+        进程退出前会一直挂着,造成资源泄漏 + 连接不释放.
         """
         try:
             self._session.close()
@@ -144,7 +144,7 @@ class _BotInstance:
         self,
         content: str,
         at: list[str] | None,
-        is_at_all: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+        is_at_all: bool,
         window: str | None,
     ) -> bool:
         """同步发送文本消息.
@@ -181,7 +181,7 @@ class _BotInstance:
         try:
             resp = self._session.post(webhook, json=body, timeout=10)
             resp.raise_for_status()
-        except Exception as exc:  # ruff:ignore[blind-except] - webhook 边界:吞掉任意异常转布尔
+        except Exception as exc:
             logger.warning(
                 "[%s] webhook 发送失败 | bot=%s window=%s | %s: %s",
                 req_id,

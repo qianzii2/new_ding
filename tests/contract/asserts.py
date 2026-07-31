@@ -184,10 +184,10 @@ def expect_raises(exc_type: type[BaseException], label: str = "") -> Any:
     """
 
     class _Ctx:
-        def __enter__(self_inner) -> _Ctx:  # ruff:ignore[invalid-first-argument-name-for-method]
+        def __enter__(self_inner) -> _Ctx:
             return self_inner
 
-        def __exit__(self_inner, exc_type_seen, exc, tb) -> bool:  # ruff:ignore[invalid-first-argument-name-for-method]
+        def __exit__(self_inner, exc_type_seen, exc, tb) -> bool:
             if exc_type_seen is None:
                 _fail(label or f"期望抛出 {exc_type.__name__},实际未抛")
             if not issubclass(exc_type_seen, exc_type):

@@ -6,35 +6,22 @@ Corecore 性能基准测试
 
 from __future__ import annotations
 
-import time
 import gc
+import time
 
-import pytest
+from corecore import (
+    Envelope,
+    IdempotencyStore,
+    RuleEngine,
+    SlidingWindowRateLimiter,
+)
 
 
 def _require_corecore():
     """强制导入 corecore 模块"""
-    from corecore import (
-        RuleEngine,
-        IdempotencyStore,
-        SlidingWindowRateLimiter,
-        CircuitBreaker,
-        Envelope,
-        MatchResult,
-    )
 
 
 _require_corecore()
-from corecore import (
-    RuleEngine,
-    IdempotencyStore,
-    SlidingWindowRateLimiter,
-    CircuitBreaker,
-    Envelope,
-    create_rule_engine,
-    create_idempotency_store,
-    create_rate_limiter,
-)
 
 
 def benchmark(name: str, iterations: int, func, *args, **kwargs):
@@ -55,10 +42,9 @@ def benchmark(name: str, iterations: int, func, *args, **kwargs):
 
     print(f"\n{name}:")
     print(f"  迭代次数: {iterations}")
-    print(f"  平均: {avg_ns/1000:.2f} µs ({avg_ns/1_000_000:.2f} ms)")
-    print(f"  最小: {min_ns/1000:.2f} µs ({min_ns/1_000_000:.2f} ms)")
-    print(f"  最大: {max_ns/1000:.2f} µs ({max_ns/1_000_000:.2f} ms)")
-
+    print(f"  平均: {avg_ns / 1000:.2f} μs ({avg_ns / 1_000_000:.2f} ms)")
+    print(f"  最小: {min_ns / 1000:.2f} μs ({min_ns / 1_000_000:.2f} ms)")
+    print(f"  最大: {max_ns / 1000:.2f} μs ({max_ns / 1_000_000:.2f} ms)")
     return avg_ns
 
 
@@ -83,8 +69,7 @@ class TestRuleEngineBenchmark:
             for _ in range(1000):
                 engine.match_batch(texts, types)
 
-        avg = benchmark("RuleEngine.match_batch (1000次x4条)", 5, run_match)
-        return avg
+        return benchmark("RuleEngine.match_batch (1000次x4条)", 5, run_match)
 
     def test_cache_hit_performance(self):
         """测试缓存命中性能"""
@@ -101,8 +86,7 @@ class TestRuleEngineBenchmark:
             for _ in range(10000):
                 engine.match_batch(texts, types)
 
-        avg = benchmark("RuleEngine.match_batch (缓存命中, 10000次x100条)", 3, run_cached)
-        return avg
+        return benchmark("RuleEngine.match_batch (缓存命中, 10000次x100条)", 3, run_cached)
 
 
 class TestIdempotencyBenchmark:
@@ -117,8 +101,7 @@ class TestIdempotencyBenchmark:
                 key = f"bench_key_{i % 10000}"
                 store.claim(key)
 
-        avg = benchmark("IdempotencyStore.claim (10000次)", 5, run_claim)
-        return avg
+        return benchmark("IdempotencyStore.claim (10000次)", 5, run_claim)
 
     def test_claim_batch(self):
         """测试批量 claim 性能"""
@@ -129,8 +112,7 @@ class TestIdempotencyBenchmark:
             for _ in range(100):
                 store.claim_batch(keys)
 
-        avg = benchmark("IdempotencyStore.claim_batch (1000键x100次)", 5, run_claim_batch)
-        return avg
+        return benchmark("IdempotencyStore.claim_batch (1000键x100次)", 5, run_claim_batch)
 
     def test_complete_batch(self):
         """测试批量 complete 性能"""
@@ -144,8 +126,7 @@ class TestIdempotencyBenchmark:
             for _ in range(100):
                 store.complete_batch(pairs)
 
-        avg = benchmark("IdempotencyStore.complete_batch (1000键x100次)", 5, run_complete_batch)
-        return avg
+        return benchmark("IdempotencyStore.complete_batch (1000键x100次)", 5, run_complete_batch)
 
 
 class TestRateLimiterBenchmark:
@@ -160,8 +141,7 @@ class TestRateLimiterBenchmark:
                 kind, name = "dingtalk", f"user{i % 100}"
                 limiter.check(kind, name)
 
-        avg = benchmark("SlidingWindowRateLimiter.check (10000次)", 5, run_check)
-        return avg
+        return benchmark("SlidingWindowRateLimiter.check (10000次)", 5, run_check)
 
     def test_check_batch(self):
         """测试批量 check 性能"""
@@ -172,8 +152,7 @@ class TestRateLimiterBenchmark:
             for _ in range(100):
                 limiter.check_batch(requests)
 
-        avg = benchmark("SlidingWindowRateLimiter.check_batch (100请求x100次)", 5, run_check_batch)
-        return avg
+        return benchmark("SlidingWindowRateLimiter.check_batch (100请求x100次)", 5, run_check_batch)
 
 
 class TestEnvelopeBenchmark:
@@ -192,8 +171,7 @@ class TestEnvelopeBenchmark:
                     text="测试消息内容",
                 )
 
-        avg = benchmark("Envelope 创建 (10000次)", 5, run_create)
-        return avg
+        return benchmark("Envelope 创建 (10000次)", 5, run_create)
 
     def test_to_json(self):
         """测试序列化性能"""
@@ -210,19 +188,21 @@ class TestEnvelopeBenchmark:
             for _ in range(10000):
                 env.to_json()
 
-        avg = benchmark("Envelope.to_json (10000次)", 5, run_to_json)
-        return avg
+        return benchmark("Envelope.to_json (10000次)", 5, run_to_json)
 
     def test_from_json(self):
         """测试反序列化性能"""
-        json_str = '{"id":"test_id","type":"dingtalk.message","source_kind":"dingtalk","source_name":"bot","msg_kind":"text","text":"测试消息"}'
+        json_str = (
+            '{"id":"test_id","type":"dingtalk.message",'
+            '"source_kind":"dingtalk","source_name":"bot",'
+            '"msg_kind":"text","text":"测试消息"}'
+        )
 
         def run_from_json():
             for _ in range(10000):
                 Envelope.from_json(json_str)
 
-        avg = benchmark("Envelope.from_json (10000次)", 5, run_from_json)
-        return avg
+        return benchmark("Envelope.from_json (10000次)", 5, run_from_json)
 
 
 class TestIntegrationBenchmark:
@@ -263,8 +243,7 @@ class TestIntegrationBenchmark:
                 if matches and matches[0]:
                     store.complete(key, result.generation)
 
-        avg = benchmark("消息处理管道 (100次完整流程)", 5, run_pipeline)
-        return avg
+        return benchmark("消息处理管道 (100次完整流程)", 5, run_pipeline)
 
 
 def run_all_benchmarks():
@@ -315,13 +294,12 @@ def run_all_benchmarks():
     print("=" * 60)
     t = TestIntegrationBenchmark()
     results['pipeline'] = t.test_message_processing_pipeline()
-
     # 摘要
     print("\n\n" + "=" * 60)
-    print("基准测试结果摘要 (平均时间，单位: µs)")
+    print("基准测试结果摘要 (平均时间，单位: μs)")
     print("=" * 60)
     for name, ns in sorted(results.items(), key=lambda x: x[1]):
-        print(f"  {name}: {ns/1000:.2f} µs")
+        print(f"  {name}: {ns / 1000:.2f} μs")
 
     return results
 

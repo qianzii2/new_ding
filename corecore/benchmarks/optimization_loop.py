@@ -5,9 +5,10 @@ Corecore 自动化性能优化迭代器
 """
 
 import gc
-import time
 import statistics
-from typing import Callable, Optional, Any
+import time
+from collections.abc import Callable
+from typing import Any
 
 
 class OptimizationRunner:
@@ -72,7 +73,10 @@ def run_rule_engine_optimizations():
 
     def create_benchmark():
         engine = RuleEngine(cache_capacity=10000)
-        engine.add_keyword_rule(["订单", "取消", "查询", "退款", "紧急", "重要"], case_sensitive=False)
+        engine.add_keyword_rule(
+            ["订单", "取消", "查询", "退款", "紧急", "重要"],
+            case_sensitive=False,
+        )
         engine.add_regex_rule(r"order-\d{6,}")
         engine.add_regex_rule(r"refund-\d+")
         engine.add_type_rule("dingtalk.*")
@@ -92,7 +96,7 @@ def run_rule_engine_optimizations():
     runner.print_result(baseline, "  ")
 
     best_result = baseline
-    best_func = create_benchmark()
+    create_benchmark()
     no_improve_count = 0
 
     # 多次测量取最佳值
@@ -104,7 +108,7 @@ def run_rule_engine_optimizations():
 
         if result["mean_ms"] < best_result["mean_ms"]:
             best_result = result
-            best_func = create_benchmark()
+            create_benchmark()
             no_improve_count = 0
             print(f"    >>> New best! Improvement: {improvement:+.2f}%")
         else:
@@ -116,7 +120,11 @@ def run_rule_engine_optimizations():
             break
 
     total_improvement = ((baseline["mean_ms"] - best_result["mean_ms"]) / baseline["mean_ms"]) * 100
-    print(f"\nBest result: {best_result['mean_ms']:.4f} ms (total improvement: {total_improvement:+.2f}%)")
+    mean_ms = best_result['mean_ms']
+    print(
+        f"\nBest result: {mean_ms:.4f} ms "
+        f"(total improvement: {total_improvement:+.2f}%)"
+    )
 
     return best_result
 
@@ -126,11 +134,11 @@ def run_all_optimizations():
     print("\n" + "=" * 70)
     print("Corecore Performance Optimization Loop")
     print("=" * 70)
-    print(f"Strategy: Continuous optimization until 3 rounds without improvement")
-    print(f"Starting benchmarks...")
+    print("Strategy: Continuous optimization until 3 rounds without improvement")
+    print("Starting benchmarks...")
     print("=" * 70)
 
-    from corecore import RuleEngine, IdempotencyStore, SlidingWindowRateLimiter, Envelope
+    from corecore import Envelope, IdempotencyStore, RuleEngine, SlidingWindowRateLimiter
 
     results = {}
 
@@ -170,7 +178,7 @@ def run_all_optimizations():
 
     def bench_rate():
         limiter = SlidingWindowRateLimiter(max_per_window=10000, window_seconds=60.0)
-        requests = [(f"dingtalk", f"user{i}") for i in range(1000)]
+        requests = [("dingtalk", f"user{i}") for i in range(1000)]
         limiter.check_batch(requests)
 
     best_rate = runner.measure(bench_rate, "RateLimiter Batch")

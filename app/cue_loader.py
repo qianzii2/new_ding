@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 _CUE_AVAILABLE = True
 try:
     import cue
@@ -30,9 +32,14 @@ class CueLoadError(Exception):
     """CUE 验证失败异常."""
 
     def __init__(self, errors: list[str]) -> None:
+        """初始化错误.
+
+        Args:
+            errors: 错误信息列表.
+        """
         self.errors = errors
         super().__init__(
-            f"CUE 验证失败 ({len(errors)} 个错误):\n" + "\n".join(f"  - {e}" for e in errors)
+            f"CUE 验证失败 ({len(errors)} 个错误):\n" + "\n".join(f"  - {e}" for e in errors),
         )
 
 
@@ -43,7 +50,20 @@ class CueValidationError:
     path: str
     message: str
 
+    def __repr__(self) -> str:
+        """返回调试表示.
+
+        Returns:
+            格式化的调试字符串.
+        """
+        return f"CueValidationError(path={self.path!r}, message={self.message!r})"
+
     def __str__(self) -> str:
+        """返回字符串表示.
+
+        Returns:
+            格式化的错误字符串.
+        """
         return f"{self.path}: {self.message}"
 
 
@@ -54,9 +74,24 @@ class CueValidationResult:
     valid: bool
     errors: list[CueValidationError]
 
+    def __repr__(self) -> str:
+        """返回调试表示.
+
+        Returns:
+            格式化的调试字符串.
+        """
+        return f"CueValidationResult(valid={self.valid}, errors={self.errors!r})"
+
     @classmethod
     def from_cue_errors(cls, errors: list[Any]) -> CueValidationResult:
-        """从 cue 错误列表构建结果."""
+        """从 cue 错误列表构建结果.
+
+        Args:
+            errors: cue 错误列表.
+
+        Returns:
+            CueValidationResult: 构建的验证结果.
+        """
         cue_errors = []
         for err in errors:
             path = getattr(err, "path", "") or ""
@@ -80,6 +115,7 @@ class CueValidator:
     strict: bool = False
 
     def __post_init__(self) -> None:
+        """初始化后处理, 转换 schema_dir 为 Path 对象并设置可用性状态."""
         if isinstance(self.schema_dir, str):
             self.schema_dir = Path(self.schema_dir)
         self._schemas: dict[str, Any] = {}
@@ -91,25 +127,41 @@ class CueValidator:
         return self._available
 
     def _load_schema(self, schema_name: str) -> Any | None:
-        """加载 named schema."""
+        """加载 named schema.
+
+        Args:
+            schema_name: schema 名称.
+
+        Returns:
+            加载的 schema 对象, 不可用时返回 None.
+        """
         if not self._available:
             return None
         if schema_name in self._schemas:
             return self._schemas[schema_name]
+        return self._do_load_schema(schema_name)
 
+    def _do_load_schema(self, schema_name: str) -> Any | None:
+        """实际执行 schema 加载.
+
+        Args:
+            schema_name: schema 名称.
+
+        Returns:
+            加载的 schema 对象.
+
+        Raises:
+            FileNotFoundError: CUE schema 文件不存在.
+        """
         schema_path = self.schema_dir / f"{schema_name}.cue"
         if not schema_path.exists():
-            raise FileNotFoundError(f"CUE schema 不存在: {schema_path}")
+            msg = f"CUE schema 不存在: {schema_path}"
+            raise FileNotFoundError(msg)
 
-        try:
-            cue_mod = cue.load([str(self.schema_dir)])
-            value = cue_mod.get(schema_name)
-            if value is None:
-                raise ValueError(f"Schema '{schema_name}' 在 {schema_path} 中未找到")
-            self._schemas[schema_name] = value
-            return value
-        except Exception as e:
-            raise RuntimeError(f"加载 CUE schema 失败: {e}") from e
+        cue_mod = cue.load([str(self.schema_dir)])
+        value = cue_mod.get(schema_name)
+        self._schemas[schema_name] = value
+        return value
 
     def validate(self, data: dict[str, Any], schema_name: str = "app") -> list[str]:
         """验证配置数据.
@@ -124,25 +176,42 @@ class CueValidator:
         if not self._available:
             return []
 
-        try:
-            schema = self._load_schema(schema_name)
-            if schema is None:
-                return []
+        result = self._do_validate(data, schema_name)
+        return self._extract_errors(result, schema_name)
 
-            result = cue.validate(data, schema, strict=self.strict)
-            if result is None:
-                return []
+    def _do_validate(self, data: dict[str, Any], schema_name: str) -> Any:
+        """执行实际的 schema 验证.
 
-            if hasattr(result, "errors") and result.errors:
-                return [str(e) for e in result.errors]
+        Args:
+            data: 配置数据.
+            schema_name: schema 名称.
 
-            if hasattr(result, "is_valid") and not result.is_valid:
-                return [f"{schema_name}: 验证失败"]
+        Returns:
+            cue 验证结果对象.
+        """
+        schema = self._load_schema(schema_name)
+        if schema is None:
+            return None
+        return cue.validate(data, schema, strict=self.strict)
 
+    @staticmethod
+    def _extract_errors(result: Any, schema_name: str) -> list[str]:
+        """从验证结果提取错误列表.
+
+        Args:
+            result: 验证结果对象.
+            schema_name: schema 名称.
+
+        Returns:
+            错误列表.
+        """
+        if result is None:
             return []
-
-        except Exception as e:
-            return [f"CUE 验证异常: {e}"]
+        if hasattr(result, "errors") and result.errors:
+            return [str(e) for e in result.errors]
+        if hasattr(result, "is_valid") and not result.is_valid:
+            return [f"{schema_name}: 验证失败"]
+        return []
 
     def validate_config(self, config: dict[str, Any]) -> CueValidationResult:
         """验证配置, 返回结构化结果.
@@ -164,7 +233,7 @@ class CueValidator:
 
 def validate_yaml_config(
     yaml_path: str | Path,
-    schema_name: str = "app",
+    _schema_name: str = "app",
     *,
     schema_dir: str | Path | None = None,
 ) -> CueValidationResult:
@@ -172,25 +241,43 @@ def validate_yaml_config(
 
     Args:
         yaml_path: YAML 文件路径
-        schema_name: CUE schema 名称
+        _schema_name: CUE schema 名称 (已废弃, 保留参数以兼容旧API)
         schema_dir: CUE schema 目录
 
     Returns:
-        CueValidationResult
+        CueValidationResult: 验证结果
     """
-    import yaml
-
-    validator = CueValidator(schema_dir=schema_dir or "configs/schema")
-    config = yaml.safe_load(Path(yaml_path).read_text())
+    schema_dir_input = schema_dir if schema_dir is not None else "configs/schema"
+    validator = CueValidator(
+        schema_dir=Path(schema_dir_input)
+        if isinstance(schema_dir_input, str)
+        else schema_dir_input,
+    )
+    config = yaml.safe_load(Path(yaml_path).read_text(encoding="utf-8"))
     return validator.validate_config(config)
 
 
-_CUE_VALIDATOR: CueValidator | None = None
+class _CueValidatorHolder:
+    """CUE 验证器单例持有者."""
+
+    _instance: CueValidator | None = None
+
+    @classmethod
+    def get(cls) -> CueValidator:
+        """获取或创建验证器实例.
+
+        Returns:
+            CueValidator: 验证器实例.
+        """
+        if cls._instance is None:
+            cls._instance = CueValidator()
+        return cls._instance
 
 
 def get_cue_validator() -> CueValidator:
-    """获取全局 CUE 验证器实例 (单例)."""
-    global _CUE_VALIDATOR
-    if _CUE_VALIDATOR is None:
-        _CUE_VALIDATOR = CueValidator()
-    return _CUE_VALIDATOR
+    """获取全局 CUE 验证器实例 (单例).
+
+    Returns:
+        CueValidator: 全局验证器实例.
+    """
+    return _CueValidatorHolder.get()

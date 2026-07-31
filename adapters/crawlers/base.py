@@ -2,8 +2,8 @@
 """Crawlers — 外部网页抓取适配器.
 
 设计参考 Crawlee Python 框架理念:
-- CrawlerRegistry: 爬虫注册中心，统一管理所有爬虫
-- BaseCrawler: 爬虫基类，统一定义接口
+- CrawlerRegistry: 爬虫注册中心, 统一管理所有爬虫
+- BaseCrawler: 爬虫基类, 统一定义接口
 
 Protocol:
     - CrawlerClient (corepkg.runtime.ports)
@@ -17,18 +17,24 @@ Protocol:
 from __future__ import annotations
 
 import asyncio
+import json as _json
 from abc import ABC
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, override
+
+import aiofiles
+from aiofiles import os as aioos
 
 from corepkg.runtime.ports import CrawlerClient
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 try:
     import playwright.async_api as playwright_async_api
 except ImportError:
-    playwright_async_api = None
+    playwright_async_api = None  # type: ignore[assignment]
 
 try:
     from selectolax.lexbor import LexborHTMLParser
@@ -71,8 +77,8 @@ class CrawlerRegistry:
         crawler = CrawlerRegistry.create("dispatch", identities=[...])
     """
 
-    _crawlers: dict[str, type[BaseCrawler]] = {}
-    _metas: dict[str, CrawlerMeta] = {}
+    _crawlers: ClassVar[dict[str, type[BaseCrawler]]] = {}
+    _metas: ClassVar[dict[str, CrawlerMeta]] = {}
 
     @classmethod
     def register(
@@ -83,6 +89,18 @@ class CrawlerRegistry:
         description: str = "",
         tags: list[str] | None = None,
     ) -> Callable[[C], C]:
+        """注册爬虫类到注册中心.
+
+        Args:
+            name: 爬虫名称, 默认为类名
+            display_name: 显示名称
+            description: 描述
+            tags: 标签列表
+
+        Returns:
+            返回装饰器函数本身 (即被装饰的类)
+        """
+
         def decorator(klass: C) -> C:
             crawler_name = name or klass.__name__
             cls._crawlers[crawler_name] = klass
@@ -98,21 +116,45 @@ class CrawlerRegistry:
 
     @classmethod
     def get(cls, name: str) -> type[BaseCrawler]:
+        """根据名称获取爬虫类.
+
+        Returns:
+            对应的爬虫类
+
+        Raises:
+            KeyError: 爬虫未注册时抛出
+        """
         if name not in cls._crawlers:
             available = ", ".join(cls._crawlers.keys())
-            raise KeyError(f"爬虫 '{name}' 未注册，可用: {available}")
+            msg = f"爬虫 '{name}' 未注册, 可用: {available}"
+            raise KeyError(msg)
         return cls._crawlers[name]
 
     @classmethod
     def list_all(cls) -> list[CrawlerMeta]:
+        """返回所有已注册的爬虫元信息.
+
+        Returns:
+            爬虫元信息列表
+        """
         return list(cls._metas.values())
 
     @classmethod
     def list_by_tag(cls, tag: str) -> list[CrawlerMeta]:
+        """返回具有指定标签的所有爬虫.
+
+        Returns:
+            匹配的爬虫元信息列表
+        """
         return [m for m in cls._metas.values() if tag in m.tags]
 
     @classmethod
     def create(cls, name: str, **kwargs: Any) -> BaseCrawler:
+        """创建爬虫实例.
+
+        Returns:
+            爬虫实例
+        """
         return cls.get(name)(**kwargs)
 
 
@@ -160,7 +202,7 @@ class _BrowserInstance:
 class BaseCrawler(ABC, CrawlerClient):
     """爬虫基类 (参考 Crawlee BasicCrawler 理念).
 
-    统一定义爬虫接口，支持多身份管理和登录态保持。
+    统一定义爬虫接口, 支持多身份管理和登录态保持.
     """
 
     name: str = ""
@@ -169,14 +211,26 @@ class BaseCrawler(ABC, CrawlerClient):
         self,
         identities: list[IdentityConfig] | None = None,
         timeout: int = 30000,
+        *,
         headless: bool = True,
         stealth: bool = True,
         user_data_dir: str | None = None,
     ) -> None:
+        """初始化爬虫.
+
+        Args:
+            identities: 身份配置列表
+            timeout: 请求超时 (毫秒)
+            headless: 是否无头模式运行
+            stealth: 是否启用反检测
+            user_data_dir: 用户数据目录路径
+
+        Raises:
+            RuntimeError: playwright 未安装时抛出
+        """
         if playwright_async_api is None:
-            raise RuntimeError(
-                "需要安装 playwright: pip install playwright && playwright install chromium"
-            )
+            msg = "需要安装 playwright: pip install playwright && playwright install chromium"
+            raise RuntimeError(msg)
 
         self.identities = {cfg.name: cfg for cfg in (identities or [])}
         self.timeout = timeout
@@ -189,13 +243,25 @@ class BaseCrawler(ABC, CrawlerClient):
 
     @property
     def identity_names(self) -> list[str]:
+        """返回所有已配置身份的名称列表."""
         return list(self.identities.keys())
 
     async def ensure_session(self, identity: str | None = None) -> _BrowserInstance:
-        """确保指定身份的 session 存在."""
+        """确保指定身份的 session 存在, 必要时创建浏览器实例.
+
+        Args:
+            identity: 身份名称, 默认为第一个已配置的身份
+
+        Returns:
+            该身份的浏览器实例
+
+        Raises:
+            ValueError: 未配置任何身份时抛出
+        """
         ident = identity or (next(iter(self.identities)) if self.identities else "")
         if not ident:
-            raise ValueError("未配置任何身份")
+            msg = "未配置任何身份"
+            raise ValueError(msg)
         return await self._ensure_browser(ident)
 
     async def _ensure_browser(self, identity: str) -> _BrowserInstance:
@@ -257,27 +323,45 @@ class BaseCrawler(ABC, CrawlerClient):
         if cfg.cookies_path:
             await self._save_cookies(inst, cfg.cookies_path)
 
-    async def _save_cookies(self, inst: _BrowserInstance, path: str) -> None:
-        import json
-
+    @staticmethod
+    async def _save_cookies(inst: _BrowserInstance, path: str) -> None:
+        """保存 cookies 到文件."""
         cookies = await inst.context.cookies()
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        with Path(path).open("w", encoding="utf-8") as f:
-            json.dump(cookies, f, ensure_ascii=False, indent=2)
+        p = Path(path)
+        await aioos.makedirs(p.parent, exist_ok=True)
+        text = _json.dumps(cookies, ensure_ascii=False, indent=2)
+        async with aiofiles.open(p, "w", encoding="utf-8") as fh:
+            await fh.write(text)
 
-    async def _load_cookies(self, inst: _BrowserInstance, path: str) -> bool:
-        import json
+    @staticmethod
+    async def _load_cookies(inst: _BrowserInstance, path: str) -> bool:
+        """从文件加载 cookies.
 
-        if not Path(path).exists():
+        Returns:
+            是否成功加载
+        """
+        p = Path(path)
+        if not await aioos.path.exists(p):
             return False
-        with Path(path).open(encoding="utf-8") as f:
-            cookies = json.load(f)
+        async with aiofiles.open(p, encoding="utf-8") as fh:
+            text = await fh.read()
+        cookies = _json.loads(text)
         await inst.context.add_cookies(cookies)
         return True
 
     # ---- CrawlerClient Protocol ----
 
+    @override
     async def fetch(self, url: str, *, identity: str | None = None) -> str:
+        """抓取页面内容.
+
+        Args:
+            url: 目标 URL 或 HTML 内容
+            identity: 使用哪个身份
+
+        Returns:
+            页面 HTML 内容
+        """
         inst = await self.ensure_session(identity)
         if url.startswith("http"):
             await inst.page.goto(url, timeout=self.timeout)
@@ -285,9 +369,24 @@ class BaseCrawler(ABC, CrawlerClient):
             await inst.page.set_content(url)
         return await inst.page.content()
 
-    async def parse(self, html: str, selector: str) -> list[dict[str, Any]]:
+    @staticmethod
+    @override
+    async def parse(html: str, selector: str) -> list[dict[str, Any]]:
+        """用 CSS 选择器解析 HTML.
+
+        Args:
+            html: HTML 文本
+            selector: CSS 选择器
+
+        Returns:
+            匹配元素的列表, 每项含 text/html/tag
+
+        Raises:
+            RuntimeError: 未安装 selectolax 时抛出
+        """
         if LexborHTMLParser is None:
-            raise RuntimeError("需要安装 selectolax: pip install selectolax")
+            msg = "需要安装 selectolax: pip install selectolax"
+            raise RuntimeError(msg)
         tree = LexborHTMLParser(html)
         return [
             {
@@ -298,17 +397,40 @@ class BaseCrawler(ABC, CrawlerClient):
             for node in tree.css(selector)
         ]
 
+    @override
     async def screenshot(self, url: str, *, identity: str | None = None) -> bytes:
+        """截取页面截图.
+
+        Args:
+            url: 目标 URL
+            identity: 使用哪个身份
+
+        Returns:
+            PNG 格式的截图二进制数据
+        """
         inst = await self.ensure_session(identity)
         await inst.page.goto(url, timeout=self.timeout)
         return await inst.page.screenshot()
 
+    @override
     async def evaluate(self, url: str, script: str, *, identity: str | None = None) -> Any:
+        """在页面上下文中执行 JavaScript.
+
+        Args:
+            url: 目标 URL
+            script: JavaScript 代码
+            identity: 使用哪个身份
+
+        Returns:
+            脚本执行结果
+        """
         inst = await self.ensure_session(identity)
         await inst.page.goto(url, timeout=self.timeout)
         return await inst.page.evaluate(script)
 
+    @override
     async def close(self) -> None:
+        """关闭所有浏览器实例, 释放资源."""
         for inst in list(self._instances.values()):
             await inst.page.close()
             await inst.context.close()
@@ -323,34 +445,84 @@ class BaseCrawler(ABC, CrawlerClient):
     # ---- 便捷方法 ----
 
     async def navigate(self, url: str, *, identity: str | None = None) -> None:
+        """导航到指定 URL.
+
+        Args:
+            url: 目标 URL
+            identity: 使用哪个身份
+        """
         inst = await self.ensure_session(identity)
         await inst.page.goto(url, timeout=self.timeout)
 
     async def click(self, selector: str, *, identity: str | None = None) -> None:
+        """点击匹配选择器的元素.
+
+        Args:
+            selector: CSS 选择器
+            identity: 使用哪个身份
+        """
         inst = await self.ensure_session(identity)
         await inst.page.click(selector, timeout=self.timeout)
 
     async def fill(self, selector: str, value: str, *, identity: str | None = None) -> None:
+        """填写表单字段.
+
+        Args:
+            selector: CSS 选择器
+            value: 填写的值
+            identity: 使用哪个身份
+        """
         inst = await self.ensure_session(identity)
         await inst.page.fill(selector, value, timeout=self.timeout)
 
     async def wait_for_selector(
-        self, selector: str, *, identity: str | None = None, timeout: int | None = None
+        self, selector: str, *, identity: str | None = None, timeout_ms: int | None = None
     ) -> None:
+        """等待指定选择器的元素出现.
+
+        Args:
+            selector: CSS 选择器
+            identity: 使用哪个身份
+            timeout_ms: 最大等待毫秒数, 默认为 self.timeout
+        """
         inst = await self.ensure_session(identity)
-        await inst.page.wait_for_selector(selector, timeout=timeout or self.timeout)
+        await inst.page.wait_for_selector(selector, timeout=timeout_ms or self.timeout)
 
     async def get_text(self, selector: str, *, identity: str | None = None) -> str:
+        """获取匹配元素的内部文本.
+
+        Args:
+            selector: CSS 选择器
+            identity: 使用哪个身份
+
+        Returns:
+            元素的 inner text
+        """
         inst = await self.ensure_session(identity)
         return await inst.page.inner_text(selector)
 
     async def get_attribute(
         self, selector: str, attr: str, *, identity: str | None = None
     ) -> str | None:
+        """获取元素属性的值.
+
+        Args:
+            selector: CSS 选择器
+            attr: 属性名
+            identity: 使用哪个身份
+
+        Returns:
+            属性值, 不存在返回 None
+        """
         inst = await self.ensure_session(identity)
         return await inst.page.get_attribute(selector, attr)
 
     async def reload_identity(self, identity: str) -> None:
+        """重新加载指定身份的浏览器实例.
+
+        Args:
+            identity: 身份名称
+        """
         if identity in self._instances:
             inst = self._instances.pop(identity)
             await inst.page.close()
@@ -362,4 +534,9 @@ class BaseCrawler(ABC, CrawlerClient):
         self._instances[identity] = inst
 
     def __repr__(self) -> str:
+        """返回对象的字符串表示.
+
+        Returns:
+            对象的字符串表示
+        """
         return f"{self.__class__.__name__}(identities={self.identity_names!r})"

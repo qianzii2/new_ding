@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Platform runtime -- 引擎骨架(handler / matching / sender / event / peer / ...).
 
-承载运行时调度的核心逻辑: 不依赖任何 SDK、不依赖具体适配器实现.
+承载运行时调度的核心逻辑: 不依赖任何 SDK,不依赖具体适配器实现.
 
 Container(组合根)与 pillar Protocol 在 ``platform.crosscutting`` 下;
 import 时通过 ``from corepkg.crosscutting import Container`` 显式声明.
@@ -51,7 +51,6 @@ from corepkg.runtime.sender import (
     DEFAULT_RETRY_CONFIG,
     CircuitBreaker,
     CircuitBreakerConfig,
-    # 弹性（容错）
     CircuitBreakerRegistry,
     CircuitOpenError,
     NotSupportedForErpError,
@@ -82,7 +81,7 @@ def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载兼容旧�
         AttributeError: 属性不存在.
     """
     if name in {"Peer", "PeerRegistry", "BotInstance", "ErpInstance", "DingtalkToken"}:
-        from corepkg.runtime import peer as _peer  # ruff:ignore[import-outside-top-level]
+        from corepkg.runtime import peer as _peer
 
         return getattr(_peer, name)
     msg = f"模块 {__name__!r} 没有属性 {name!r}"
@@ -95,8 +94,8 @@ __all__ = [
     "Cache",
     "CircuitBreaker",
     "CircuitBreakerConfig",
-    # 弹性（容错）
     "CircuitBreakerRegistry",
+    # 健康监控
     "CircuitOpenError",
     "CrawlerClient",
     "DispatchFn",

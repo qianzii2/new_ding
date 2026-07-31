@@ -117,14 +117,14 @@ class _TestCollectIntentsWithRouter:
     async def test_filters_by_topic_when_router_set() -> None:
         @handler(rules=[KeywordRule("hi")], block=False)
         async def h_match(env: Envelope, send: Any) -> send_text:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             return send_text("matched")
 
         @handler(rules=[KeywordRule("hi")], block=False)
         async def h_skip(env: Envelope, send: Any) -> send_text:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             return send_text("skipped")
 
         group = HandlerGroup()
@@ -150,14 +150,14 @@ class _TestCollectIntentsWithRouter:
     async def test_full_match_when_router_is_none() -> None:
         @handler(rules=[KeywordRule("hi")], block=False)
         async def h1(env: Envelope, send: Any) -> send_text:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             return send_text("h1")
 
         @handler(rules=[KeywordRule("hi")], block=False)
         async def h2(env: Envelope, send: Any) -> send_text:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             return send_text("h2")
 
         group = HandlerGroup()
@@ -178,8 +178,8 @@ class _TestCollectIntentsWithRouter:
     async def test_full_match_when_resolve_returns_none() -> None:
         @handler(rules=[KeywordRule("hi")])
         async def h1(env: Envelope, send: Any) -> send_text:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             return send_text("h1")
 
         group = HandlerGroup()

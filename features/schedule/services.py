@@ -6,7 +6,7 @@
 * format_oncall:Schedule -> str
 * validate_swap:str, str -> (bool, str)
 
-ScheduleUseCase 在 ``usecase.py``。
+ScheduleUseCase 在 ``usecase.py``.
 """
 
 from __future__ import annotations

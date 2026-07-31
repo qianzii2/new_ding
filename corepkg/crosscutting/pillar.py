@@ -42,13 +42,14 @@ class PillarContext:
                 self.bus = ctx.bus
                 self.peers = ctx.peers
 
+
         container.install(audit=MyPillar())  # 自动注入
     """
 
     bus: EventBus
     peers: PeerRegistry
     deps: dict[str, Any]
-    trace: "TracePillar | None" = None
+    trace: TracePillar | None = None
 
 
 # ---------- AutoInjectable Protocol ----------
@@ -241,7 +242,7 @@ class Container:
     classifier: Any = None  # PR-16: IntentClassifier Protocol 实例; 默认 None 不走 router hook
 
     # 安装时可接受的 pillar 名字白名单 (注意: ``handlers`` / ``bus`` / ``peers`` / ``deps``
-    # 都是 dataclass 字段但**不是** pillar; 白名单显式收紧可避免历史 bug ——
+    # 都是 dataclass 字段但**不是** pillar; 白名单显式收紧可避免历史 bug --
     # 早期实现用 ``hasattr(self, name)`` 兜底,会把 ``_bg_tasks`` 等私有属性误当 pillar
     # 通过 ``setattr`` 挂上,造成后续 invariant 失效.这里列出所有合法 pillar 名.
     _ALLOWED_PILLARS: ClassVar[frozenset[str]] = frozenset(
@@ -259,8 +260,9 @@ class Container:
     def install(self, **pillars: Any) -> None:
         """注册多个 pillar 到容器并自动注入上下文.
 
-        仅接受白名单内的 pillar 名 (``match / trace / guard / audit / topic / workflow / classifier``),
-        防止 ``container.handlers`` / ``container.bus`` 等核心字段被误覆盖.
+        仅接受白名单内的 pillar 名 (``match / trace / guard / audit / topic /
+        workflow / classifier``), 防止 ``container.handlers`` / ``container.bus``
+        等核心字段被误覆盖.
 
         自动注入流程:
         1. 构建 PillarContext (包含 bus, peers, deps, trace)
@@ -276,7 +278,7 @@ class Container:
         """
         unknown = set(pillars) - self._ALLOWED_PILLARS
         if unknown:
-            msg = f"未知的 pillar {sorted(unknown)!r}；允许的: {sorted(self._ALLOWED_PILLARS)}"
+            msg = f"未知的 pillar {sorted(unknown)!r};允许的: {sorted(self._ALLOWED_PILLARS)}"
             raise KeyError(msg)
 
         ctx = PillarContext(
@@ -312,7 +314,7 @@ class Container:
         """
         for name in names:
             if name not in self._ALLOWED_PILLARS:
-                msg = f"未知的 pillar {name!r}；允许的: {sorted(self._ALLOWED_PILLARS)}"
+                msg = f"未知的 pillar {name!r};允许的: {sorted(self._ALLOWED_PILLARS)}"
                 raise KeyError(msg)
             current = getattr(self, name)
             if current is None:

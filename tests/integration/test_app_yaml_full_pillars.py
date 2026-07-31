@@ -12,7 +12,7 @@ import pytest
 
 # 钉钉 SDK 是 App 启动路径中的依赖. CI 环境无 SDK 时整个模块 skip.
 try:
-    import alibabacloud_dingtalk  # ruff:ignore[unused-import]
+    import alibabacloud_dingtalk  # ruff: ignore[unused-import]
 
     _HAS_DINGTALK_SDK = True
 except ImportError:

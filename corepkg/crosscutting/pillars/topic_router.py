@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """TopicRouterPillar 默认实现(PR-2).
 
-根据 envelope.topic 把 spec.fn 子集返回给 HandlerGroup 做预筛。
+根据 envelope.topic 把 spec.fn 子集返回给 HandlerGroup 做预筛.
 """
 
 from __future__ import annotations
@@ -19,10 +19,10 @@ class _TopicRouterPillar:
 
     设计:
     - resolve(env.topic):
-        - topic=None 时返回 None(让 HandlerGroup 退回 Rule 全匹配)。
-        - topic=已知 topic 时,从 TopicRegistry 取该 topic 的订阅 fn 列表。
-          若订阅列表为空,返回 None(同样退回全匹配,行为安全)。
-        - topic=未知 topic 时,返回空列表(明确"无匹配 handler",短路 dispatch)。
+        - topic=None 时返回 None(让 HandlerGroup 退回 Rule 全匹配).
+        - topic=已知 topic 时,从 TopicRegistry 取该 topic 的订阅 fn 列表.
+          若订阅列表为空,返回 None(同样退回全匹配,行为安全).
+        - topic=未知 topic 时,返回空列表(明确"无匹配 handler",短路 dispatch).
     """
 
     def __init__(self, *, registry: TopicRegistry | None = None) -> None:

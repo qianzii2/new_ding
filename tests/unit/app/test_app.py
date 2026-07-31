@@ -254,7 +254,7 @@ class _TestAppDispatch:
         # 第一次 dispatch 应该成功
         await app.dispatch(env)
         # 第二次 dispatch 同一消息应该被跳过
-        # （因为幂等键已经 claim）
+        # (因为幂等键已经 claim)
         # 不应抛出异常
         await app.dispatch(env)
 
@@ -328,7 +328,7 @@ class _TestAppCommands:
 
         app = App()
 
-        async def handle(cmd: Command) -> list[Any]:
+        def handle(cmd: Command) -> list[Any]:
             return []
 
         app.install_command(Command, handle)  # 不应抛出

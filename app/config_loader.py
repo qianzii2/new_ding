@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib
 import os
 import re
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -36,6 +37,7 @@ from app.schemas import (
 )
 from corepkg.contracts.envelope import MsgKind, SourceKind, Target
 from corepkg.contracts.prolog_adapter import get_prolog_engine
+from corepkg.contracts.prolog_rule import PrologRule
 from corepkg.contracts.rule import (
     AllRule,
     AnyRule,
@@ -82,7 +84,7 @@ def _erp_instance(**kw: Any) -> Any:
     return ErpInstance(**kw)
 
 
-def _rule_from_spec(spec: dict[str, Any]) -> Rule:
+def _rule_from_spec(spec: dict[str, Any]) -> Rule | PrologRule:
     """将 dict 转换为 Rule.
 
     Args:
@@ -112,17 +114,24 @@ def _rule_from_spec(spec: dict[str, Any]) -> Rule:
         case "type":
             rule = TypeRule(spec["pattern"])
         case "all":
-            rule = AllRule(*[_rule_from_spec(s) for s in spec["rules"]])
+            rules_list: list[Rule] = [_rule_from_spec(s) for s in spec["rules"]]
+            rule: Rule = AllRule(*rules_list)
         case "any":
-            rule = AnyRule(*[_rule_from_spec(s) for s in spec["rules"]])
+            rules_list = [_rule_from_spec(s) for s in spec["rules"]]
+            rule = AnyRule(*rules_list)
         case "prolog":
             # Prolog 知识规则 (可选依赖)
-            from corepkg.contracts.prolog_rule import PrologRule
+            from corepkg.contracts.prolog_rule import (
+                PrologRule,
+            )
 
             engine = get_prolog_engine()
             prolog_file = spec.get("file", "business.pl")
             query = spec.get("query", "matches(X)")
-            rule = PrologRule(engine, rule_id=spec.get("id", query), query=query)
+            rule_id = spec.get("id")
+            if rule_id is None:
+                rule_id = query
+            rule = PrologRule(engine, rule_id=rule_id, query=query)
             # 预加载知识库
             engine.load(prolog_file)
         case _:
@@ -195,7 +204,7 @@ def _source_from_schema(spec: SourceSpec) -> Any:
     kind = spec.kind
     if kind == "dingtalk":
         if not isinstance(spec, DingtalkSourceSpec):
-            msg = f"期望 DingtalkSourceSpec，实际为 {type(spec).__name__}"
+            msg = f"期望 DingtalkSourceSpec,实际为 {type(spec).__name__}"
             raise TypeError(msg)
         return DingtalkStreamSource(
             name=spec.name,
@@ -204,17 +213,17 @@ def _source_from_schema(spec: SourceSpec) -> Any:
         )
     if kind == "erp_server":
         if not isinstance(spec, ErpServerSourceSpec):
-            msg = f"期望 ErpServerSourceSpec，实际为 {type(spec).__name__}"
+            msg = f"期望 ErpServerSourceSpec,实际为 {type(spec).__name__}"
             raise TypeError(msg)
         return ErpServerSource(bind_host=spec.bind_host, port=spec.port)
     if kind == "erp_client":
         if not isinstance(spec, ErpClientSourceSpec):
-            msg = f"期望 ErpClientSourceSpec，实际为 {type(spec).__name__}"
+            msg = f"期望 ErpClientSourceSpec,实际为 {type(spec).__name__}"
             raise TypeError(msg)
         return ErpClientSource(name=spec.name, ws_url=spec.ws_url)
     if kind == "tick":
         if not isinstance(spec, TickSourceSpec):
-            msg = f"期望 TickSourceSpec，实际为 {type(spec).__name__}"
+            msg = f"期望 TickSourceSpec,实际为 {type(spec).__name__}"
             raise TypeError(msg)
         ts = TickSource(name=spec.name)
         for t in spec.ticks:
@@ -260,7 +269,7 @@ def _install_yaml_pillars(app: App, cfg: AppConfig) -> None:
 
     # rate_limit 策略: 与 topic 对称; 已装则不替换实例, 但走 apply_config
     # 让 yaml 仍能调整阈值.
-    # 使用 hasattr 检查 apply_config 支持（GuardPillar 协议可选方法），
+    # 使用 hasattr 检查 apply_config 支持(GuardPillar 协议可选方法),
     # 避免 isinstance 耦合具体实现类型.
     rl = cfg.pillars.rate_limit
     if app.container.guard is None:
@@ -268,7 +277,7 @@ def _install_yaml_pillars(app: App, cfg: AppConfig) -> None:
             guard=SlidingWindowRateLimiter(max_per_minute=rl.max_per_minute),
         )
     elif hasattr(app.container.guard, "apply_config"):
-        # 通过协议方法配置，自定义 GuardPillar 不在此 mutate，
+        # 通过协议方法配置,自定义 GuardPillar 不在此 mutate,
         # 因为其字段形态不固定.
         app.container.guard.apply_config(max_per_minute=rl.max_per_minute)
 
@@ -364,30 +373,69 @@ def load_app_from_yaml(path: str, *, use_cue: bool = False) -> App:
 
     Returns:
         App: 配置的 App 实例.
-
-    Raises:
-        ConfigLoadError: YAML 验证失败时抛出.
     """
     raw = load_yaml_text(path)
 
     # CUE 编译时验证 (可选)
     if use_cue:
-        cue_validator = CueValidator()
-        if cue_validator.is_available:
-            result = cue_validator.validate_config(raw)
-            if not result.valid:
-                errors = [str(e) for e in result.errors]
-                raise ConfigLoadError(path, ValueError(f"CUE 验证失败: {errors}"))
-        else:
-            import warnings
+        _run_cue_validation(raw, path)
 
-            warnings.warn("CUE 验证已启用但 cue 库不可用, 请运行: pip install cue")
+    cfg = _load_and_validate_config(raw, path)
+    return _build_app_from_config(cfg, path)
 
+
+def _run_cue_validation(raw: dict[str, Any], path: str) -> None:
+    """执行 CUE 验证 (可选).
+
+    Args:
+        raw: 解析后的 YAML 配置.
+        path: 配置文件路径.
+
+    Raises:
+        ConfigLoadError: CUE 验证失败时抛出.
+    """
+    cue_validator = CueValidator()
+    if cue_validator.is_available:
+        result = cue_validator.validate_config(raw)
+        if not result.valid:
+            errors = [str(e) for e in result.errors]
+            raise ConfigLoadError(path, ValueError(f"CUE 验证失败: {errors}"))
+    else:
+        warnings.warn("CUE 验证已启用但 cue 库不可用, 请运行: pip install cue", stacklevel=2)
+
+
+def _load_and_validate_config(raw: dict[str, Any], path: str) -> AppConfig:
+    """加载并验证配置.
+
+    Args:
+        raw: 解析后的 YAML 配置.
+        path: 配置文件路径.
+
+    Returns:
+        验证后的 AppConfig.
+
+    Raises:
+        ConfigLoadError: 配置验证失败时抛出.
+    """
     try:
-        cfg = RootConfig.model_validate(raw).app
+        return RootConfig.model_validate(raw).app
     except ValidationError as e:
         raise ConfigLoadError(path, e) from e
 
+
+def _build_app_from_config(cfg: AppConfig, path: str) -> App:
+    """从 AppConfig 构建 App 实例.
+
+    Args:
+        cfg: 验证后的配置.
+        path: 配置文件路径 (用于错误报告).
+
+    Returns:
+        配置好的 App 实例.
+
+    Raises:
+        ConfigLoadError: 注册依赖失败时抛出.
+    """
     app = App()
 
     for peer_spec in cfg.peers:

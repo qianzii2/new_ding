@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """钉钉 Stream Source.
 
-把 dingtalk_stream SDK 包成 Source,callback 内部构造 Envelope。
+把 dingtalk_stream SDK 包成 Source,callback 内部构造 Envelope.
 """
 
 from __future__ import annotations
@@ -34,10 +34,10 @@ class _DingtalkStreamSource(Source):
     """单 bot 实例一个 Source.
 
     DingTalkStreamClient 是同步阻塞 API,在独立线程跑,callback 内部
-    把消息投递到 asyncio Queue,start() 的 task 负责从队列取出后构造 Envelope。
+    把消息投递到 asyncio Queue,start() 的 task 负责从队列取出后构造 Envelope.
     """
 
-    _TEST_APP_SECRET = "test-only-app-secret"  # ruff:ignore[hardcoded-password-string]
+    _TEST_APP_SECRET = "test-only-app-secret"  # pragma: allowlist secret
 
     def __init__(
         self,
@@ -86,7 +86,7 @@ class _DingtalkStreamSource(Source):
             env = self._build_envelope(raw)
             try:
                 await dispatch(env)
-            except Exception as exc:  # ruff:ignore[blind-except] - dispatcher 边界:每条消息独立隔离
+            except Exception as exc:
                 logger.debug("dispatch 异常, 已隔离 | %s: %s", type(exc).__name__, exc)
 
     def _build_envelope(self, raw: dict[str, Any]) -> Envelope:
@@ -157,7 +157,7 @@ class CallbackAdapter(CallbackHandler):
     """dingtalk_stream SDK callback adapter.
 
     SDK 调用 process(payload) 返回 (status, message),我们把 payload
-    投到 asyncio Queue 让消费者的协程构造 Envelope。
+    投到 asyncio Queue 让消费者的协程构造 Envelope.
     """
 
     def __init__(

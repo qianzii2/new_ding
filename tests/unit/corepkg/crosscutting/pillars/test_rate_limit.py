@@ -48,7 +48,6 @@ def _make_bot(name: str) -> Any:
 
         async def send_text(self, content: str, **_kw: Any) -> bool:
             del content
-            await asyncio.sleep(0)
             return True
 
         async def send_image(self, _path: str, **_kw: Any) -> bool:
@@ -144,9 +143,8 @@ class _TestSlidingWindowRateLimiter:
         limiter = SlidingWindowRateLimiter(max_per_minute=1)
         expect_true(limiter.check(_env())[0], "重置前首条消息应被允许")
         expect_false(limiter.check(_env())[0], "重置前超额消息应被拒绝")
-        # 实现没有 reset 方法,直接清理同一实例的桶状态。
-        vars(limiter)["_buckets"].clear()
-        expect_true(limiter.check(_env())[0], "清理状态后消息应重新被允许")
+        limiter.reset_all()
+        expect_true(limiter.check(_env())[0], "重置后消息应重新被允许")
 
     @staticmethod
     def test_max_per_minute_property() -> None:
@@ -267,8 +265,8 @@ class _TestDispatchRateLimit:
 
         @handler(rules=[KeywordRule("hi")], block=False)
         async def h(env: Envelope, send: Any) -> send_text:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
             call_count[0] += 1
             return send_text("hello")
 
@@ -305,8 +303,8 @@ class _TestDispatchRateLimit:
         # 注意: _make_bot 内部 ``class _Stub`` 是嵌套类, 每次调用都新建一个类;
         # 因此 patch 必须打在**实际被 send_to 命中的 outbound 类**, 而不是 bot 类.
         async def fake_send_text(self: Any, content: str, **_kw: Any) -> bool:
-            del content
             await asyncio.sleep(0)
+            del content
             send_calls[0] += 1
             return True
 
@@ -321,8 +319,8 @@ class _TestDispatchRateLimit:
     async def test_rejected_records_trace() -> None:
         @handler(rules=[KeywordRule("hi")], block=False)
         async def h(env: Envelope, send: Any) -> None:
-            del env, send
             await asyncio.sleep(0)
+            del env, send
 
         app = App(use_rate_limit=True, rate_limit_max_per_minute=1)
         app.register_handler(h)

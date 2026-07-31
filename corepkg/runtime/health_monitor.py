@@ -8,7 +8,7 @@
 
 设计原则(参考 K8s 三层探针):
 - /health/live: 进程存活检查(轻量,无外部依赖)
-- /health/ready: 依赖就绪检查(Redis、钉钉连接等)
+- /health/ready: 依赖就绪检查(Redis,钉钉连接等)
 - 健康监控: 两节点互相 ping, φ > 阈值时重启对端
 
 Usage:
@@ -37,23 +37,24 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
-# aiohttp 是可选依赖，仅在需要健康监控功能时才加载。
-# 通过延迟导入避免强制依赖，提升模块化程度。
-# 使用方式：
-#   - 如果不需要健康监控，不导入 health_monitor 模块即可
-#   - 如果需要但 aiohttp 不可用，会在运行时抛出 ImportError
+import aiohttp
+
+from corepkg.runtime.logging import get_logger
+
+# aiohttp 是可选依赖,仅在需要健康监控功能时才加载.
+# 通过延迟导入避免强制依赖,提升模块化程度.
+# 使用方式:
+#   - 如果不需要健康监控,不导入 health_monitor 模块即可
+#   - 如果需要但 aiohttp 不可用,会在运行时抛出 ImportError
 _AIOHTTP_AVAILABLE = True
 try:
     import aiohttp
 except ImportError:
     _AIOHTTP_AVAILABLE = False
 
-from corepkg.runtime.logging import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
-
-    import aiohttp
 
     LifecycleGetter = Callable[[], "Enum"] | None
 
@@ -153,8 +154,8 @@ class _PhiAccrualMonitor:
         """记录一次心跳到达.
 
         Args:
-            node_id: 节点 ID。
-            timestamp: 心跳时间戳 (默认使用当前时间)。
+            node_id: 节点 ID.
+            timestamp: 心跳时间戳 (默认使用当前时间).
         """
         now = timestamp if timestamp is not None else time.time()
 
@@ -165,8 +166,6 @@ class _PhiAccrualMonitor:
 
         interval = now - self._last_heartbeat[node_id]
         self._last_heartbeat[node_id] = now
-
-        # 限制异常间隔（网络抖动可能造成尖峰）
         interval = max(interval, self._min_interval)
         if interval > self._history_size * 60:
             interval = self._min_interval
@@ -177,7 +176,7 @@ class _PhiAccrualMonitor:
         """计算节点当前的 φ 怀疑值.
 
         Args:
-            node_id: 节点 ID。
+            node_id: 节点 ID.
 
         Returns:
             float: φ 值, 0 表示未知节点, > threshold 表示死亡.
@@ -206,9 +205,9 @@ class _PhiAccrualMonitor:
         if std <= 0:
             std = mean * 0.3 if mean > 0 else 1.0
 
-        # Phi 计算（简化版，基于指数分布）
+        # Phi 计算(简化版,基于指数分布)
         # P(t > elapsed | interval ~ Exp(1/mean)) = exp(-elapsed / mean)
-        # phi = -log10(P(t > elapsed))，当 phi = elapsed / mean ~= 1 时
+        # phi = -log10(P(t > elapsed)),当 phi = elapsed / mean ~= 1 时
         # phi = 8 对应 elapsed / mean ~= 8 * ln(10) ~= 18.4
         if mean > 0:
             raw_phi = (elapsed - mean) / std if std > 0 else elapsed / mean
@@ -223,7 +222,7 @@ class _PhiAccrualMonitor:
         """判定节点是否死亡.
 
         Args:
-            node_id: 节点 ID。
+            node_id: 节点 ID.
 
         Returns:
             bool: True 表示节点 Phi 值已超过阈值.
@@ -234,7 +233,7 @@ class _PhiAccrualMonitor:
         """获取节点的健康统计.
 
         Args:
-            node_id: 节点 ID。
+            node_id: 节点 ID.
 
         Returns:
             dict[str, Any]: 包含 phi/is_dead/last_heartbeat_ago/history_size 等字段的字典.
@@ -342,7 +341,7 @@ class _HealthMonitor:
         self._server_task: asyncio.Task[None] | None = None
         self._server_shutdown: asyncio.Event | None = None
 
-        # 对端健康状态快照，供外部观察者使用
+        # 对端健康状态快照,供外部观察者使用
         self._peer_status: dict[str, PeerHealthStatus] = {}
 
     @property
@@ -434,27 +433,36 @@ class _HealthMonitor:
     # ---- HTTP /health 服务器 ----
 
     async def _run_server(self) -> None:
-        """运行 HTTP /health 服务器."""
+        """运行 HTTP /health 服务器.
+
+        Raises:
+            ImportError: aiohttp 不可用.
+        """
         if not _AIOHTTP_AVAILABLE:
-            raise ImportError("健康监控需要 aiohttp 依赖，请安装: pip install aiohttp")
-        # 延迟导入 aiohttp.web，避免模块级别依赖
+            msg = "健康监控需要 aiohttp 依赖,请安装: pip install aiohttp"
+            raise ImportError(msg)
+        # 延迟导入 aiohttp.web,避免模块级别依赖
         from aiohttp import web
 
         def _lifecycle_ok() -> bool:
-            """判断 App 是否处于 READY 状态供 /health/ready 使用."""
+            """判断 App 是否处于 READY 状态供 /health/ready 使用.
+
+            Returns:
+                bool: 是否处于 READY 状态.
+            """
             if self._lifecycle_getter is None:
-                return True  # 旧调用方不传 lifecycle_getter，恒返 200（向后兼容）
+                return True  # 旧调用方不传 lifecycle_getter,恒返 200(向后兼容)
             lc = self._lifecycle_getter()
             return getattr(lc, "name", None) == "READY"
 
         async def handler(request: web.Request) -> web.Response:
             """处理 health/live/ready 探针请求.
 
-            探针语义（对齐 K8s 三层探针）:
-            - /health/live: 事件循环能响应即 200；STOPPED 时因服务器已关闭而无响应。
-            - /health/ready: 仅当 App 处于 READY 状态时 200；其余状态（STARTING /
-              STOPPING / STOPPED）均 503，watchdog 据此判断是否应该重启。
-            - /health: JSON 摘要，含 lifecycle、uptime、phi 等字段。
+            探针语义(对齐 K8s 三层探针):
+            - /health/live: 事件循环能响应即 200;STOPPED 时因服务器已关闭而无响应.
+            - /health/ready: 仅当 App 处于 READY 状态时 200;其余状态(STARTING /
+              STOPPING / STOPPED)均 503,watchdog 据此判断是否应该重启.
+            - /health: JSON 摘要,含 lifecycle,uptime,phi 等字段.
 
             Returns:
                 200/503/404 + JSON body.
@@ -518,9 +526,14 @@ class _HealthMonitor:
     # ---- 对端检查循环 ----
 
     async def _check_loop(self) -> None:
-        """定时检查所有对端节点."""
+        """定时检查所有对端节点.
+
+        Raises:
+            ImportError: aiohttp 不可用.
+        """
         if not _AIOHTTP_AVAILABLE:
-            raise ImportError("健康监控需要 aiohttp 依赖，请安装: pip install aiohttp")
+            msg = "健康监控需要 aiohttp 依赖,请安装: pip install aiohttp"
+            raise ImportError(msg)
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=5.0),
         ) as session:
@@ -712,11 +725,11 @@ def create_health_monitor_from_config(
     """从配置创建健康监控器.
 
     Args:
-        config: 健康监控配置。
-        peers: 待监控的对端列表。
-        on_dead: 可选的对端死亡回调。
-        lifecycle_getter: 返回 App lifecycle 枚举值的无参回调，
-            缺省时 /health/ready 恒返 200（向后兼容）。
+        config: 健康监控配置.
+        peers: 待监控的对端列表.
+        on_dead: 可选的对端死亡回调.
+        lifecycle_getter: 返回 App lifecycle 枚举值的无参回调,
+            缺省时 /health/ready 恒返 200(向后兼容).
 
     Returns:
         HealthMonitor: 已配置但未启动的 HealthMonitor 实例.

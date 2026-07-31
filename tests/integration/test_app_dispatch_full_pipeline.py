@@ -97,6 +97,7 @@ class TestAppDispatchFullPipeline:
             send_to=[Target(kind="bot", name="default")],
         )
         async def ret_handler(env: Envelope, send: Any) -> list[Any]:
+            await asyncio.sleep(0)
             return [send_text("returned", target=Target(kind="bot", name="default"))]
 
         app.register_handler(ret_handler)
@@ -128,6 +129,7 @@ class TestAppDispatchFullPipeline:
             send_to=[Target(kind="bot", name="default")],
         )
         async def first(env: Envelope, send: Any) -> list[Any]:
+            await asyncio.sleep(0)
             order.append("first")
             from corepkg.contracts.intent import send_text as _send_text
 
@@ -135,6 +137,7 @@ class TestAppDispatchFullPipeline:
 
         @handler(rules=[KeywordRule("multi")], name="second", priority=20, block=False)
         async def second(env: Envelope, send: Any) -> None:
+            await asyncio.sleep(0)
             order.append("second")
 
         app.register_handler(first)

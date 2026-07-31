@@ -366,11 +366,9 @@ class MyAuditLogger(AuditPillar, AutoInjectable):
         self.bus.subscribe(IntentRaised, self._on_intent)
         self.bus.subscribe(HandlerFailed, self._on_failure)
 
-    def _on_intent(self, event):
-        ...
+    def _on_intent(self, event): ...
 
-    def _on_failure(self, event):
-        ...
+    def _on_failure(self, event): ...
 
 
 # 使用

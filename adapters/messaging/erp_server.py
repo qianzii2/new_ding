@@ -1,8 +1,8 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""ERP Server Source - FastAPI WebSocket 端点。.
+"""ERP Server Source - FastAPI WebSocket 端点..
 
-URL 路径 client_id 作为受信任 source.name(K-2 信任锚)。
-ERP payload 里的同名字段不采信。
+URL 路径 client_id 作为受信任 source.name(K-2 信任锚).
+ERP payload 里的同名字段不采信.
 """
 
 from __future__ import annotations
@@ -24,12 +24,12 @@ logger = get_logger(__name__)
 
 
 class _ErpServerSource(Source):
-    """用 FastAPI 起 WS 端点 /ws/{client_id}。."""
+    """用 FastAPI 起 WS 端点 /ws/{client_id}.."""
 
     def __init__(
         self,
         *,
-        bind_host: str = "0.0.0.0",  # ruff:ignore[hardcoded-bind-all-interfaces] - ERP WS 端点按预期需暴露给上游 ERP 网段
+        bind_host: str = "0.0.0.0",
         port: int = 8765,
     ) -> None:
         self.name = f"erp-server:{port}"
@@ -58,7 +58,7 @@ class _ErpServerSource(Source):
                 await self._ws_loop(websocket, client_id, dispatch)
             except WebSocketDisconnect:
                 logger.info("ERP 断开 | client_id=%s", client_id)
-            except Exception as exc:  # ruff:ignore[blind-except] - WS 边界:连接失败不传播
+            except Exception as exc:
                 logger.warning(
                     "ERP 连接异常 | client_id=%s | %s: %s",
                     client_id,
@@ -76,8 +76,8 @@ class _ErpServerSource(Source):
         )
         self._server = uvicorn.Server(config)
 
-        # 不阻塞:起一个后台 task 跑 serve,start() 立刻返回。
-        # 等待 started 真为 True,让 caller 拿到可连接状态。
+        # 不阻塞:起一个后台 task 跑 serve,start() 立刻返回.
+        # 等待 started 真为 True,让 caller 拿到可连接状态.
         self._task = asyncio.create_task(self._server.serve())
         for _ in range(200):
             if self._server.started:
@@ -96,7 +96,7 @@ class _ErpServerSource(Source):
             env = self._build_envelope(client_id, data)
             try:
                 await dispatch(env)
-            except Exception as exc:  # ruff:ignore[blind-except]
+            except Exception as exc:
                 logger.warning(
                     "ERP 消息 dispatch 异常 | %s: %s",
                     type(exc).__name__,

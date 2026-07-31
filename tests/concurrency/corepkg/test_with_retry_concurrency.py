@@ -22,6 +22,7 @@ class TestWithRetryConcurrency:
         attempt_counts: dict[int, int] = {}
 
         async def unreliable() -> int:
+            await asyncio.sleep(0)
             task_id = id(asyncio.current_task())
             attempt_counts[task_id] = attempt_counts.get(task_id, 0) + 1
             if attempt_counts[task_id] < 2:
@@ -40,6 +41,7 @@ class TestWithRetryConcurrency:
         attempt_counts: dict[int, int] = {}
 
         async def always_fail() -> int:
+            await asyncio.sleep(0)
             task_id = id(asyncio.current_task())
             attempt_counts[task_id] = attempt_counts.get(task_id, 0) + 1
             raise RuntimeError("perm")

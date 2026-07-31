@@ -1,10 +1,10 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Prolog 推理引擎适配器 — 为 AI 场景提供一阶逻辑推理能力。
+"""Prolog 推理引擎适配器 — 为 AI 场景提供一阶逻辑推理能力..
 
-使用 SWI-Prolog 通过 pyswip 进行 Python 集成。
-可选依赖：pip install pyswip（需要系统安装 SWI-Prolog）
+使用 SWI-Prolog 通过 pyswip 进行 Python 集成.
+可选依赖:pip install pyswip(需要系统安装 SWI-Prolog)
 
-使用方式：
+使用方式:
     from corepkg.contracts.prolog_adapter import PrologEngine
 
     engine = PrologEngine()
@@ -21,13 +21,14 @@
     if results:
         print(f"匹配结果: {results[0]['X']}")
 
-参考：
+参考:
 - SWI-Prolog: https://www.swi-prolog.org/
 - pyswip: https://github.com/yuce/pyswip
 """
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,18 +54,25 @@ class PrologError(Exception):
 class PrologEngine:
     """Prolog 推理引擎封装.
 
-    提供知识库加载和查询能力。
-    当 pyswip 不可用时，所有操作变为空操作（优雅降级）。
+    提供知识库加载和查询能力.
+    当 pyswip 不可用时,所有操作变为空操作(优雅降级).
 
     Attributes:
         knowledge_base_dir: 知识库文件目录, 默认为 rules
-        strict: 严格模式，未找到知识库时抛出异常
+        strict: 严格模式,未找到知识库时抛出异常
     """
 
     knowledge_base_dir: Path = field(default_factory=lambda: Path("corepkg/rules"))
     strict: bool = False
 
     def __post_init__(self) -> None:
+        """初始化 Prolog 引擎实例.
+
+        设置知识库路径,检测 pyswip 可用性,创建 Prolog 实例.
+
+        Raises:
+            PrologError: 初始化失败时抛出.
+        """
         if isinstance(self.knowledge_base_dir, str):
             self.knowledge_base_dir = Path(self.knowledge_base_dir)
         self._prolog: _PrologImpl | None = None
@@ -76,7 +84,8 @@ class PrologEngine:
                 self._prolog = _PrologImpl()
             except Exception as e:
                 self._available = False
-                raise PrologError(f"初始化 Prolog 引擎失败: {e}") from e
+                msg = f"初始化 Prolog 引擎失败: {e}"
+                raise PrologError(msg) from e
 
     @property
     def is_available(self) -> bool:
@@ -95,23 +104,26 @@ class PrologEngine:
         """
         if not self._available:
             if self.strict:
-                raise PrologError("Prolog 引擎不可用")
+                msg = "Prolog 引擎不可用"
+                raise PrologError(msg)
             return
 
         pl_path = self.knowledge_base_dir / pl_file
         if not pl_path.exists():
             if self.strict:
-                raise FileNotFoundError(f"知识库文件不存在: {pl_path}")
+                msg = f"知识库文件不存在: {pl_path}"
+                raise FileNotFoundError(msg)
             return
 
         if pl_file in self._loaded_rules:
             return
 
         try:
-            self._prolog.consult(str(pl_path))  # type: ignore
+            self._prolog.consult(str(pl_path))  # type: ignore[operator]
             self._loaded_rules.add(pl_file)
         except Exception as e:
-            raise PrologError(f"加载知识库 {pl_file} 失败: {e}") from e
+            msg = f"加载知识库 {pl_file} 失败: {e}"
+            raise PrologError(msg) from e
 
     def query(self, goal: str, bindings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """执行 Prolog 查询.
@@ -139,16 +151,14 @@ class PrologEngine:
                     continue
                 value_str = str(value).replace("'", "\\'")
                 fact = f"env({key}, '{value_str}')"
-                try:
-                    self._prolog.assertz(fact)  # type: ignore
-                except Exception:
-                    pass  # 忽略断言失败
+                with contextlib.suppress(Exception):
+                    self._prolog.assertz(fact)  # type: ignore[operator]
 
         try:
-            results = list(self._prolog.query(goal))  # type: ignore
-            return results
+            return list(self._prolog.query(goal))  # type: ignore[operator]
         except Exception as e:
-            raise PrologError(f"查询 '{goal}' 失败: {e}") from e
+            msg = f"查询 '{goal}' 失败: {e}"
+            raise PrologError(msg) from e
 
     def matches(self, bindings: dict[str, Any]) -> bool:
         """判断是否有匹配的规则.
@@ -184,9 +194,10 @@ class PrologEngine:
             return
 
         try:
-            self._prolog.retractall("env(_,_)")  # type: ignore
+            self._prolog.retractall("env(_,_)")  # type: ignore[operator]
         except Exception as e:
-            raise PrologError(f"重置引擎失败: {e}") from e
+            msg = f"重置引擎失败: {e}"
+            raise PrologError(msg) from e
 
 
 _PROLOG_ENGINE: PrologEngine | None = None
@@ -202,7 +213,6 @@ def get_prolog_engine() -> PrologEngine:
     global _PROLOG_ENGINE
     if _PROLOG_ENGINE is None:
         with _PROLOG_LOCK:
-            # 双重检查: 已有其他线程在锁内创建
             if _PROLOG_ENGINE is None:
                 _PROLOG_ENGINE = PrologEngine()
     return _PROLOG_ENGINE
