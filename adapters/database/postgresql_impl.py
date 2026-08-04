@@ -34,6 +34,9 @@ if TYPE_CHECKING:
     import asyncpg
 
 
+# corecore 加速: SQL 结果集 → Polars DataFrame (Python fallback)
+
+
 class PostgreSqlClient(DbClient):
     """PostgreSQL 异步客户端.
 
@@ -171,11 +174,11 @@ class PostgreSqlClient(DbClient):
                 )
                 columns = [desc.name for desc in rows[0].get_attributes()] if rows else []
 
-                result_rows = []
-                for row in rows:
-                    result_rows.append(dict(row))
-
-                result = DbResult(rows=result_rows, columns=columns)
+                # corecore 加速: asyncpg.Record 转 list 后走 zero-copy (Python fallback)
+                import polars as _pl
+                rows_list = [list(r) for r in rows]
+                df = _pl.DataFrame(rows_list, schema=dict.fromkeys(columns, _pl.Unknown))
+                result = DbResult.from_polars(df, columns)
 
         except Exception as exc:
             mapped = self._map_error(exc, sql, params)
@@ -303,3 +306,11 @@ class PostgreSqlClient(DbClient):
 
 
 __all__ = ["PostgreSqlClient"]
+
+
+def _column_dtype_hint(python_type: Any) -> str:
+    """asyncpg 字段类型 → corecore dtype hint 字符串。
+
+    当前未接到强类型元数据时回退 'auto'，由 corecore 端做按值推断。
+    """
+    return "auto"

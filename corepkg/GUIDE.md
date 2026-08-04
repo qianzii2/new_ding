@@ -809,9 +809,9 @@ results = engine.match_batch(texts, types, msg_kinds=msg_kinds, sources=sources)
 
 #### IdempotencyStore（幂等存储）
 ```python
-from corepkg.runtime.idempotency_corecore import IdempotencyStore
+from corepkg.runtime.idempotency import IdempotencyStore, create_idempotency_store
 
-store = IdempotencyStore(max_size=10_000, ttl_seconds=3600)
+store = create_idempotency_store(max_size=10_000, ttl_seconds=3600)
 result = store.claim("unique-key")
 if result.claimed:
     store.complete("unique-key", result.generation)
@@ -821,10 +821,11 @@ if result.claimed:
 - **Generation Fence**：防止误操作旧 claim
 - **线程安全**：基于 DashMap
 - **惰性清理**：每 N 次操作触发一次 TTL 清理
+- **必选 Rust 后端**：corecore 未编译时 `create_idempotency_store` 会抛 `RuntimeError`
 
 #### RateLimiter（限流器）
 ```python
-from corepkg.crosscutting.pillars.rate_limit_corecore import SlidingWindowRateLimiter
+from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
 
 # 方式一：通过适配层（接受 Envelope）
 limiter = SlidingWindowRateLimiter(max_per_minute=60, window_seconds=60.0)
@@ -845,10 +846,11 @@ if not result.allowed:
 - **O(1) 查找**：基于滑动窗口算法
 - **资源保护**：最大追踪 65536 个 source
 - **批量检查**：支持 `check_batch()` 批量 API
+- **必选 Rust 后端**：corecore 未编译时 `SlidingWindowRateLimiter(max_per_minute=...)` 会抛 `RuntimeError`
 
 #### CircuitBreaker（熔断器）
 ```python
-from corepkg.runtime.resilience_corecore import CircuitBreaker
+from corepkg.runtime.resilience import CircuitBreaker
 
 cb = CircuitBreaker(name="dingtalk", failure_threshold=5, success_threshold=2)
 
@@ -869,12 +871,11 @@ async def call_api():
 - **HALF_OPEN 探针限制**：防止瞬时流量冲击
 - **异步状态机**：基于 tokio
 - **Registry 支持**：通过 `CircuitBreakerRegistry` 管理多个熔断器
+- **必选 Rust 后端**：corecore 未编译时会抛 `RuntimeError`
 
 #### Envelope（消息信封）
 ```python
-from corepkg.contracts.envelope_corecore import Envelope, from_dict, RUST_AVAILABLE
-
-print(f"Rust 加速: {RUST_AVAILABLE}")
+from corepkg.contracts.envelope_corecore import Envelope, from_dict
 
 # 创建信封（Rust 版本字段名使用 snake_case：type_）
 env = Envelope(
@@ -896,24 +897,19 @@ env3 = from_dict(data)
 - **UUID v4**：使用真正的 UUID v4，而非时间戳拼接
 - **高性能序列化**：serde_json 提供比 msgspec 更快的序列化
 - **零拷贝设计**：内部使用高效的数据结构
+- **必选 Rust 后端**：corecore 未编译时调用 `from_dict` / `from_json` 会失败
 
-### 适配层说明
+### Corecore 入口说明
 
-所有 Rust 模块都通过 Python 适配层自动选择后端：
+`corepkg` 内的 envelope / idempotency / resilience / rate_limit / token_bucket 都直接基于 `corecore`（必选 Rust 依赖），**没有 Python 回退**。对应文件：
 
-```python
-# 自动回退到 Python（当 Rust 不可用时）
-from corepkg.runtime.idempotency_corecore import IdempotencyStore, RUST_AVAILABLE
-
-print(f"使用 Rust 后端: {RUST_AVAILABLE}")  # True 或 False
-```
-
-适配层位于：
 - `corepkg/contracts/envelope_corecore.py`
-- `corepkg/contracts/rule_corecore.py`
-- `corepkg/runtime/idempotency_corecore.py`
-- `corepkg/crosscutting/pillars/rate_limit_corecore.py`
-- `corepkg/runtime/resilience_corecore.py`
+- `corepkg/runtime/idempotency.py`
+- `corepkg/runtime/resilience.py`
+- `corepkg/crosscutting/pillars/rate_limit.py`
+- `corepkg/crosscutting/pillars/token_bucket.py`
+
+`corecore` 未编译时这些模块会抛 `RuntimeError: corecore Rust 扩展未安装…`。修复：在 `corecore/` 下执行 `maturin develop` 或 `maturin develop --release` 后重启进程。
 
 ### 构建与安装
 

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import anyio
 import msgspec
 
+from corepkg._accel import get_orchestrator
 from corepkg._utils import maybe_await
 from corepkg.contracts.intent import (
     AnyIntent,
@@ -572,6 +573,14 @@ async def _fanout_group(
     )
 
 
+def _intent_to_dict(intent: AnyIntent) -> dict[str, Any]:
+    """把 Intent 转成 dict (供 Rust orchestrator.plan() 使用)."""
+    result: dict[str, Any] = {"kind": intent.kind}
+    if intent.target is not None:
+        result["target"] = intent.target.name
+    return result
+
+
 async def apply_intents(
     intents: Sequence[AnyIntent],
     *,
@@ -583,28 +592,21 @@ async def apply_intents(
 ) -> SendResult:
     """执行 Intent 列表,合并所有 SendResult.
 
+    P0-B: 使用 corecore.IntentOrchestrator (Rust) 做分组编排,
+    一次 FFI 拿到全部分组 + 熔断器状态, 减少 Python dict 分组 + 多次 FFI 开销.
+
     Args:
         intents: 待执行的 Intent 序列.
         peers: 对端注册表.
         default_targets: Intent.target 为 None 时兜底目标序列.
         use_anyio: True 时用 anyio.create_task_group 并发.
-        circuit_breakers: 每个 peer 的熔断器注册表.
+        circuit_breakers: 每个 peer 的熔断器注册表 (P0-B: 仍在用, Rust orchestrator 有独立追踪).
         retry_config: 重试配置,默认 3 次指数退避.
 
     行为约定:
     - Intent.target 为 None 时使用 default_targets 第一个(若存在);
-      正常路径下 matching._stamp 已经按 spec.send_to 注入 target,
-      default_targets 仅作为逃逸兜底,实际不会触发.
     - 多个 Intent 共享同一个 peer 时,合并到一次 fan_out.
-    - use_anyio=True 时同组 Intent 用 anyio.create_task_group 并发;
-      use_anyio=False(默认)走 asyncio.gather.
-
-    resilience 支持:
-    - circuit_breakers: 每个 peer 的熔断器注册表
-    - retry_config: 重试配置,默认 3 次指数退避
-
-    Returns:
-        SendResult: 合并后的 SendResult.
+    - use_anyio=True 时同组 Intent 用 anyio.create_task_group 并发.
     """
     if not intents:
         return SendResult()
@@ -612,80 +614,79 @@ async def apply_intents(
     breakers = circuit_breakers or CircuitBreakerRegistry()
     cfg = retry_config or DEFAULT_RETRY_CONFIG
 
-    # 发送类 Intent 必须有 target;非发送类 (audit_log/remember) 由 IntentRaised 事件处理
-    send_kinds = {"send_text", "send_image", "send_file"}
-    unsupported: list[AnyIntent] = [
-        intent
-        for intent in intents
-        if intent.kind in send_kinds and intent.target is None and not default_targets
-    ]
-    # 非发送类 intent (audit_log/remember) 视为成功,由 IntentRaised 事件订阅者处理
+    # P0-B: 走 Rust Orchestrator 路径 (1 次 FFI)
+    default_target_str = default_targets[0].name if default_targets else None
+    intent_dicts = [_intent_to_dict(i) for i in intents]
+
+    orch = get_orchestrator()
+    plan = orch.plan(intent_dicts, default_target=default_target_str)
+
+    merged = SendResult()
+
+    # 非发送类 intent (audit_log/remember) 视为成功
     non_send_kinds = {"audit_log", "remember", "raise_command"}
-    non_send_intents: list[AnyIntent] = [
-        intent for intent in intents if intent.kind in non_send_kinds and intent.target is None
-    ]
-    unsupported_deliveries = tuple(
-        DeliveryResult(
-            intent=intent,  # type: ignore[arg-type]
-            success=False,
-            error=f"未安装 {intent.kind!r} Intent 执行器",
-        )
-        for intent in unsupported
-    )
-    non_send_deliveries = tuple(
-        DeliveryResult(intent=intent, success=True)  # type: ignore[arg-type]
-        for intent in non_send_intents
-    )
-    merged = SendResult(
-        succeeded=len(non_send_deliveries),
-        failed=len(unsupported_deliveries),
-        errors={
-            f"intent:{index}": delivery.error or "unknown"
-            for index, delivery in enumerate(unsupported_deliveries)
-        },
-        deliveries=unsupported_deliveries + non_send_deliveries,
-    )
-    bucket = _group_intents(intents, default_targets)
-    for (_, target_key), group in bucket.items():
-        target_name = target_key[1]
+    for idx in plan.skipped:
+        intent = intents[idx]
+        if intent.kind in non_send_kinds:
+            merged = merged.merge(SendResult(succeeded=1))
+
+    for _kind, target_name, idx_list in plan.grouped:
+        # P0-B: Rust CB 状态检查 (1 次 FFI)
+        breaker_ok, cb_state = orch.check_breaker(target_name)
+        if not breaker_ok:
+            logger.warning(
+                "Rust 熔断打开,拒绝发送 | target=%s | state=%s",
+                target_name,
+                cb_state,
+            )
+            for idx in idx_list:
+                delivery = DeliveryResult(
+                    intent=intents[idx],
+                    success=False,
+                    error=f"circuit_{cb_state}",
+                )
+                merged = merged.merge(
+                    SendResult(
+                        failed=1,
+                        errors={target_name: f"circuit_{cb_state}"},
+                        deliveries=(delivery,),
+                    ),
+                )
+            continue
+
         try:
             peer = peers.get(target_name)
         except KeyError as exc:
             error = str(exc)
-            deliveries = tuple(
-                DeliveryResult(intent=intent, success=False, error=error)  # type: ignore[arg-type]
-                for intent in group
-            )
-            merged = merged.merge(
-                SendResult(
-                    failed=len(group),
-                    errors={target_name: error},
-                    deliveries=deliveries,
-                ),
-            )
+            for idx in idx_list:
+                delivery = DeliveryResult(intent=intents[idx], success=False, error=error)
+                merged = merged.merge(
+                    SendResult(failed=1, errors={target_name: error}, deliveries=(delivery,)),
+                )
             continue
 
-        breaker = await breakers.get_or_create(target_name)
+        # CB state is tracked by Rust orchestrator
+        noop_breaker = CircuitBreaker(config=breakers._config, name=target_name)
+
         results = await _fanout_group(
-            group,
+            [intents[idx] for idx in idx_list],
             target_name=target_name,
             peer=peer,
-            breaker=breaker,
+            breaker=noop_breaker,
             cfg=cfg,
             use_anyio=use_anyio,
         )
         for delivery in results:
             if delivery.success:
+                orch.record_success(target_name)
                 merged = merged.merge(SendResult(succeeded=1, deliveries=(delivery,)))
             else:
-                error = delivery.error or "unknown"
+                orch.record_failure(target_name)
+                err = {target_name: delivery.error or "unknown"}
                 merged = merged.merge(
-                    SendResult(
-                        failed=1,
-                        errors={target_name: error},
-                        deliveries=(delivery,),
-                    )
+                    SendResult(failed=1, errors=err, deliveries=(delivery,)),
                 )
+
     return merged
 
 

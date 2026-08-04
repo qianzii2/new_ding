@@ -20,11 +20,9 @@
 | `peer.py` | `Peer` ABC、`PeerRegistry`、`BotInstance`、`ErpInstance`、`DingtalkToken`（懒加载） |
 | `source.py` | `Source` ABC、`StubSource`、`StubSink` |
 | `ports.py` | 平台无关抽象：`MessageChannel`、`EventStream`、`Storage`、`Cache`、`CrawlerClient` |
-| `resilience.py` | `CircuitBreaker`（熔断器）、`with_retry`（重试包装器） |
-| `resilience_corecore.py` | Rust 加速版 CircuitBreaker（自动回退到 resilience.py） |
+| `resilience.py` | `CircuitBreaker`（基于 `corecore` 的 Rust 熔断器，无 Python 回退）、`with_retry`（重试包装器） |
 | `health_monitor.py` | `HealthMonitor`（Phi Accrual 故障检测）、`HealthStatus`、`PeerHealthStatus`、`PeerHealthConfig` |
-| `idempotency.py` | `IdempotencyCache`、`InMemoryIdempotencyCache` |
-| `idempotency_corecore.py` | Rust 加速版 IdempotencyStore（自动回退到 idempotency.py） |
+| `idempotency.py` | 基于 `corecore` 的 `IdempotencyStore` / `create_idempotency_store`（无 Python 回退） |
 | `reconnect.py` | `ReconnectFSM`（WebSocket 重连状态机） |
 | `trace.py` | `TraceContext`（trace_id 上下文管理） |
 | `logging.py` | `get_logger()`（统一日志，trace_id 自动注入） |

@@ -13,7 +13,7 @@
 | 文件 | 说明 |
 |------|------|
 | `envelope.py` | `Envelope`（统一消息体）、`SourceRef`（来源）、`Target`（目标）、`MsgKind`、`SourceKind` |
-| `envelope_corecore.py` | Envelope 适配层（Rust 后端 + Python 回退 + FlatBuffers 序列化） |
+| `envelope_corecore.py` | Rust `corecore.envelope` 的兼容入口（`Envelope` / `from_dict` / `FlatBuffersSerializer`）。无 Python 回退——`corecore` 未编译时 `from_dict` 会失败 |
 | `intent.py` | `Intent`（声明式意图）、`IntentKind` + 工厂函数 `send_text/send_image/send_file/audit_log/remember/raise_command` |
 | `rule.py` | `Rule`（协议）+ `RegexRule/KeywordRule/AllRule/AnyRule/MsgKindRule/SourceRule/TypeRule` 等实现 |
 | `prolog_rule.py` | `PrologRule`（Prolog 知识规则） |

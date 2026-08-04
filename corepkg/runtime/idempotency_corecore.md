@@ -1,23 +1,31 @@
 # Idempotency Store Adapter
 
-> **模块**: `corepkg.runtime.idempotency_corecore`
+> **模块**: `corepkg.runtime.idempotency_corecore`（已合并入 `corepkg.runtime.idempotency`）
 
-本模块提供 Rust 加速版的幂等存储，同时保持与原始 `corepkg.runtime.idempotency` 的 API 兼容。
+> 本文档为旧路径适配层说明。当前实现已经把 Rust 集成直接放进 `corepkg/runtime/idempotency.py`，**没有 Python 回退**。推荐直接使用 `corepkg.runtime.idempotency`：
+
+```python
+from corepkg.runtime.idempotency import (
+    IdempotencyStore,
+    create_idempotency_store,
+)
+```
+
+原 `corepkg.runtime.idempotency_corecore` 模块路径已不再导出。
 
 ## 设计目标
 
 1. **原子操作**: claim/complete/release 原子执行，无竞态条件
-2. **自动回退**: Rust 扩展不可用时自动回退到纯 Python 实现
-3. **零改动**: 业务代码无需修改，直接替换导入路径即可
+2. **必选 Rust 后端**: corecore 未编译时 `create_idempotency_store` 会抛 `RuntimeError`
+3. **零改动**: 业务代码无需修改，直接使用 `corepkg.runtime.idempotency` 即可
 
 ## 架构
 
 ```
-corepkg.runtime.idempotency_corecore
+corepkg.runtime.idempotency
                     │
-                    ├── [Rust 可用] ──► corecore.idempotency (PyIdempotencyStore)
-                    │
-                    └── [Rust 不可用] ──► corepkg.runtime.idempotency (InMemoryIdempotencyCache)
+                    └──► corecore.idempotency (PyIdempotencyStore)
+                          └──► 失败时 RuntimeError（无 Python 回退）
 ```
 
 ## 使用方法
@@ -25,19 +33,16 @@ corepkg.runtime.idempotency_corecore
 ### 基础用法
 
 ```python
-from corepkg.runtime.idempotency_corecore import (
+from corepkg.runtime.idempotency import (
     IdempotencyStore,
-    create_store,
-    RUST_AVAILABLE,
+    create_idempotency_store,
 )
-
-print(f"Rust 加速: {RUST_AVAILABLE}")
 
 # 方式一：直接创建
 store = IdempotencyStore(max_size=10_000, ttl_seconds=3600)
 
 # 方式二：使用工厂函数
-store = create_store(max_size=10_000, ttl_seconds=3600)
+store = create_idempotency_store(max_size=10_000, ttl_seconds=3600)
 ```
 
 ### 幂等操作
@@ -120,3 +125,4 @@ print(f"当前条目数: {len(store)}")
 1. **TTL 清理**: Rust 版本在后台自动清理过期条目
 2. **内存管理**: 达到 max_size 时会 LRU 淘汰旧条目
 3. **批量操作**: 高频场景优先使用批量 API 减少 FFI 开销
+4. **必选依赖**: corecore 未编译时 `create_idempotency_store` 会抛 `RuntimeError`，无 Python 回退

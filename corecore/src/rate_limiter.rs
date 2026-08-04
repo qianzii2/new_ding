@@ -50,7 +50,7 @@ fn validate_max_per(max: usize) -> PyResult<usize> {
     Ok(max)
 }
 
-#[pyclass(module = "corecore", name = "RateLimitResult")]
+#[pyclass(module = "corecore", name = "RateLimitResult", skip_from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PyRateLimitResult {
     #[pyo3(get)]
@@ -210,7 +210,7 @@ impl PySlidingWindowRateLimiter {
         let max = self.max_per_window;
         let window = self.window_seconds;
         let now = monotonic_secs();
-        py.allow_threads(move || -> Vec<PyRateLimitResult> {
+        py.detach(move || -> Vec<PyRateLimitResult> {
             let mut guard = buckets.lock();
             let mut out = Vec::with_capacity(requests.len());
             let near_limit = guard.len() >= MAX_TRACKED_SOURCES;

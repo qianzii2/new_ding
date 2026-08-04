@@ -56,38 +56,43 @@ class _MemorySagaStore:
         """
         return self._items.get(saga_id)
 
+    async def clear(self) -> None:
+        """清除所有 Saga 状态 (测试用)."""
+        self._items.clear()
+
     async def list_by_status(self, status: str) -> list[str]:
         """返回当前最末 step status == status 的 saga_id 列表.
 
-        Args:
-            status: 要匹配的状态.
-
-        Returns:
-            list[str]: 匹配的 saga_id 列表.
+        返回顺序按 updated_at DESC（最新优先）。
         """
-        out: list[str] = []
+        matched: list[tuple[float, str]] = []
         for sid, item in self._items.items():
             steps = item.get("steps") or []
             if not steps:
                 continue
             if steps[-1].get("status") == status:
-                out.append(sid)
-        return out
+                ts = item.get("updated_at", 0.0)
+                matched.append((ts, sid))
+        # Sort by updated_at DESC
+        matched.sort(key=lambda x: x[0], reverse=True)
+        return [sid for _, sid in matched]
 
     async def list_running(self) -> list[str]:
         """List saga IDs that are currently running."""
         return await self.list_by_status(_RUNNING_STATUS)
 
     async def list_failed(self) -> list[str]:
-        """List saga IDs that have failed (any failure status)."""
-        out: list[str] = []
+        """List saga IDs that have failed (any failure status), sorted by updated_at DESC."""
+        matched: list[tuple[float, str]] = []
         for sid, item in self._items.items():
             steps = item.get("steps") or []
             if not steps:
                 continue
             if steps[-1].get("status") in _FAILED_STATUSES:
-                out.append(sid)
-        return out
+                ts = item.get("updated_at", 0.0)
+                matched.append((ts, sid))
+        matched.sort(key=lambda x: x[0], reverse=True)
+        return [sid for _, sid in matched]
 
     async def delete(self, saga_id: str) -> bool:
         """Delete saga state.

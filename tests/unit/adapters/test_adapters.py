@@ -355,7 +355,7 @@ class _TestErpInstance:
         data = json.loads(sent[0])
         expect_equal(data["type"], "erp.reply", 'data["type"] == "erp.reply"')
         expect_equal(data["payload"]["content"], "hello", 'data["payload"]["content"] == "hello"')
-        expect_equal(data["payload"]["from"], "erp1", 'data["payload"]["from"] == "erp1"')
+        expect_equal(data["payload"]["sender"], "erp1", 'data["payload"]["sender"] == "erp1"')
         expect_equal(data["source"], "app", 'data["source"] == "app"')
 
     @staticmethod

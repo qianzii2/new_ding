@@ -6,18 +6,28 @@
 
 ```
 src/
-├── lib.rs              # PyO3 模块入口
-├── rule_engine.rs      # 规则匹配引擎（LRU + AC 自动机）
-├── idempotency.rs      # 线程安全的幂等存储
-├── rate_limiter.rs     # 滑动窗口限流器
-├── token_bucket.rs     # 令牌桶限流器
-├── circuit_breaker.rs  # 异步熔断器
-├── envelope.rs         # 消息信封处理（serde_json）
-├── flatbuffers_serde.rs # FlatBuffers 可选序列化
+├── lib.rs                # PyO3 模块入口
+├── rule_engine.rs        # 规则匹配引擎（LRU + AC 自动机）
+├── idempotency.rs        # 线程安全的幂等存储
+├── rate_limiter.rs       # 滑动窗口限流器
+├── token_bucket.rs       # 令牌桶限流器
+├── circuit_breaker.rs    # 异步熔断器
+├── envelope.rs           # 消息信封处理（serde_json）
+├── flatbuffers_serde.rs  # FlatBuffers 可选序列化
+│
+│   # ===== adapters 性能加速 (PR-corecore-adapters) =====
+├── db_row_decoder.rs     # DB 行集 → Polars DataFrame
+├── ttl_cache.rs          # O(1) LRU + 懒过期
+├── snapshot_io.rs        # DuckDB 元数据表 IO
+├── dispatch_parser.rs    # simd-json → Polars
+├── sql_builder.rs        # Pagination / Insert / Update / Upsert
+├── saga_batch_reader.rs  # Saga N+1 优化
+│
 └── utils/
-    ├── mod.rs          # 工具模块统一导出
-    ├── lru.rs         # LRU 缓存实现
-    └── time.rs        # 时间工具（单调时钟）
+    ├── mod.rs            # 工具模块统一导出
+    ├── lru.rs            # LRU 缓存实现
+    ├── time.rs           # 时间工具（单调时钟）
+    └── arrow_bridge.rs   # Polars 列构造工具
 ```
 
 ## 模块概览
@@ -255,6 +265,195 @@ impl PyEnvelope {
 
 **lru.rs：** LRU 缓存实现，基于 `lru` crate
 **time.rs：** 时间相关工具，使用单调时钟 `std::time::Instant`
+**arrow_bridge.rs：** 列优先构造 Polars Series / 从 `PyObject` 转 `AnyValue` 的工具，被 `db_row_decoder` / `snapshot_io` / `dispatch_parser` 共享
+
+### db_row_decoder.rs（adapters 加速）
+
+将 aiomysql / asyncpg 返回的 `list[tuple]` 直接转成 Polars DataFrame，替代 Python 端的 `dict(row)` 循环。
+
+**关键特性：**
+- 列优先构造 Polars Series（避免 row→column 二次遍历）
+- `py.allow_threads` 释放 GIL
+- 类型推断在 Rust 端完成（按 `dtype_hint`）
+- 同时支持 MySQL (`aiomysql`) 与 PostgreSQL (`asyncpg`) 结果集
+
+**公开 API：**
+```rust
+pub struct PyColumnSchema {
+    pub name: String,
+    pub dtype_hint: String,
+}
+
+pub fn decode_mysql_rows(
+    rows: Vec<Vec<PyObject>>,
+    schemas: Vec<PyColumnSchema>,
+    allow_threads: Option<bool>,
+) -> PyResult<PyDataFrame>;
+
+pub fn decode_pg_rows(
+    rows: Vec<Vec<PyObject>>,
+    schemas: Vec<PyColumnSchema>,
+    allow_threads: Option<bool>,
+) -> PyResult<PyDataFrame>;
+```
+
+### ttl_cache.rs（adapters 加速）
+
+O(1) LRU + 懒过期 + parking_lot 的高性能缓存，替代 `adapters/storage/ttl_cache.py` 的纯 Python 实现。
+
+**关键特性：**
+- LRU 驱逐 O(1)（用 `lru` crate 替代原 Python `min()` 全表扫描）
+- 过期检查分摊（每次 set 触发一次惰性清理）
+- Hook 调用释放 GIL
+- 字段 `hits` / `misses` / `evictions_ttl` / `evictions_lru` / `evictions_manual` 与 Python dataclass 兼容
+
+**公开 API：**
+```rust
+pub struct PyTtlCache;
+pub struct PyCacheStats {
+    pub hits: u64, pub misses: u64,
+    pub evictions_ttl: u64, pub evictions_lru: u64, pub evictions_manual: u64,
+    pub sets: u64, pub deletes: u64,
+    pub size: usize, pub max_size: usize,
+}
+
+impl PyTtlCache {
+    pub fn py_new(default_ttl_secs: Option<f64>, max_size: Option<usize>) -> PyResult<Self>;
+    pub fn get(&self, key: &str, default: Option<PyObject>) -> PyResult<PyObject>;
+    pub fn set(&self, key: String, value: PyObject, ttl_secs: Option<f64>) -> PyResult<()>;
+    pub fn delete(&self, key: &str) -> PyResult<bool>;
+    pub fn clear(&self);
+    pub fn stats(&self) -> PyCacheStats;
+    pub fn add_before_set_hook(&mut self, hook: PyObject);
+    pub fn add_after_get_hook(&mut self, hook: PyObject);
+    pub fn add_evict_hook(&mut self, hook: PyObject);
+}
+
+pub fn cache_stats_dict(stats: &PyCacheStats) -> HashMap<String, u64>;
+pub fn monotonic_seconds() -> f64;
+```
+
+### snapshot_io.rs（adapters 加速）
+
+DuckDB 元数据 IO（`snapshots` 表）走 Rust 直读直写，绕开 Python `duckdb` 绑定的部分 FFI。
+
+**关键特性：**
+- `snapshot_save_meta` 走 `duckdb` crate 直连（事务 + 批量 INSERT）
+- `snapshot_list_tables` / `snapshot_list_snapshots` / `snapshot_load_latest` 同样 Rust 直连
+- 表名严格校验正则（与 Python 版一致）
+- 释放 GIL（`py.allow_threads`）
+
+**公开 API：**
+```rust
+pub fn snapshot_save_meta(
+    db_path: &str, table_name: &str,
+    snapshot_name: &str, meta_json: &str,
+) -> PyResult<()>;
+
+pub fn snapshot_load_latest(
+    db_path: &str, table_name: &str, source: Option<&str>,
+) -> PyResult<Option<(PyDataFrame, String)>>;
+
+pub fn snapshot_list_tables(db_path: &str) -> PyResult<Vec<String>>;
+pub fn snapshot_list_snapshots(db_path: &str, table_name: &str) -> PyResult<Vec<String>>;
+pub fn snapshot_delete(db_path: &str, snapshot_name: &str) -> PyResult<bool>;
+```
+
+### dispatch_parser.rs（adapters 加速）
+
+dispatch 系统的 JSON 响应 → Polars DataFrame，simd-json 解析 + 列优先 Series 构造。
+
+**关键特性：**
+- `simd-json` 替代 `serde_json`（2-3× 速度）
+- 三个 fetch 函数 (`queue_status` / `daily_touch` / `touch_records`) 字段集合与原 Python 版**完全一致**
+- `py.allow_threads` 释放 GIL
+
+**公开 API：**
+```rust
+pub fn parse_queue_status(
+    json_str: &str, session_fetched_at: &str,
+) -> PyResult<PyDataFrame>;
+
+pub fn parse_daily_touch(
+    json_str: &str, session_fetched_at: &str,
+) -> PyResult<PyDataFrame>;
+
+pub fn parse_touch_records(
+    json_str: &str, session_fetched_at: &str,
+) -> PyResult<PyDataFrame>;
+```
+
+### sql_builder.rs（adapters 加速）
+
+分页 SQL 与 INSERT / UPDATE / UPSERT 字符串构造，`std::fmt::Write` 一次成型。
+
+**关键特性：**
+- `Pagination` 类与原 Python 版字段一致
+- `page` / `page_size` / `order_dir` 在 `#[new]` 签名校验
+- 参数原样透传（不转字符串），保持 None → NULL 语义
+
+**公开 API：**
+```rust
+pub struct PyPagination {
+    pub table: String, pub columns: String,
+    pub page: usize, pub page_size: usize,
+    pub order_by: Option<String>, pub order_dir: Option<String>,
+}
+
+impl PyPagination {
+    pub fn py_new(...) -> PyResult<Self>;
+    pub fn where_clause(&mut self, condition: &str, params: Vec<PyObject>) -> PyResult<()>;
+    pub fn offset(&self) -> usize;
+    pub fn limit(&self) -> usize;
+    pub fn build(&self, py: Python<'_>) -> PyResult<(String, Vec<PyObject>)>;
+    pub fn build_count(&self, py: Python<'_>) -> PyResult<(String, Vec<PyObject>)>;
+}
+
+pub fn build_insert(
+    table: &str, data_dict: HashMap<String, PyObject>,
+    placeholder: Option<&str>,
+) -> PyResult<(String, Vec<PyObject>)>;
+
+pub fn build_update(
+    table: &str, data_dict: HashMap<String, PyObject>,
+    where_clause: &str, where_params: Vec<PyObject>,
+    placeholder: Option<&str>,
+) -> PyResult<(String, Vec<PyObject>)>;
+
+pub fn build_upsert(
+    table: &str, data_dict: HashMap<String, PyObject>,
+    unique_columns: Vec<String>, placeholder: Option<&str>,
+) -> PyResult<(String, Vec<PyObject>)>;
+
+pub fn sanitize_identifier(identifier: &str) -> PyResult<String>;
+```
+
+### saga_batch_reader.rs（adapters 加速）
+
+解决 Saga history 的 N+1 查询：1 次 SQL 完成所有 saga_id 关联数据加载，`steps_json` 用 simdjson 解析。
+
+**关键特性：**
+- `batch_get_sagas([saga_id, ...])` 一次 SQL 取所有
+- `list_by_workflow` / `list_by_time_range` 走 DuckDB 直接排序 + limit
+- 时间戳统一为 `f64`（UNIX seconds）入参
+- `steps_json` 解析失败兜底为 `[]`，不阻塞
+
+**公开 API：**
+```rust
+pub fn batch_get_sagas(
+    db_path: &str, saga_ids: Vec<String>,
+) -> PyResult<Vec<PyObject>>;  // 每条 dict 含 saga_id / workflow_name / updated_at / steps
+
+pub fn list_by_workflow(
+    db_path: &str, workflow_name: String, limit: Option<usize>,
+) -> PyResult<Vec<PyObject>>;
+
+pub fn list_by_time_range(
+    db_path: &str, start: f64, end: f64,
+    workflow_name: Option<String>, status: Option<String>,
+    limit: Option<usize>,
+) -> PyResult<Vec<PyObject>>;
+```
 
 ## 依赖
 
@@ -275,6 +474,11 @@ impl PyEnvelope {
 | flatbuffers | 25.12.19 | 可选高性能二进制序列化 |
 | aho-corasick | 1 | AC 自动机多模式匹配 |
 | uuid | 1 | UUID v4 生成 |
+| polars | 0.46 | adapters Polars DataFrame 支持 |
+| pyo3-polars | 0.18 | Rust↔Python Polars 零拷贝桥接 |
+| arrow / arrow-array / arrow-schema | 55 | Arrow C Data Interface |
+| duckdb | 1.3 | Rust DuckDB 直接 IO（snapshot_io / saga_batch_reader） |
+| simd-json | 0.13 | dispatch_parser / saga_batch_reader JSON hot path |
 
 ## PyO3 约定
 

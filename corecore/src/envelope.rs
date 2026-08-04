@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::utils::time::monotonic_secs;
 
-#[pyclass(module = "corecore", name = "Envelope")]
+#[pyclass(module = "corecore", name = "Envelope", from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PyEnvelope {
     #[pyo3(get)]
@@ -120,7 +120,7 @@ impl PyEnvelope {
             env.type_ = v.extract::<String>()?;
         }
         if let Some(v) = dict.get_item("source")? {
-            let inner = v.downcast::<PyDict>()?;
+            let inner = v.cast::<PyDict>()?;
             if let Some(k) = inner.get_item("kind")? {
                 env.source_kind = Some(k.extract::<String>()?);
             }
@@ -135,14 +135,14 @@ impl PyEnvelope {
             env.text = v.extract::<String>()?;
         }
         if let Some(v) = dict.get_item("content")? {
-            let inner = v.downcast::<PyDict>()?;
+            let inner = v.cast::<PyDict>()?;
             for (k, val) in inner.iter() {
                 let key: String = k.extract()?;
                 env.content.insert(key, value_to_string(&val)?);
             }
         }
         if let Some(v) = dict.get_item("raw")? {
-            let inner = v.downcast::<PyDict>()?;
+            let inner = v.cast::<PyDict>()?;
             for (k, val) in inner.iter() {
                 let key: String = k.extract()?;
                 env.raw.insert(key, value_to_string(&val)?);
@@ -161,7 +161,7 @@ impl PyEnvelope {
             env.sender_name = Some(v.extract::<String>()?);
         }
         if let Some(v) = dict.get_item("reply_to")? {
-            let inner = v.downcast::<PyDict>()?;
+            let inner = v.cast::<PyDict>()?;
             if let Some(k) = inner.get_item("kind")? {
                 env.reply_to_kind = Some(k.extract::<String>()?);
             }
@@ -187,14 +187,14 @@ impl PyEnvelope {
         Ok(env)
     }
 
-    fn to_py_dict(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let dict = PyDict::new_bound(py);
+    fn to_py_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let dict = PyDict::new(py);
 
         dict.set_item("id", &self.id)?;
         dict.set_item("type", &self.type_)?;
 
         if self.source_kind.is_some() || self.source_name.is_some() {
-            let source = PyDict::new_bound(py);
+            let source = PyDict::new(py);
             if let Some(kind) = &self.source_kind {
                 source.set_item("kind", kind)?;
             }
@@ -207,13 +207,13 @@ impl PyEnvelope {
         dict.set_item("msg_kind", &self.msg_kind)?;
         dict.set_item("text", &self.text)?;
 
-        let content = PyDict::new_bound(py);
+        let content = PyDict::new(py);
         for (k, v) in &self.content {
             content.set_item(k, v)?;
         }
         dict.set_item("content", content)?;
 
-        let raw = PyDict::new_bound(py);
+        let raw = PyDict::new(py);
         for (k, v) in &self.raw {
             raw.set_item(k, v)?;
         }
@@ -233,7 +233,7 @@ impl PyEnvelope {
         }
 
         if self.reply_to_kind.is_some() || self.reply_to_name.is_some() {
-            let reply_to = PyDict::new_bound(py);
+            let reply_to = PyDict::new(py);
             if let Some(kind) = &self.reply_to_kind {
                 reply_to.set_item("kind", kind)?;
             }
@@ -253,7 +253,7 @@ impl PyEnvelope {
             dict.set_item("topic", v)?;
         }
 
-        Ok(dict.into())
+        Ok(dict)
     }
 }
 
@@ -297,8 +297,9 @@ impl PyEnvelope {
         Self::from_py_dict(dict)
     }
 
-    fn to_dict(&self, py: Python<'_>) -> PyResult<PyObject> {
-        self.to_py_dict(py)
+    fn to_dict(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let bound = self.to_py_dict(py)?;
+        Ok(bound.unbind())
     }
 
     fn to_json(&self) -> PyResult<String> {

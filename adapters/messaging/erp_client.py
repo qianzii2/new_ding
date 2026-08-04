@@ -1,5 +1,9 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""ERP Client Source - 主动连接外部 ERP.."""
+"""ERP Client Source - 主动连接外部 ERP..
+
+P1-B: build_erp_envelope 改用 corecore.ErpMessageParser (Rust) 解析 JSON 文本,
+跳过 Python dict 逐字段读取, 1 次 FFI 拿到 type/text/sender 字段.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +23,18 @@ from corepkg.runtime.source import DispatchFn, Source
 
 logger = get_logger(__name__)
 
+# P1-B: 懒加载 Rust parser
+_erp_parser: Any = None
+
+
+def _get_erp_parser() -> Any:
+    """懒加载 corecore.ErpMessageParser."""
+    global _erp_parser
+    if _erp_parser is None:
+        from corecore import ErpMessageParser
+        _erp_parser = ErpMessageParser()
+    return _erp_parser
+
 
 def build_erp_envelope(
     source_name: str,
@@ -27,7 +43,8 @@ def build_erp_envelope(
 ) -> Envelope:
     """构建 ERP Envelope,ERP Client/Server 共用.
 
-    trace_id 永远本地生成,不采信上游 payload 里的同名字段(防劫持).
+    P1-B: 优先用 Rust parser 从 data 提取 type/text/sender 字段;
+    回退到纯 Python 路径.
 
     Args:
         source_name: source 名称.
@@ -37,11 +54,23 @@ def build_erp_envelope(
     Returns:
         Envelope: 构造好的 Envelope.
     """
-    msg_type = str(data.get("type", ""))
-    payload = data.get("payload") or {}
-    if not isinstance(payload, dict):
-        payload = {"value": payload}
-    text = str(payload.get("content", "") or "")
+    # P1-B: 尝试用 Rust parser 提取字段
+    try:
+        parser = _get_erp_parser()
+        parsed = parser.parse_dict(data)
+        # Rust parser 返回 "erp.unknown" 表示未找到 type
+        msg_type = parsed.type_ if parsed.type_ != "erp.unknown" else None
+        text = parsed.text
+        msg_type = msg_type or "erp.message"
+        sender_name = parsed.sender_name
+    except Exception:
+        msg_type = str(data.get("type", ""))
+        payload = data.get("payload") or {}
+        if not isinstance(payload, dict):
+            payload = {"value": payload}
+        text = str(payload.get("content", "") or "")
+        sender_name = str(payload.get("sender", "") or "") or None
+
     upstream = data.get("trace_id")
     return Envelope(
         id=new_envelope_id(),
@@ -49,9 +78,9 @@ def build_erp_envelope(
         source=SourceRef(kind=source_kind, name=source_name),
         msg_kind=MsgKind.TEXT,
         text=text,
-        content=payload,
+        content=dict(data.get("payload") or {}),
         raw=data,
-        sender_name=str(payload.get("sender", "") or "") or None,
+        sender_name=sender_name,
         trace_id=new_trace_id(),
         upstream_trace_id=str(upstream)[:12] if upstream else None,
         topic=topic_from_type(msg_type or "erp.message"),

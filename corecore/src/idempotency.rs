@@ -37,7 +37,7 @@ impl Entry {
     }
 }
 
-#[pyclass(module = "corecore", name = "ClaimResult")]
+#[pyclass(module = "corecore", name = "ClaimResult", skip_from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PyClaimResult {
     #[pyo3(get)]
@@ -127,29 +127,29 @@ impl PyIdempotencyStore {
     fn cleanup(&self) {
         let now = monotonic_secs();
         let ttl = self.ttl_secs;
-        let expired: Vec<String> = self
+
+        // 第一遍: 删除过期条目
+        let expired_keys: Vec<String> = self
             .entries
             .iter()
-            .filter(|entry| entry.value().is_expired(ttl, now))
-            .map(|entry| entry.key().clone())
+            .filter(|e| e.value().is_expired(ttl, now))
+            .map(|e| e.key().clone())
             .collect();
-        for key in expired {
+        for key in expired_keys {
             self.entries.remove(&key);
         }
-        // 仅在超过容量上限时淘汰 completed；in-flight 不能误删。
-        let current = self.entries.len();
-        if current > self.max_size {
-            // 处理中条目也要被计入；这里我们只在 completed 数量足够时淘汰，
-            // 否则容量上限无法满足时返回错误信号。
-            let mut completed: Vec<(String, f64)> = self
+
+        // 第二遍: 容量超限时淘汰最老的 completed 条目
+        if self.entries.len() > self.max_size {
+            let mut completed: Vec<(f64, String)> = self
                 .entries
                 .iter()
                 .filter(|e| e.value().state == ClaimState::Completed)
-                .map(|e| (e.key().clone(), e.value().timestamp))
+                .map(|e| (e.value().timestamp, e.key().clone()))
                 .collect();
-            completed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            let to_remove = current - self.max_size;
-            for (key, _) in completed.into_iter().take(to_remove) {
+            completed.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            let to_remove = self.entries.len() - self.max_size;
+            for (_, key) in completed.into_iter().take(to_remove) {
                 self.entries.remove(&key);
             }
         }

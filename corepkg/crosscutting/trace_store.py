@@ -7,13 +7,14 @@
 
 PR-11: DispatchTrace 由 dataclass 升级为 msgspec.Struct; 落盘序列化从
 ``dataclasses.asdict + json.dumps`` 改为 ``msgspec.json.encode``.
-record() 接收的 ``intent: dict`` / ``result: dict`` 不变 (已被 dump),
-保留 TracePillar 接口稳定 (INV-7).
 
 PR-20 采样策略:
 - 支持概率采样 (sample_rate)
 - 错误必留 (always_keep_errors): 即使被采样丢弃,发生错误的 trace 仍会落盘
 - 采样统计: 每 N 条输出一次采样率
+
+P1-A: _persist() 改用 corecore.TraceWriter (Rust) 替代 Python 逐文件 write_text,
+每 1000 条 / 1 秒 flush 一次, 避免 Python 逐文件 syscall 瓶颈.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import msgspec
 
+from corepkg._accel import get_trace_writer
 from corepkg.runtime.ids import new_trace_id
 from corepkg.runtime.logging import get_logger
 
@@ -110,6 +112,9 @@ class _TraceStore:
     - always_keep_errors: 是否始终保留错误 trace,默认 True
     - rng: 可注入的随机数生成器,用于测试
 
+    P1-A: _persist() 使用 corecore.TraceWriter (Rust) 节流 flush,
+    替代 Python 逐文件 write_text, 每 1000 条 flush 一次.
+
     Args:
         root: 落盘根目录.
         today: 返回 ``YYYY-MM-DD`` 日期字符串的可调用对象; 用于决定落盘子目录.
@@ -144,6 +149,9 @@ class _TraceStore:
         self._error_count = 0
         self._total_count = 0
         self._stats_interval = 100  # 每 100 条输出一次统计
+
+        # P1-A: Rust TraceWriter 单例 (按 root 分组, 首次 _persist 时初始化)
+        self._trace_writer: Any = None
 
     @property
     def active_count(self) -> int:
@@ -289,6 +297,34 @@ class _TraceStore:
     def _persist(self, trace: DispatchTrace) -> None:
         """持久化 trace 到磁盘.
 
+        P1-A: 使用 corecore.TraceWriter (Rust) 节流 flush,
+        每 1000 条强制 flush 一次, 替代 Python 逐文件 write_text.
+
+        Args:
+            trace: 已完成的 trace.
+        """
+        # 懒加载 Rust writer 单例 (避免 corecore 未编译时 App 启动失败)
+        if self._trace_writer is None:
+            self._trace_writer = get_trace_writer(str(self._root))
+
+        try:
+            # trace 对象 → JSON bytes (走 Rust encode, 避免 msgspec.to_builtins Python 遍历)
+            from corepkg._accel import get_trace_serializer
+            serializer = get_trace_serializer()
+            payload = serializer.encode_intents([msgspec.to_builtins(trace)])
+            self._trace_writer.write(trace.trace_id, trace.env_id, payload)
+            logger.debug("trace persisted (rust) | %s | %dms", trace.trace_id, trace.duration_ms)
+        except Exception as exc:
+            # Rust 写入失败 (理论上不应发生, 但防御性捕获)
+            logger.warning("trace 落盘失败 | %s | %s", trace.trace_id, exc)
+            # 回退到 Python 路径 (仅在 Rust 失败时)
+            self._persist_python_fallback(trace)
+
+    def _persist_python_fallback(self, trace: DispatchTrace) -> None:
+        """Python 回退路径: 直接 write_text.
+
+        仅在 Rust TraceWriter 异常时触发, 正常情况下不执行.
+
         Args:
             trace: 已完成的 trace.
         """
@@ -297,9 +333,8 @@ class _TraceStore:
             path.mkdir(parents=True, exist_ok=True)
             fp = path / f"{trace.trace_id}.{trace.env_id}.json"
             fp.write_text(trace.to_json(), encoding="utf-8")
-            logger.debug("trace persisted | %s | %dms", fp, trace.duration_ms)
-        except OSError as exc:
-            logger.warning("trace 落盘失败 | %s | %s", trace.trace_id, exc)
+        except OSError as exc2:
+            logger.warning("trace 回退落盘也失败 | %s | %s", trace.trace_id, exc2)
 
 
 TraceStore = _TraceStore

@@ -246,6 +246,17 @@ TestStoreProtocolConformance = _TestStoreProtocolConformance
 class _TestSagaHistory:
     """SagaHistory 查询测试."""
 
+    _store: MemorySagaStore | None = None
+
+    @staticmethod
+    @pytest.fixture(autouse=True)
+    async def _fresh_store():
+        """每个测试前清空 MemorySagaStore."""
+        # 清空全局 MemorySagaStore 状态
+        if _TestSagaHistory._store is None:
+            _TestSagaHistory._store = MemorySagaStore()
+        await _TestSagaHistory._store.clear()
+
     @staticmethod
     @pytest.mark.asyncio
     async def test_list_by_workflow_returns_newest_first() -> None:
@@ -256,7 +267,7 @@ class _TestSagaHistory:
 
         注意: MemorySagaStore 依赖 time.time() 排序,需确保时间戳有差异。
         """
-        store = MemorySagaStore()
+        store = _TestSagaHistory._store
         history = SagaHistory(store)
 
         # 每个 put 之间 sleep,确保 updated_at 有时间差
@@ -276,7 +287,7 @@ class _TestSagaHistory:
     @pytest.mark.asyncio
     async def test_list_by_workflow_with_status_filter() -> None:
         """验证带状态过滤的查询."""
-        store = MemorySagaStore()
+        store = _TestSagaHistory._store
         history = SagaHistory(store)
 
         await store.put("s1", "wf", [{"name": "a", "status": "done"}])

@@ -13,10 +13,8 @@ crosscutting/
 ├── plugin.py           # 插件机制
 ├── trace_store.py      # DispatchTrace + TraceStore（进程内 trace）
 └── pillars/            # 默认 Pillar 实现
-    ├── rate_limit.py       # SlidingWindowRateLimiter（滑动窗口）
-    ├── rate_limit_corecore.py  # Rust 加速版（自动回退）
-    ├── token_bucket.py     # TokenBucketRateLimiter（令牌桶）
-    ├── token_bucket_corecore.py # Rust 加速版（自动回退）
+    ├── rate_limit.py       # SlidingWindowRateLimiter（直接基于 corecore，无 Python 回退）
+    ├── token_bucket.py     # TokenBucketRateLimiter（直接基于 corecore，无 Python 回退）
     ├── otel_trace.py       # OTelTracePillar（OpenTelemetry）
     └── topic_router.py     # TopicRouterPillar
 ```
@@ -107,7 +105,7 @@ limiter = TokenBucketRateLimiter(rate=0.5, capacity=30)
 ok, reason = limiter.check(envelope)
 ```
 
-两种限流器都有 Rust 加速版本（自动回退到 Python 实现）。
+两个限流器都直接基于 `corecore`（必选 Rust 依赖），**没有 Python 回退**。corecore 未编译时 `SlidingWindowRateLimiter` / `TokenBucketRateLimiter` 会抛 `RuntimeError`。
 
 ### OTelTracePillar
 

@@ -1,0 +1,439 @@
+//! 高性能 TTL + LRU 缓存。
+//!
+//! 替代 `adapters/storage/ttl_cache.py` 的纯 Python 实现。关键差异：
+//!
+//! 1. LRU 驱逐 O(1)（用 `lru` crate），原 Python 是 O(N) min()
+//! 2. 过期检查惰性 + 分摊，原 Python 每次 set 全表扫描
+//! 3. `parking_lot::Mutex` 替代 `asyncio.Lock`，高并发下争用更小
+//! 4. Hook 列表保存为 PyObject，调用时释放 GIL
+//!
+//! API 兼容：字段名 `hits` / `misses` / `evictions_ttl` / `evictions_lru` 等
+//! 与对应的 Python dataclass 字段一一对应。
+
+use std::collections::HashMap;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ahash::AHashMap;
+use lru::LruCache;
+use parking_lot::Mutex;
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::utils::time::monotonic_secs;
+
+/// 缓存条目（含过期时间和 LRU 信息）。
+/// 注: expires_at, hook_value 字段保留用于 API 兼容性
+#[allow(dead_code)]
+struct CacheEntry {
+    value: Py<PyAny>,
+    expires_at: Instant,
+    access_count: u64,
+    last_access: Instant,
+    hook_value: Option<Py<PyAny>>,
+}
+
+/// 缓存统计.
+#[pyclass(module = "corecore", name = "CacheStats", skip_from_py_object)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PyCacheStats {
+    #[pyo3(get)]
+    pub hits: u64,
+    #[pyo3(get)]
+    pub misses: u64,
+    #[pyo3(get)]
+    pub evictions_ttl: u64,
+    #[pyo3(get)]
+    pub evictions_lru: u64,
+    #[pyo3(get)]
+    pub evictions_manual: u64,
+    #[pyo3(get)]
+    pub sets: u64,
+    #[pyo3(get)]
+    pub deletes: u64,
+    #[pyo3(get)]
+    pub size: usize,
+    #[pyo3(get)]
+    pub max_size: usize,
+}
+
+impl PyCacheStats {
+    #[allow(dead_code)]
+    fn zero() -> Self {
+        Self {
+            hits: 0,
+            misses: 0,
+            evictions_ttl: 0,
+            evictions_lru: 0,
+            evictions_manual: 0,
+            sets: 0,
+            deletes: 0,
+            size: 0,
+            max_size: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Counters {
+    hits: u64,
+    misses: u64,
+    evictions_ttl: u64,
+    evictions_lru: u64,
+    evictions_manual: u64,
+    sets: u64,
+    deletes: u64,
+}
+
+/// 单实例缓存。
+/// 用 `Arc<Mutex<...>>` 让 cache 可以在 `py.allow_threads` 中共享。
+struct CacheInner {
+    /// 主缓存：按插入顺序 → LRU 行为一致
+    lru: LruCache<String, CacheEntry>,
+    /// 索引：key → expires_at（懒清理不必遍历 lru）
+    expires: AHashMap<String, Instant>,
+    /// 所有 key 的列表（用于导出 keys）
+    key_list: Vec<String>,
+    stats: Counters,
+    default_ttl: Duration,
+    max_size: NonZeroUsize,
+}
+
+#[pyclass(module = "corecore", name = "TtlCache")]
+pub struct PyTtlCache {
+    inner: Arc<Mutex<CacheInner>>,
+    hooks_before_set: Vec<Py<PyAny>>,
+    hooks_after_get: Vec<Py<PyAny>>,
+    hooks_evict: Vec<Py<PyAny>>,
+}
+
+#[pymethods]
+impl PyTtlCache {
+    #[new]
+    #[pyo3(signature = (default_ttl_secs=None, max_size=None))]
+    fn py_new(default_ttl_secs: Option<f64>, max_size: Option<usize>) -> PyResult<Self> {
+        let ttl = default_ttl_secs.unwrap_or(3600.0);
+        if !ttl.is_finite() || ttl <= 0.0 {
+            return Err(PyValueError::new_err("default_ttl_secs 必须是有限正数"));
+        }
+        let max_raw = max_size.unwrap_or(1000);
+        if max_raw == 0 {
+            return Err(PyValueError::new_err("max_size 必须大于 0"));
+        }
+        let max = NonZeroUsize::new(max_raw).expect("non-zero already checked");
+        let cap = NonZeroUsize::new(max.get().max(1)).expect("non-zero");
+        let inner = CacheInner {
+            lru: LruCache::new(cap),
+            expires: AHashMap::with_capacity(cap.get()),
+            key_list: Vec::new(),
+            stats: Counters::default(),
+            default_ttl: Duration::from_secs_f64(ttl),
+            max_size: max,
+        };
+        Ok(Self {
+            inner: Arc::new(Mutex::new(inner)),
+            hooks_before_set: Vec::new(),
+            hooks_after_get: Vec::new(),
+            hooks_evict: Vec::new(),
+        })
+    }
+
+    #[pyo3(signature = (key, default=None))]
+    fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+        // 命中检查 + 过期判断都在锁内
+        let (exists, value) = {
+            let mut guard = self.inner.lock();
+            let expires_at = match guard.expires.get(key).copied() {
+                Some(t) => t,
+                None => {
+                    guard.stats.misses += 1;
+                    return Ok(default.unwrap_or_else(|| py.None()));
+                }
+            };
+            if Instant::now() >= expires_at {
+                // 过期 → 驱逐
+                guard.lru.pop(key);
+                guard.expires.remove(key);
+                guard.stats.evictions_ttl += 1;
+                guard.stats.misses += 1;
+                (false, py.None())
+            } else {
+                if let Some(entry) = guard.lru.get_mut(key) {
+                    entry.access_count += 1;
+                    entry.last_access = Instant::now();
+                }
+                guard.stats.hits += 1;
+                let value = guard.lru.peek(key).map(|e| e.value.clone_ref(py));
+                (true, value.unwrap_or_else(|| py.None()))
+            }
+        };
+
+        if !exists {
+            return Ok(default.unwrap_or_else(|| py.None()));
+        }
+
+        // 调用 after_get hooks（同步调用，不释放 GIL；hooks 是 async 但通过 sync wrapper 调用）
+        if !self.hooks_after_get.is_empty() {
+            let value_clone = value.clone_ref(py);
+            for hook in &self.hooks_after_get {
+                if let Ok(method) = hook.getattr(py, "on_after_get") {
+                    if let Ok(r) = method.call1(py, (key, &value_clone)) {
+                        if !r.is_none(py) {
+                            return Ok(r);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(value)
+    }
+
+    #[pyo3(signature = (key, value, ttl_secs=None))]
+    fn set(
+        &self,
+        py: Python<'_>,
+        key: String,
+        value: Py<PyAny>,
+        ttl_secs: Option<f64>,
+    ) -> PyResult<()> {
+        let ttl_secs = ttl_secs.unwrap_or(0.0);
+        if !ttl_secs.is_finite() || ttl_secs < 0.0 {
+            return Err(PyValueError::new_err("ttl_secs 必须非负有限数"));
+        }
+
+        // before_set hook（同步调用，不释放 GIL）
+        let (key_out, value_out) = {
+            let mut result_key = key.clone();
+            let mut result_value = value.clone_ref(py);
+            for hook in &self.hooks_before_set {
+                if let Ok(method) = hook.getattr(py, "on_before_set") {
+                    if let Ok(pair) = method.call1(py, (&result_key, &result_value)) {
+                        if let Ok((k, v)) = pair.extract::<(String, Py<PyAny>)>(py) {
+                            result_key = k;
+                            result_value = v;
+                            // Hook returned non-None, break (hook intervened)
+                            break;
+                        }
+                    }
+                }
+            }
+            (result_key, result_value)
+        };
+
+        let mut guard = self.inner.lock();
+        let ttl = if ttl_secs > 0.0 {
+            Duration::from_secs_f64(ttl_secs)
+        } else {
+            guard.default_ttl
+        };
+        let now = Instant::now();
+        let expires_at = now + ttl;
+
+        // 先驱逐过期 key（避免被新插入顶掉再清理）
+        Self::evict_expired_inner(&mut guard, now);
+
+        // 收集需要 LRU 驱逐的条目（在锁内）
+        let mut evicted: Vec<(String, Py<PyAny>)> = Vec::new();
+        while guard.lru.len() >= guard.max_size.get() {
+            if let Some((evicted_key, evicted_entry)) = guard.lru.pop_lru() {
+                guard.expires.remove(&evicted_key);
+                // 从 key_list 移除
+                if let Some(pos) = guard.key_list.iter().position(|k| k == &evicted_key) {
+                    guard.key_list.remove(pos);
+                }
+                guard.stats.evictions_lru += 1;
+                evicted.push((evicted_key, evicted_entry.value.clone_ref(py)));
+            } else {
+                break;
+            }
+        }
+        drop(guard);
+
+        // evict hooks 在锁外调用（但仍持有 GIL）
+        for (key_for_hook, value_ref) in &evicted {
+            for hook in &self.hooks_evict {
+                if let Ok(method) = hook.getattr(py, "on_evict") {
+                    let _ = method.call1(py, (key_for_hook.as_str(), value_ref, "lru"));
+                }
+            }
+        }
+
+        let mut guard = self.inner.lock();
+        // 检查是否是新 key（用于 key_list 维护）
+        let is_new = !guard.expires.contains_key(&key_out);
+        guard.lru.put(
+            key_out.clone(),
+            CacheEntry {
+                value: value_out,
+                expires_at,
+                access_count: 0,
+                last_access: now,
+                hook_value: None,
+            },
+        );
+        guard.expires.insert(key_out.clone(), expires_at);
+        if is_new {
+            guard.key_list.push(key_out);
+        }
+        guard.stats.sets += 1;
+        Ok(())
+    }
+
+    fn delete(&self, py: Python<'_>, key: &str) -> PyResult<bool> {
+        let mut guard = self.inner.lock();
+        if let Some(entry) = guard.lru.pop(key) {
+            guard.expires.remove(key);
+            // 从 key_list 移除
+            if let Some(pos) = guard.key_list.iter().position(|k| k == key) {
+                guard.key_list.remove(pos);
+            }
+            guard.stats.deletes += 1;
+            guard.stats.evictions_manual += 1;
+            // 提取数据后在锁外调用 evict hook
+            let value_ref = entry.value.clone_ref(py);
+            let key_owned = key.to_string();
+            drop(guard);
+            // evict hooks（仍持有 GIL）
+            for hook in &self.hooks_evict {
+                if let Ok(method) = hook.getattr(py, "on_evict") {
+                    let _ = method.call1(py, (key_owned.as_str(), &value_ref, "manual"));
+                }
+            }
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn clear(&self) -> PyResult<()> {
+        let mut guard = self.inner.lock();
+        guard.lru.clear();
+        guard.expires.clear();
+        guard.key_list.clear();
+        Ok(())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.lock().lru.len()
+    }
+
+    fn stats(&self) -> PyCacheStats {
+        let guard = self.inner.lock();
+        PyCacheStats {
+            hits: guard.stats.hits,
+            misses: guard.stats.misses,
+            evictions_ttl: guard.stats.evictions_ttl,
+            evictions_lru: guard.stats.evictions_lru,
+            evictions_manual: guard.stats.evictions_manual,
+            sets: guard.stats.sets,
+            deletes: guard.stats.deletes,
+            size: guard.lru.len(),
+            max_size: guard.max_size.get(),
+        }
+    }
+
+    /// 返回所有 key（用于从 Rust 缓存迁移数据到 Python 缓存）。
+    fn keys(&self) -> Vec<String> {
+        let guard = self.inner.lock();
+        guard.key_list.clone()
+    }
+
+    fn add_hook(&mut self, py: Python<'_>, hook: Py<PyAny>) -> PyResult<()> {
+        // 兼容旧接口：把 hook 推到所有三类
+        self.hooks_before_set.push(hook.clone_ref(py));
+        self.hooks_after_get.push(hook.clone_ref(py));
+        self.hooks_evict.push(hook.clone_ref(py));
+        Ok(())
+    }
+
+    fn add_before_set_hook(&mut self, _py: Python<'_>, hook: Py<PyAny>) -> PyResult<()> {
+        self.hooks_before_set.push(hook);
+        Ok(())
+    }
+
+    fn add_after_get_hook(&mut self, _py: Python<'_>, hook: Py<PyAny>) -> PyResult<()> {
+        self.hooks_after_get.push(hook);
+        Ok(())
+    }
+
+    fn add_evict_hook(&mut self, _py: Python<'_>, hook: Py<PyAny>) -> PyResult<()> {
+        self.hooks_evict.push(hook);
+        Ok(())
+    }
+}
+
+impl PyTtlCache {
+    fn evict_expired_inner(inner: &mut CacheInner, now: Instant) {
+        // 复用 expires HashMap 收集过期 keys，再批量驱逐
+        let expired: Vec<String> = inner
+            .expires
+            .iter()
+            .filter_map(|(k, t)| if *t <= now { Some(k.clone()) } else { None })
+            .collect();
+        for k in expired {
+            if let Some(_entry) = inner.lru.pop(&k) {
+                inner.expires.remove(&k);
+                // 从 key_list 移除
+                if let Some(pos) = inner.key_list.iter().position(|key| key == &k) {
+                    inner.key_list.remove(pos);
+                }
+                inner.stats.evictions_ttl += 1;
+            }
+        }
+    }
+}
+
+/// 便捷函数：构造 hash map 形式的 stats（用于 to_dict() 兼容）。
+#[pyfunction]
+pub fn cache_stats_dict(stats: &PyCacheStats) -> HashMap<String, u64> {
+    let mut m = HashMap::with_capacity(8);
+    m.insert("hits".into(), stats.hits);
+    m.insert("misses".into(), stats.misses);
+    m.insert("evictions_ttl".into(), stats.evictions_ttl);
+    m.insert("evictions_lru".into(), stats.evictions_lru);
+    m.insert("evictions_manual".into(), stats.evictions_manual);
+    m.insert("sets".into(), stats.sets);
+    m.insert("deletes".into(), stats.deletes);
+    m.insert("size".into(), stats.size as u64);
+    m.insert("max_size".into(), stats.max_size as u64);
+    m
+}
+
+#[pyfunction]
+#[pyo3(signature = (default_ttl_secs=None, max_size=None))]
+pub fn create_ttl_cache(
+    default_ttl_secs: Option<f64>,
+    max_size: Option<usize>,
+) -> PyResult<PyTtlCache> {
+    PyTtlCache::py_new(default_ttl_secs, max_size)
+}
+
+/// 暴露 monotonic_secs 给 Python（有时 hooks 想知道当前时间）。
+#[pyfunction]
+pub fn monotonic_seconds() -> f64 {
+    monotonic_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_ttl_rejected() {
+        assert!(PyTtlCache::py_new(Some(-1.0), Some(100)).is_err());
+        assert!(PyTtlCache::py_new(Some(f64::NAN), Some(100)).is_err());
+        assert!(PyTtlCache::py_new(Some(1.0), Some(0)).is_err());
+    }
+
+    #[test]
+    fn empty_stats() {
+        let c = PyTtlCache::py_new(Some(60.0), Some(10)).unwrap();
+        let s = c.stats();
+        assert_eq!(s.hits, 0);
+        assert_eq!(s.misses, 0);
+        assert_eq!(s.size, 0);
+        assert_eq!(s.max_size, 10);
+    }
+}

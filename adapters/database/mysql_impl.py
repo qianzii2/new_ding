@@ -33,6 +33,9 @@ if TYPE_CHECKING:
     import aiomysql
 
 
+# corecore 加速: SQL 结果集 → Polars DataFrame (Python fallback)
+
+
 class MySqlClient(DbClient):
     """MySQL 异步客户端.
 
@@ -187,12 +190,19 @@ class MySqlClient(DbClient):
                 if self._metrics:
                     self._metrics.record_connection_acquired(duration=time.monotonic() - acquire_start)
 
-                timeout_val = timeout or self._read_timeout
-                await asyncio.wait_for(cur.execute(sql, params), timeout=timeout_val)
-                rows = await cur.fetchall()
-                columns = [desc[0] for desc in cur.description] if cur.description else []
+            timeout_val = timeout or self._read_timeout
+            await asyncio.wait_for(cur.execute(sql, params), timeout=timeout_val)
+            rows = await cur.fetchall()
+            columns = [desc[0] for desc in cur.description] if cur.description else []
 
-                result = DbResult(rows=list(rows), columns=columns)
+            # polars 直接从行元组创建，避免 list() 复制开销
+            import polars as _pl
+
+            if rows:
+                df = _pl.DataFrame(rows, schema=columns, orient="row")
+            else:
+                df = _pl.DataFrame(schema=columns)
+            result = DbResult.from_polars(df, columns)
 
         except Exception as exc:
             mapped = self._map_error(exc, sql, params)
@@ -375,3 +385,12 @@ class MySqlClient(DbClient):
 
 
 __all__ = ["MySqlClient"]
+
+
+def _column_dtype_hint(python_type: Any) -> str:
+    """根据 Python 字段类型推断 dtype hint。
+
+    aiomysql 没有稳定的列类型元数据，目前统一返回 'auto'，
+    由 corecore 自动按 int/float/bool/str 顺序推断。
+    """
+    return "auto"

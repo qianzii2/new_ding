@@ -66,7 +66,7 @@ impl Inner {
     }
 }
 
-#[pyclass(module = "corecore", name = "CircuitState")]
+#[pyclass(module = "corecore", name = "CircuitState", skip_from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PyCircuitState {
     #[pyo3(get)]
@@ -79,7 +79,7 @@ pub struct PyCircuitState {
     pub last_failure_elapsed: Option<f64>,
 }
 
-#[pyclass(module = "corecore", name = "CircuitBreaker")]
+#[pyclass(module = "corecore", name = "CircuitBreaker", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyCircuitBreaker {
     name: String,
@@ -398,7 +398,7 @@ impl PyCircuitBreakerRegistry {
     }
 }
 
-#[pyclass(module = "corecore", name = "CircuitOpenError")]
+#[pyclass(module = "corecore", name = "CircuitOpenError", skip_from_py_object)]
 #[derive(Debug, Clone)]
 pub struct PyCircuitOpenError {
     #[pyo3(get)]

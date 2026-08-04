@@ -2,6 +2,9 @@
 """钉钉 Stream Source.
 
 把 dingtalk_stream SDK 包成 Source,callback 内部构造 Envelope.
+
+P1-B: _build_envelope 改用 corecore.DingtalkMessageParser (Rust) 解析,
+跳过 Python dict 逐字段读取, 1 次 FFI 拿到全部字段.
 """
 
 from __future__ import annotations
@@ -28,6 +31,18 @@ _TIMESTAMP_DIGITS_SECONDS: int = 10
 _TIMESTAMP_DIGITS_MILLIS: int = 13
 _TIMESTAMP_DIGITS_MICROS: int = 16
 _MSG_DELAY_THRESHOLD: float = 30.0
+
+# P1-B: 懒加载 Rust parser
+_parser: Any = None
+
+
+def _get_rust_parser() -> Any:
+    """懒加载 corecore.DingtalkMessageParser (按项目惯例, corecore 未编译时 RuntimeError)."""
+    global _parser
+    if _parser is None:
+        from corecore import DingtalkMessageParser
+        _parser = DingtalkMessageParser()
+    return _parser
 
 
 class _DingtalkStreamSource(Source):
@@ -90,6 +105,30 @@ class _DingtalkStreamSource(Source):
                 logger.warning("dispatch 异常, 已隔离 | %s: %s", type(exc).__name__, exc)
 
     def _build_envelope(self, raw: dict[str, Any]) -> Envelope:
+        # P1-B: 走 Rust parser 路径 (dict 直传, 无需 JSON 化)
+        try:
+            parser = _get_rust_parser()
+            parsed = parser.parse_dict(raw)
+            return Envelope(
+                id=new_envelope_id(),
+                type=parsed.type_,
+                source=SourceRef(kind=SourceKind.DINGTALK, name=self.name),
+                msg_kind=parsed.msg_kind,
+                text=parsed.text,
+                content=dict(parsed.extra) if parsed.extra else {},
+                raw=raw,
+                sender_name=parsed.sender_name,
+                sender_id=parsed.sender_id,
+                conversation_id=raw.get("conversationId"),
+                source_msg_id=parsed.source_msg_id,
+                trace_id=new_trace_id(),
+                topic=topic_from_type(parsed.type_),
+            )
+        except Exception:
+            # Rust parser 异常时回退到 Python 路径 (防御性)
+            pass
+
+        # Python 回退路径
         msgtype = raw.get("msgtype", "")
         text = ""
         content_obj = raw.get("text") or {}

@@ -17,7 +17,7 @@
 
 ```
 envelope.py              Envelope, MsgKind, SourceKind, SourceRef, Target
-envelope_corecore.py     Envelope Rust 后端适配层（JSON / FlatBuffers）
+envelope_corecore.py     Envelope Rust 后端兼容入口（JSON / FlatBuffers，无 Python 回退）
 semantic.py              SemanticTopic, TopicRegistry, topic_from_type(), topic_from_event(),
                          EventAction, IntentAction
 rule.py                  Rule (Protocol) + SourceRule / MsgKindRule / TypeRule /
@@ -46,10 +46,8 @@ handler.py              @handler 装饰器 + HandlerSpec + call_handler() + spec
 matching.py             HandlerGroup — collect_intents() + dispatch() + HOP_LIMIT
 sender.py               Sender + apply_intents() + CircuitBreaker / CircuitBreakerRegistry +
                         RetryConfig + SendResult + CircuitOpenError / NotSupportedForErpError
-resilience.py           CircuitBreaker + with_retry (重试包装器)
-resilience_corecore.py  Rust 加速版 CircuitBreaker（自动回退到 resilience.py）
-idempotency.py          IdempotencyCache + InMemoryIdempotencyCache
-idempotency_corecore.py Rust 加速版 IdempotencyStore（自动回退到 idempotency.py）
+resilience.py           CircuitBreaker + with_retry (重试包装器；直接基于 corecore，无 Python 回退)
+idempotency.py          IdempotencyStore + create_idempotency_store (直接基于 corecore，无 Python 回退)
 reconnect.py            ReconnectFSM — anyio WebSocket 重连状态机
 health_monitor.py       HealthMonitor (Phi Accrual) + HealthStatus / PeerHealthStatus +
                         PeerHealthConfig / create_health_monitor_from_config()
@@ -68,10 +66,8 @@ router.py               IntentClassifier (Protocol) + RegexClassifier + Classifi
 plugin.py               PluginManifest + load_plugin() + install_plugin()
 pillars/                默认 pillar 实现
   topic_router.py       TopicRouterPillar — topic 预筛
-  rate_limit.py         SlidingWindowRateLimiter — 滑动窗口限流
-  rate_limit_corecore.py Rust 加速版（自动回退）
-  token_bucket.py       TokenBucketRateLimiter — 令牌桶限流
-  token_bucket_corecore.py Rust 加速版（自动回退）
+  rate_limit.py         SlidingWindowRateLimiter — 滑动窗口限流（直接基于 corecore，无 Python 回退）
+  token_bucket.py       TokenBucketRateLimiter — 令牌桶限流（直接基于 corecore，无 Python 回退）
   otel_trace.py         OTelTracePillar — OpenTelemetry span
 ```
 

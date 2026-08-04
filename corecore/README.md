@@ -2,7 +2,7 @@
 
 ## 概述
 
-Corecore 以 Rust 实现了 corepkg 中若干性能关键模块，提供 Python 回退保证：
+Corecore 以 Rust 实现了 `corepkg` 中若干性能关键模块。**当前没有 Python 回退**——`corecore` 是必选依赖，未编译时相应模块会直接抛 `RuntimeError`。
 
 | 模块 | 说明 | 性能指标 |
 | --- | --- | --- |
@@ -12,6 +12,12 @@ Corecore 以 Rust 实现了 corepkg 中若干性能关键模块，提供 Python 
 | **TokenBucketRateLimiter** | 令牌桶限流器 | O(1) check |
 | **CircuitBreaker** | 基于 tokio 的异步状态机 | - |
 | **Envelope 序列化** | serde_json + 可选 FlatBuffers | ~300,000 ops/s |
+| **db_row_decoder** | DB 行集 → Polars DataFrame（MySQL/PG） | 5-10× dict(row) |
+| **TtlCache** | O(1) LRU + 懒过期 + parking_lot Mutex | 5× asyncio.Lock |
+| **snapshot_io** | DuckDB 元数据表 Rust 直读直写 | 减少 2 次 FFI |
+| **dispatch_parser** | simd-json + 列优先 Polars | 2-3× serde_json |
+| **sql_builder** | `Pagination` / Insert / Update / Upsert SQL 字符串 | 3-5× list.join |
+| **saga_batch_reader** | 1 次 SQL 取代 N+1 查询 + simdjson steps 解析 | N× → 1× SQL |
 
 ## 架构
 
@@ -19,32 +25,48 @@ Corecore 以 Rust 实现了 corepkg 中若干性能关键模块，提供 Python 
 ┌─────────────────────────────────────────────────────────────┐
 │                        Python 代码                          │
 │   corepkg/                    features/        app/         │
+│   ├── contracts/envelope.py / envelope_corecore.py         │
+│   ├── runtime/idempotency.py                                │
+│   ├── runtime/resilience.py                                 │
+│   ├── crosscutting/pillars/rate_limit.py                   │
+│   └── crosscutting/pillars/token_bucket.py                  │
 └─────────────────────────────┬───────────────────────────────┘
-                              │ imports
-                              ▼
-┌─────────────────────────────────────────────────────────────┐
-│                   Python 适配层                             │
-│   corepkg/runtime/idempotency_corecore.py                  │
-│   corepkg/runtime/rate_limiter_corecore.py                 │
-│   corepkg/contracts/envelope_corecore.py                   │
-│   corepkg/crosscutting/pillars/token_bucket_corecore.py    │
-│   corepkg/runtime/resilience_corecore.py                   │
-└─────────────────────────────┬───────────────────────────────┘
-                              │ FFI (PyO3)
+                              │ import corecore (FFI / PyO3)
                               ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                    Rust 核心库                              │
 │   corecore/src/                                            │
-│   ├── rule_engine.rs      # 预编译正则 + AC 自动机         │
-│   ├── idempotency.rs     # parking_lot + DashMap           │
-│   ├── rate_limiter.rs    # 滑动窗口限流器                  │
-│   ├── token_bucket.rs   # 令牌桶限流器                    │
-│   ├── circuit_breaker.rs  # 基于 tokio 的异步状态机         │
-│   ├── envelope.rs         # serde_json 序列化              │
-│   ├── flatbuffers_serde.rs # FlatBuffers 可选序列化        │
-│   └── utils/             # LRU 缓存 + 单调时钟             │
+│   ├── lib.rs                # PyO3 模块入口               │
+│   ├── rule_engine.rs        # 预编译正则 + AC 自动机       │
+│   ├── idempotency.rs        # parking_lot + DashMap       │
+│   ├── rate_limiter.rs       # 滑动窗口限流器              │
+│   ├── token_bucket.rs       # 令牌桶限流器                │
+│   ├── circuit_breaker.rs    # 基于 tokio 的异步状态机     │
+│   ├── envelope.rs           # serde_json 序列化          │
+│   ├── flatbuffers_serde.rs  # FlatBuffers 可选序列化      │
+│   ├── db_row_decoder.rs     # DB 行集 → Polars (adapters) │
+│   ├── ttl_cache.rs          # LRU + TTL 缓存 (adapters)   │
+│   ├── snapshot_io.rs        # DuckDB 元数据 IO (adapters) │
+│   ├── dispatch_parser.rs    # simd-json 解析 (adapters)   │
+│   ├── sql_builder.rs        # SQL 字符串构造 (adapters)   │
+│   ├── saga_batch_reader.rs  # Saga N+1 优化 (adapters)    │
+│   └── utils/                # arrow_bridge + LRU + 时钟   │
+└─────────────────────────────────────────────────────────────┘
+
+              ▲
+              │ adapters/* 直接 import corecore
+┌─────────────┴───────────────────────────────────────────────┐
+│                      Python 适配层                          │
+│   adapters/database/{mysql,postgresql}_impl.py             │
+│   adapters/database/utils.py                                │
+│   adapters/storage/{ttl_cache,snapshots}.py                 │
+│   adapters/crawlers/dispatch.py                             │
+│   adapters/workflows/history.py                             │
+│   (上述全部走 corecore, 无 Python fallback)                  │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+Python 入口直接 `import corecore`，**没有适配层封装**：编译失败时由各模块 raise `RuntimeError`。
 
 ## 性能原则
 
@@ -70,10 +92,17 @@ corecore/
 │   ├── circuit_breaker.rs   # 异步熔断器
 │   ├── envelope.rs          # 信封序列化
 │   ├── flatbuffers_serde.rs # FlatBuffers 可选序列化
+│   ├── db_row_decoder.rs    # DB 行集 → Polars (adapters)
+│   ├── ttl_cache.rs         # LRU + TTL 缓存 (adapters)
+│   ├── snapshot_io.rs       # DuckDB 元数据 IO (adapters)
+│   ├── dispatch_parser.rs   # simd-json + Polars (adapters)
+│   ├── sql_builder.rs       # Pagination / SQL 字符串 (adapters)
+│   ├── saga_batch_reader.rs # Saga N+1 优化 (adapters)
 │   └── utils/
 │       ├── mod.rs
 │       ├── lru.rs
-│       └── time.rs
+│       ├── time.rs
+│       └── arrow_bridge.rs
 └── benchmarks/
     ├── README.md           # 基准测试文档
     ├── benchmark.py         # 性能基准测试
@@ -141,31 +170,47 @@ Rust 编译的 Python 扩展（`.pyd`/`.so`）与平台和 Python 版本强绑�
 | Python 版本 | 3.12（必须精确匹配） |
 | 架构 | x86_64 → x86_64 |
 
-### Fallback 保护机制
+### 失败行为（无 Python 回退）
 
-即使没有 Rust 扩展，应用仍能正常运行（降级到纯 Python 实现）：
+`corecore` 未编译时，`corepkg` 内的对应模块不会自动改用 Python 实现，会直接抛出 `RuntimeError`：
 
 ```python
-from corepkg.runtime.idempotency_corecore import RUST_AVAILABLE
+from corepkg.runtime.idempotency import create_idempotency_store
 
-print(f"正在使用 Rust 后端: {RUST_AVAILABLE}")
+# corecore 未编译时：
+#   RuntimeError: corecore Rust 扩展未安装. 请运行 `maturin develop` 或 `maturin build` 编译 corecore.
+store = create_idempotency_store(max_size=10_000, ttl_seconds=3600)
 ```
+
+修复方法：在 `corecore/` 下执行 `maturin develop`（开发）或 `maturin develop --release`（生产），然后重新启动 Python 进程。
 
 ## 使用方式
 
-### Python API（corepkg/*_corecore.py）
+### 从 corepkg 入口调用（推荐）
 
 ```python
-# 当 Rust 不可用时自动回退到 Python 实现
-from corepkg.runtime.idempotency_corecore import IdempotencyStore, RUST_AVAILABLE
+from corepkg.runtime.idempotency import create_idempotency_store
+from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
+from corepkg.runtime.resilience import CircuitBreaker, CircuitBreakerConfig
 
-print(f"正在使用 Rust 后端: {RUST_AVAILABLE}")
-
-store = IdempotencyStore(max_size=10000, ttl_seconds=3600)
+# 幂等存储
+store = create_idempotency_store(max_size=10000, ttl_seconds=3600)
 claimed = store.claim("unique-key")
 if claimed.claimed:
-    # 处理消息
-    store.complete("unique-key", claimed.generation)
+    try:
+        ...
+    finally:
+        store.complete("unique-key", claimed.generation)
+
+# 滑动窗口限流
+limiter = SlidingWindowRateLimiter(max_per_minute=30)
+if limiter.allow("peer:erp_primary"):
+    ...
+
+# 熔断器
+breaker = CircuitBreaker(CircuitBreakerConfig(failure_threshold=5, recovery_timeout=30.0))
+if breaker.allow("dependency:db"):
+    ...
 ```
 
 ### 直接使用 Rust API
@@ -249,6 +294,6 @@ python benchmark.py
 
 1. 所有针对 `corecore/` 的 PR 都必须经过架构委员会评审
 2. 合入前必须提供基准测试中可见的性能提升
-3. 保持与 Python 回退实现的兼容性
-4. 明确标注 FFI 边界
-5. 运行 `cargo test --release` 确保所有单元测试通过
+3. 明确标注 FFI 边界
+4. 运行 `cargo test --release` 确保所有单元测试通过
+5. **不引入 Python 回退**：corecore 是必选依赖；新模块应直接 `import corecore`，失败时由调用方决定如何处理

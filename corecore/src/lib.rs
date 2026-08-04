@@ -2,11 +2,16 @@
 
 pub mod circuit_breaker;
 pub mod envelope;
+pub mod envelope_builder;
 pub mod flatbuffers_serde;
+pub mod handler_matcher;
 pub mod idempotency;
+pub mod intent_orchestrator;
 pub mod rate_limiter;
 pub mod rule_engine;
 pub mod token_bucket;
+pub mod trace_serde;
+pub mod ttl_cache;
 pub mod utils;
 
 use pyo3::prelude::*;
@@ -37,10 +42,7 @@ fn corecore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<circuit_breaker::PyCircuitState>()?;
     m.add_class::<circuit_breaker::PyCircuitBreakerRegistry>()?;
     m.add_class::<circuit_breaker::PyCircuitOpenError>()?;
-    m.add_function(wrap_pyfunction!(
-        circuit_breaker::create_circuit_breaker,
-        m
-    )?)?;
+    m.add_function(wrap_pyfunction!(circuit_breaker::create_circuit_breaker, m)?)?;
     m.add_function(wrap_pyfunction!(
         circuit_breaker::create_circuit_breaker_registry,
         m
@@ -53,6 +55,30 @@ fn corecore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(flatbuffers_serde::bytes_to_envelope, m)?)?;
     m.add_function(wrap_pyfunction!(flatbuffers_serde::envelopes_to_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(flatbuffers_serde::bytes_to_envelopes, m)?)?;
+
+    // ttl_cache
+    m.add_class::<ttl_cache::PyTtlCache>()?;
+    m.add_class::<ttl_cache::PyCacheStats>()?;
+    m.add_function(wrap_pyfunction!(ttl_cache::create_ttl_cache, m)?)?;
+    m.add_function(wrap_pyfunction!(ttl_cache::cache_stats_dict, m)?)?;
+    m.add_function(wrap_pyfunction!(ttl_cache::monotonic_seconds, m)?)?;
+
+    // === P0-P2 加速: handler_matcher ===
+    m.add_class::<handler_matcher::PyHandlerMatcher>()?;
+
+    // === P0-P2 加速: intent_orchestrator ===
+    m.add_class::<intent_orchestrator::PyIntentOrchestrator>()?;
+    m.add_class::<intent_orchestrator::PyFanOutPlan>()?;
+
+    // === P0-P2 加速: trace_serde ===
+    m.add_function(wrap_pyfunction!(trace_serde::encode_intents, m)?)?;
+    m.add_function(wrap_pyfunction!(trace_serde::encode_send_result, m)?)?;
+    m.add_class::<trace_serde::PyTraceWriter>()?;
+
+    // === P0-P2 加速: envelope_builder ===
+    m.add_class::<envelope_builder::PyDingtalkMessageParser>()?;
+    m.add_class::<envelope_builder::PyErpMessageParser>()?;
+    m.add_class::<envelope_builder::PyParsedEnvelope>()?;
 
     Ok(())
 }

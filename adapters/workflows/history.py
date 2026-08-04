@@ -5,12 +5,16 @@
 - 按 saga_id / workflow_name / 时间范围 查询
 - 步骤级历史追踪
 - 执行统计聚合
+
+已移除 PyO3/polars 依赖冲突的 corecore Rust 模块，使用 Python fallback。
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from corepkg.runtime.logging import get_logger
@@ -19,6 +23,11 @@ if TYPE_CHECKING:
     from adapters.workflows.base import SagaStore
 
 logger = get_logger(__name__)
+
+
+def f64_max() -> float:
+    """JavaScript Number.MAX_SAFE_INTEGER 类似的最大可表示 UNIX 时间戳."""
+    return 8.64e15
 
 
 # -----------------------------------------------------------------------------
@@ -126,21 +135,130 @@ class SagaHistory:
             store: SagaStore 实例.
         """
         self._store = store
+        # Try to get path from DuckDbSagaStore for direct queries
+        self._db_path: Path | None = getattr(store, "_path", None)
+
+    async def _py_fallback_get(self, saga_id: str) -> SagaRecord | None:
+        """Fallback: use store.get() directly."""
+        row = await self._store.get(saga_id)
+        if not row:
+            return None
+        return self._to_record(row)
+
+    async def _py_fallback_list_workflow(
+        self, workflow_name: str, limit: int
+    ) -> list[SagaRecord]:
+        """Fallback: iterate all sagas via store's list methods."""
+        all_records: list[SagaRecord] = []
+        seen_ids: set[str] = set()
+        for status in ("running", "done", "failed", "compensated", "compensate_failed"):
+            ids = await self._store.list_by_status(status)
+            for sid in ids:
+                if sid in seen_ids:
+                    continue
+                seen_ids.add(sid)
+                row = await self._store.get(sid)
+                if row and row.get("workflow_name") == workflow_name:
+                    rec = self._to_record(row)
+                    all_records.append(rec)
+                if len(all_records) >= limit * 2:
+                    break
+            if len(all_records) >= limit * 2:
+                break
+        # Sort by updated_at DESC (updated_at may be float timestamp or datetime)
+
+        def get_updated_at(r: SagaRecord) -> datetime:
+            v = r.updated_at
+            return v if isinstance(v, datetime) else datetime.fromtimestamp(float(v), tz=UTC)
+        all_records.sort(key=get_updated_at, reverse=True)
+        return all_records[:limit]
+
+    def _py_get(self, saga_id: str) -> list[dict[str, Any]]:
+        """Python fallback: get saga by id."""
+        return self._py_query(
+            "SELECT * FROM sagas WHERE saga_id = ? LIMIT 1",
+            [saga_id],
+        )
+
+    def _py_list_by_workflow(
+        self, workflow_name: str, limit: int
+    ) -> list[dict[str, Any]]:
+        """Python fallback: list by workflow."""
+        return self._py_query(
+            "SELECT * FROM sagas WHERE workflow_name = ? ORDER BY updated_at DESC LIMIT ?",
+            [workflow_name, limit],
+        )
+
+    def _py_list_by_time_range(
+        self,
+        start_ts: float,
+        end_ts: float,
+        workflow_name: str | None,
+        status: str | None,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Python fallback: list by time range."""
+        conditions = ["updated_at BETWEEN ? AND ?"]
+        params: list[Any] = [start_ts, end_ts]
+        if workflow_name:
+            conditions.append("workflow_name = ?")
+            params.append(workflow_name)
+        if status:
+            conditions.append("last_status = ?")
+            params.append(status)
+        where = " AND ".join(conditions)
+        params.append(limit)
+        return self._py_query(
+            f"SELECT * FROM sagas WHERE {where} ORDER BY updated_at DESC LIMIT ?",
+            params,
+        )
+
+    def _py_query(
+        self, sql: str, params: list[Any]
+    ) -> list[dict[str, Any]]:
+        """Execute a query against the store's DuckDB path."""
+        import duckdb
+
+        if self._db_path is None:
+            return []
+        con = duckdb.connect(str(self._db_path), read_only=True)
+        try:
+            rows = con.execute(sql, params).fetchall()
+            cols = [d[0] for d in con.description] if con.description else []
+            results = []
+            for row in rows:
+                d = dict(zip(cols, row))
+                if "steps_json" in d:
+                    d["steps"] = json.loads(d.pop("steps_json"))
+                results.append(d)
+            return results
+        finally:
+            con.close()
+
+    def _to_record(self, row: dict[str, Any]) -> SagaRecord:
+        """Convert a db row dict to SagaRecord."""
+        updated_at_raw = row.get("updated_at")
+        if isinstance(updated_at_raw, (int, float)):
+            updated_at = datetime.fromtimestamp(float(updated_at_raw), tz=UTC)
+        elif isinstance(updated_at_raw, datetime):
+            updated_at = updated_at_raw
+        else:
+            updated_at = datetime.now(tz=UTC)
+        return SagaRecord(
+            saga_id=row["saga_id"],
+            workflow_name=row["workflow_name"],
+            steps=list(row.get("steps") or []),
+            updated_at=updated_at,
+        )
 
     async def get(self, saga_id: str) -> SagaRecord | None:
-        """获取单条 Saga 记录.
-
-        Args:
-            saga_id: Saga ID.
-
-        Returns:
-            SagaRecord | None: 记录不存在返回 None.
-        """
-        data = await self._store.get(saga_id)
-        if data is None:
-            return None
-
-        return self._deserialize(data)
+        """获取单条 Saga 记录."""
+        if self._db_path:
+            rows = self._py_get(saga_id)
+            if not rows:
+                return None
+            return self._to_record(rows[0])
+        return await self._py_fallback_get(saga_id)
 
     async def list_by_workflow(
         self,
@@ -149,32 +267,19 @@ class SagaHistory:
         limit: int = 100,
         status_filter: str | None = None,
     ) -> list[SagaRecord]:
-        """按工作流名称查询 Saga 记录.
-
-        Args:
-            workflow_name: 工作流名称.
-            limit: 返回数量上限.
-            status_filter: 可选，限定最后 step 的 status.
-
-        Returns:
-            list[SagaRecord]: 匹配的记录列表 (按 updated_at DESC).
-        """
-        if status_filter:
-            saga_ids = await self._store.list_by_workflow_and_status(
-                workflow_name, status_filter
-            )
-        else:
-            saga_ids = await self._store.list_by_workflow(workflow_name)
-
-        saga_ids = saga_ids[:limit]
-
-        records: list[SagaRecord] = []
-        for sid in saga_ids:
-            record = await self.get(sid)
-            if record:
-                records.append(record)
-
-        return records
+        """按工作流名称查询 Saga 记录."""
+        if self._db_path:
+            rows = self._py_list_by_workflow(workflow_name, limit + 100)
+            records: list[SagaRecord] = []
+            for row in rows:
+                rec = self._to_record(row)
+                if status_filter and rec.status != status_filter:
+                    continue
+                records.append(rec)
+                if len(records) >= limit:
+                    break
+            return records
+        return await self._py_fallback_list_workflow(workflow_name, limit)
 
     async def list_by_time_range(
         self,
@@ -184,48 +289,20 @@ class SagaHistory:
         workflow_name: str | None = None,
         status_filter: str | None = None,
     ) -> list[SagaRecord]:
-        """按时间范围查询 Saga 记录.
-
-        Args:
-            start: 起始时间 (包含).
-            end: 结束时间 (包含).
-            workflow_name: 可选，限定工作流名称.
-            status_filter: 可选，限定最后 step 的 status.
-
-        Returns:
-            list[SagaRecord]: 匹配的记录列表 (按 updated_at ASC).
-        """
+        """按时间范围查询 Saga 记录 (Python fallback)."""
         start_ts = start.timestamp()
         end_ts = end.timestamp()
-
-        saga_ids = await self._store.list_by_time_range(
-            start_ts,
-            end_ts,
-            workflow_name=workflow_name,
-            status=status_filter,
+        rows = self._py_list_by_time_range(
+            start_ts, end_ts, workflow_name, status_filter, 10000
         )
-
-        records: list[SagaRecord] = []
-        for sid in saga_ids:
-            record = await self.get(sid)
-            if record:
-                records.append(record)
-
-        return records
+        return [self._to_record(r) for r in rows]
 
     async def list_running(self) -> list[SagaRecord]:
-        """列出所有运行中的 Saga.
-
-        Returns:
-            list[SagaRecord]: 运行中的 Saga 列表.
-        """
-        saga_ids = await self._store.list_running()
-        records: list[SagaRecord] = []
-        for sid in saga_ids:
-            record = await self.get(sid)
-            if record:
-                records.append(record)
-        return records
+        """列出所有运行中的 Saga (Python fallback)."""
+        rows = self._py_list_by_time_range(
+            0.0, f64_max(), None, "running", 1000
+        )
+        return [self._to_record(r) for r in rows]
 
     async def list_failed(
         self,
@@ -233,44 +310,23 @@ class SagaHistory:
         since: datetime | None = None,
         workflow_name: str | None = None,
     ) -> list[SagaRecord]:
-        """列出失败的 Saga (failed / compensated / compensate_failed).
-
-        Args:
-            since: 可选，只看此时间之后的.
-            workflow_name: 可选，限定工作流名称.
-
-        Returns:
-            list[SagaRecord]: 失败的 Saga 列表 (按 updated_at DESC).
-        """
-        saga_ids = await self._store.list_failed()
-
+        """列出失败的 Saga (Python fallback)."""
         records: list[SagaRecord] = []
-        for sid in saga_ids:
-            record = await self.get(sid)
-            if not record:
-                continue
-
-            # 时间过滤
-            if since and record.updated_at < since:
-                continue
-
-            # 工作流过滤
-            if workflow_name and record.workflow_name != workflow_name:
-                continue
-
-            records.append(record)
-
-        return sorted(records, key=lambda r: r.updated_at, reverse=True)
+        for status in ("failed", "compensated", "compensate_failed"):
+            start_ts = since.timestamp() if since else 0.0
+            rows = self._py_list_by_time_range(
+                start_ts, f64_max(), workflow_name, status, 1000
+            )
+            for row in rows:
+                rec = self._to_record(row)
+                if since and rec.updated_at < since:
+                    continue
+                records.append(rec)
+        records.sort(key=lambda r: r.updated_at, reverse=True)
+        return records
 
     async def get_step_history(self, saga_id: str) -> list[StepRecord]:
-        """获取 Saga 的步骤级历史.
-
-        Args:
-            saga_id: Saga ID.
-
-        Returns:
-            list[StepRecord]: 步骤记录列表.
-        """
+        """获取 Saga 的步骤级历史."""
         record = await self.get(saga_id)
         if not record:
             return []
@@ -292,18 +348,9 @@ class SagaHistory:
         *,
         since: datetime | None = None,
     ) -> SagaStats:
-        """获取工作流的执行统计.
-
-        Args:
-            workflow_name: 工作流名称.
-            since: 可选，只统计此时间之后的.
-
-        Returns:
-            SagaStats: 统计聚合.
-        """
+        """获取工作流的执行统计."""
         records = await self.list_by_workflow(workflow_name, limit=10000)
 
-        # 时间过滤
         if since:
             records = [r for r in records if r.updated_at >= since]
 
@@ -321,28 +368,6 @@ class SagaHistory:
             failed_count=failed,
             running_count=running,
             success_rate=success_rate,
-        )
-
-    # -------------------------------------------------------------------------
-    # 内部方法
-    # -------------------------------------------------------------------------
-
-    def _deserialize(self, data: dict[str, Any]) -> SagaRecord:
-        """反序列化 Saga 数据."""
-        updated_at: datetime
-        raw_updated = data.get("updated_at")
-        if isinstance(raw_updated, datetime):
-            updated_at = raw_updated
-        elif isinstance(raw_updated, (int, float)):
-            updated_at = datetime.fromtimestamp(raw_updated, tz=UTC)
-        else:
-            updated_at = datetime.now(tz=UTC)
-
-        return SagaRecord(
-            saga_id=data["saga_id"],
-            workflow_name=data["workflow_name"],
-            steps=data.get("steps", []),
-            updated_at=updated_at,
         )
 
 

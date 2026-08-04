@@ -41,7 +41,7 @@ fn validate_capacity(capacity: usize) -> PyResult<usize> {
     Ok(capacity)
 }
 
-#[pyclass(module = "corecore", name = "TokenBucketResult")]
+#[pyclass(module = "corecore", name = "TokenBucketResult", skip_from_py_object)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PyTokenBucketResult {
     #[pyo3(get)]
@@ -194,7 +194,7 @@ impl PyTokenBucketRateLimiter {
         let rate = self.rate;
         let capacity = self.capacity;
         let now = monotonic_secs();
-        py.allow_threads(move || -> Vec<PyTokenBucketResult> {
+        py.detach(move || -> Vec<PyTokenBucketResult> {
             let mut guard = buckets.lock();
             let mut out = Vec::with_capacity(requests.len());
             let near_limit = guard.len() >= MAX_TRACKED_SOURCES;
