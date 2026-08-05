@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import msgspec
 
@@ -31,6 +31,23 @@ class IntentRaised(msgspec.Struct, frozen=True, kw_only=True):
     # 使用字符串形式 "Intent" 避免运行时循环导入
     intent: Intent  # type: ignore[valid-type]
     trace_id: str = ""
+
+
+class AuditLogRaised(msgspec.Struct, frozen=True, kw_only=True):
+    """audit_log Intent 派发时发布.
+
+    订阅方按需落盘/转发,核心 runtime 不负责任何 sink.
+    默认订阅方在 ``adapters/audit/file_sink.py`` 提供 (JSONL 文件落盘).
+    若无订阅方, sender 仍计 succeeded=1 (与历史行为一致), 但事件
+    会被 EventBus 静默丢弃 — 应在 App 启动时检查 ``bus.subscriber_count(AuditLogRaised)``
+    决定是否需要告警.
+    """
+
+    action: str
+    payload: dict[str, Any]
+    env_id: str = ""
+    trace_id: str = ""
+    timestamp: float = 0.0  # time.time() 浮点秒,便于排序/截断
 
 
 class MessageDelivered(msgspec.Struct, frozen=True, kw_only=True):
@@ -58,8 +75,8 @@ class PeerHealthChanged(msgspec.Struct, frozen=True, kw_only=True):
 
     peer_name: str
     peer_host: str
-    old_status: str  # HealthStatus.name
-    new_status: str  # HealthStatus.name
+    old_status: str  # HealthStatus value (StrEnum, value == name)
+    new_status: str  # HealthStatus value (StrEnum, value == name)
     phi: float
 
 
@@ -84,6 +101,7 @@ class PeerRestarted(msgspec.Struct, frozen=True, kw_only=True):
 
 
 __all__ = [
+    "AuditLogRaised",
     "HandlerFailed",
     "IntentRaised",
     "MessageDelivered",

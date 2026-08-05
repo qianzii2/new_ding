@@ -146,12 +146,33 @@ class SagaHistory:
         return self._to_record(row)
 
     async def _py_fallback_list_workflow(
-        self, workflow_name: str, limit: int
+        self,
+        workflow_name: str,
+        limit: int,
+        *,
+        status_filter: str | None = None,
     ) -> list[SagaRecord]:
-        """Fallback: iterate all sagas via store's list methods."""
+        """Fallback: iterate all sagas via store's list methods.
+
+        Args:
+            workflow_name: 按工作流名过滤.
+            limit: 最多返回条数.
+            status_filter: 可选, 仅返回 ``status == status_filter`` 的记录.
+                注意: 当提供 ``status_filter`` 时, 外层 ``for status in (...)``
+                的遍历次序会作为隐含优先级 — "done" 出现在 done list 时
+                会先被加入, 但 sort 后仍然按 updated_at DESC 排序, 与顺序无关.
+        """
         all_records: list[SagaRecord] = []
         seen_ids: set[str] = set()
-        for status in ("running", "done", "failed", "compensated", "compensate_failed"):
+        # 当 status_filter 已知时, 只遍历对应的 status bucket, 避免全量扫描.
+        statuses = (status_filter,) if status_filter else (
+            "running",
+            "done",
+            "failed",
+            "compensated",
+            "compensate_failed",
+        )
+        for status in statuses:
             ids = await self._store.list_by_status(status)
             for sid in ids:
                 if sid in seen_ids:
@@ -279,7 +300,9 @@ class SagaHistory:
                 if len(records) >= limit:
                     break
             return records
-        return await self._py_fallback_list_workflow(workflow_name, limit)
+        return await self._py_fallback_list_workflow(
+            workflow_name, limit, status_filter=status_filter
+        )
 
     async def list_by_time_range(
         self,

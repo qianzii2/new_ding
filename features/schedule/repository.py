@@ -3,13 +3,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import override
 
 from features.schedule.model import Schedule, ScheduleRepository, ScheduleType
-
-# 周末判断阈值 (weekday() 返回 0-6, 5=周六, 6=周日)
-_WEEKEND_THRESHOLD = 5
+from features.schedule.services import ScheduleService
 
 
 class _InMemoryScheduleRepository(ScheduleRepository):
@@ -28,8 +25,7 @@ class _InMemoryScheduleRepository(ScheduleRepository):
         Returns:
             Schedule: 今日排班.
         """
-        dt = datetime.now(tz=UTC).astimezone()
-        stype = ScheduleType.WEEKEND if dt.weekday() >= _WEEKEND_THRESHOLD else ScheduleType.WEEKDAY
+        stype = ScheduleService.schedule_type_for()
         return Schedule(schedule_type=stype, oncall_staff=list(self._table[stype]))
 
     @override
@@ -43,8 +39,7 @@ class _InMemoryScheduleRepository(ScheduleRepository):
         Returns:
             bool: 是否成功.
         """
-        dt = datetime.now(tz=UTC).astimezone()
-        stype = ScheduleType.WEEKEND if dt.weekday() >= _WEEKEND_THRESHOLD else ScheduleType.WEEKDAY
+        stype = ScheduleService.schedule_type_for()
         staff = self._table[stype]
         if old_staff not in staff:
             return False

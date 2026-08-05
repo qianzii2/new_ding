@@ -89,31 +89,32 @@ class CrawlerClient(Protocol):
 
 
 class Storage(Protocol):
-    """Key-value 文件 / 对象存储抽象."""
+    """Key-value 文件 / 对象存储抽象.
+
+    仅暴露 ``save`` / ``load`` / ``delete`` 三个方法,``set`` / ``get``
+    别名已删除 (理由: 业务方应在协议层就用统一 API, 不要在实现层
+    保留两条等价路径造成 grep / 测试 fixture 分裂).
+    """
 
     async def save(self, key: str, data: Any) -> None:
-        """保存 data 到 key."""
+        """保存 data 到 key.
+
+        实现语义: 含原子写 (tmp + rename) + Hook 副作用, 是比 ``set``
+        更具体的 contract.
+        """
         ...
 
     async def load(self, key: str) -> Any | None:
         """读取 key 对应的 data, 没有则返回 None."""
         ...
 
-    async def set(self, key: str, data: Any) -> None:
-        """设置 key-value (Storage API 兼容)."""
-        ...
-
-    async def get(self, key: str) -> Any | None:
-        """读取 key 对应的 data (Storage API 兼容)."""
-        ...
-
     async def delete(self, key: str) -> None:
-        """删除 key (Storage API 兼容)."""
+        """删除 key 对应的 data."""
         ...
 
 
 class Cache(Protocol):
-    """进程级或远端缓存抽象."""
+    """进程级或远端缓存抽象 (与 Storage 独立, Redis 风格)."""
 
     async def get(self, key: str) -> Any | None:
         """读取 key 缓存, 没有则返回 None."""

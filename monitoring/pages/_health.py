@@ -3,6 +3,8 @@
 import pandas as pd
 import streamlit as st
 
+# HealthStatus 唯一来源是 corepkg;这里 import 仅为 enum 比较用.
+from corepkg.runtime.health_monitor import HealthStatus
 from monitoring.components.metrics import render_phi_indicator, render_status_badge
 from monitoring.state import StateManager
 
@@ -19,13 +21,13 @@ def render_page():
     with col1:
         st.metric("总计", len(peers))
     with col2:
-        alive = sum(1 for p in peers if p.status.value == "ALIVE")
+        alive = sum(1 for p in peers if p.status == HealthStatus.ALIVE)
         st.metric("在线", alive)
     with col3:
-        suspicious = sum(1 for p in peers if p.status.value == "SUSPICIOUS")
+        suspicious = sum(1 for p in peers if p.status == HealthStatus.SUSPICIOUS)
         st.metric("可疑", suspicious)
     with col4:
-        dead = sum(1 for p in peers if p.status.value == "DEAD")
+        dead = sum(1 for p in peers if p.status == HealthStatus.DEAD)
         st.metric("死亡", dead)
 
     st.divider()

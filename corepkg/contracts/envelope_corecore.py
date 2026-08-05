@@ -40,6 +40,9 @@ except ImportError:
 # 类型别名
 Envelope = _RustEnvelope if _RustEnvelope is not None else None  # type: ignore[assignment]
 
+# FlatBuffers 可用性: 与 Rust 导入结果绑定
+FB_AVAILABLE = _RustEnvelope is not None
+
 
 def from_dict(data: dict[str, Any]) -> Envelope:
     """从字典创建 Envelope.
@@ -59,10 +62,6 @@ def from_dict(data: dict[str, Any]) -> Envelope:
         Envelope 实例.
     """
     return _RustEnvelope.from_dict(data)
-
-
-# FlatBuffers 可用性
-FB_AVAILABLE = True
 
 
 __all__ = [
@@ -112,7 +111,7 @@ class FlatBuffersSerializer:
         return result
 
     @staticmethod
-    def loads(data: bytes) -> object:
+    def loads(data: bytes) -> Envelope:
         """从 FlatBuffers 二进制反序列化为 Envelope.
 
         Args:
@@ -144,7 +143,7 @@ class FlatBuffersSerializer:
         return envelopes_to_bytes(envs)
 
     @staticmethod
-    def loads_many(data_list: list[bytes]) -> list[object]:
+    def loads_many(data_list: list[bytes]) -> list[Envelope]:
         """批量反序列化 - 减少 FFI 开销.
 
         一次 FFI 调用反序列化多个二进制数据,比循环调用 loads() 快 5-10x.

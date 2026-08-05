@@ -84,6 +84,8 @@ intent = send_image("https://example.com/image.png")
 intent = audit_log("order.queried", order_id="12345")
 ```
 
+> **注意**：`audit_log` / `remember` 是"非发送"Intent。`remember` 的缓存写入由 handler 自行处理；`audit_log` 通过 `corepkg.runtime.events.AuditLogRaised` 事件发布到 EventBus，**App 默认会订阅 `AuditFileSink`（adapters/audit/file_sink.py）把审计事件追加到按日期切分的 JSONL 文件**。若生产路径需要远程审计（ELK / SIEM），可在 `App` 启动时覆盖默认订阅方或在 `AppConfig.audit.enabled=False` 后自行 `bus.subscribe(AuditLogRaised, your_sink)`。无任何订阅方时 sender 仍计 `succeeded=1`，但会输出 `WARNING` 提示审计可观测性失效。
+
 ### Rule
 
 消息匹配规则：

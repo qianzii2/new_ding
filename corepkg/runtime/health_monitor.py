@@ -34,10 +34,8 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass
-from enum import Enum, auto
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
-
-import aiohttp
 
 from corepkg.runtime.logging import get_logger
 
@@ -46,17 +44,21 @@ from corepkg.runtime.logging import get_logger
 # 使用方式:
 #   - 如果不需要健康监控,不导入 health_monitor 模块即可
 #   - 如果需要但 aiohttp 不可用,会在运行时抛出 ImportError
-_AIOHTTP_AVAILABLE = True
+_AIOHTTP_AVAILABLE: bool = False
 try:
-    import aiohttp
+    import aiohttp  # noqa: F401
 except ImportError:
-    _AIOHTTP_AVAILABLE = False
+    pass
+else:
+    _AIOHTTP_AVAILABLE = True
 
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    LifecycleGetter = Callable[[], "Enum"] | None
+    # HealthStatus 是 StrEnum,AppLifecycle 是普通 Enum - 两者都满足 str + .name 属性
+    # 接口, 用 Any 让调用方透传即可 (运行时通过 .name / .value 访问,类型不重要).
+    LifecycleGetter = Callable[[], Any] | None
 
 # Phi Accrual 算法的几个关键常数.
 MIN_HISTORY_FULL: int = 10  # 进入完整均值/方差估计所需的最小样本数
@@ -275,13 +277,19 @@ class _PhiAccrualMonitor:
 # ============================================================
 
 
-class HealthStatus(Enum):
-    """节点健康状态."""
+class HealthStatus(StrEnum):
+    """节点健康状态.
 
-    ALIVE = auto()  # 正常
-    SUSPICIOUS = auto()  # 可疑 (φ > 阈值的一半)
-    DEAD = auto()  # 死亡 (φ > 阈值)
-    UNKNOWN = auto()  # 未知 (未收到过心跳)
+    使用 ``StrEnum`` 是为了:
+    1. ``.value`` 直接是字符串,可序列化到 JSON / 日志 / 跨进程传输
+    2. 与 monitoring 侧统一类型 (HealthStatusEnum 已删除,见 ``monitoring/state.py``)
+    3. 字符串值 = 名字,避免 ``Enum`` 的 ``.value`` 是 ``auto()`` 整数需要二次转换
+    """
+
+    ALIVE = "ALIVE"  # 正常
+    SUSPICIOUS = "SUSPICIOUS"  # 可疑 (φ > 阈值的一半)
+    DEAD = "DEAD"  # 死亡 (φ > 阈值)
+    UNKNOWN = "UNKNOWN"  # 未知 (未收到过心跳)
 
 
 @dataclass(frozen=True)

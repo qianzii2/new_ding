@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from corepkg.contracts.envelope_corecore import Envelope
 from corepkg.runtime.logging import get_logger
 from corepkg.serialization import EnvelopeSerializer, SerializationFormat
 
@@ -74,7 +75,7 @@ class EnvelopeStorageAdapter:
         """序列化格式名称."""
         return self._fmt.value
 
-    async def put(self, key: str, env: object) -> None:
+    async def put(self, key: str, env: Envelope) -> None:
         """存储 Envelope.
 
         Args:
@@ -82,7 +83,7 @@ class EnvelopeStorageAdapter:
             env: Envelope 实例
         """
         data = self._serializer.dumps(env)
-        await self._storage.set(key, data)
+        await self._storage.save(key, data)
         logger.debug(
             "envelope stored | key=%s | format=%s | size=%d",
             key,
@@ -90,16 +91,16 @@ class EnvelopeStorageAdapter:
             len(data),
         )
 
-    async def get(self, key: str) -> object | None:
+    async def get(self, key: str) -> Envelope | None:
         """读取 Envelope.
 
         Args:
             key: 存储键
 
         Returns:
-            object | None: Envelope 实例或 None(如果不存在).
+            Envelope 实例或 None(如果不存在).
         """
-        data = await self._storage.get(key)
+        data = await self._storage.load(key)
         if data is None:
             return None
         return self._serializer.loads(data)

@@ -96,6 +96,14 @@ class _CommandBus:
         """派发命令; 返回 handler 产生的 Intent 列表.
 
         未注册类型时返回空列表 (默认 skip, 与 plan 一致).
+        handler 抛异常时: 记录 ``trace_id`` + ``cmd.kind`` 并返回空列表,
+        **不** 重新抛出. 命令处理器失败不应该让 envelope 主路径崩溃,
+        上游通过 ``logger.error`` 日志 + ``cmd.kind`` 关联定位.
+
+        设计取舍 (历史教训): 早期实现尝试重新 raise, 结果在 ``app._container``
+        里一个命令失败会让整个 envelope dispatch 终止, 副作用过大. 当前契约:
+        - handler 失败 -> 日志 + 返回 []
+        - 调用方可以用 ``cmd.kind`` 在 ``_emit(CommandRaised(...))`` 前做埋点
 
         Args:
             cmd: 待派发的命令实例.
@@ -115,8 +123,10 @@ class _CommandBus:
             return await handler(cmd)
         except Exception:
             logger.exception(
-                "CommandBus handler 异常 | type=%s",
+                "CommandBus handler 异常 | type=%s | kind=%s | trace_id=%s",
                 type(cmd).__name__,
+                cmd.kind,
+                cmd.trace_id,
             )
             return []
 

@@ -133,7 +133,7 @@ class EnvelopeSerializer:
             return cls(fmt=SerializationFormat.FLATBUFFERS)
         return cls(fmt=SerializationFormat.JSON)
 
-    def dumps(self, env: object) -> bytes:
+    def dumps(self, env: Envelope) -> bytes:
         """将 Envelope 序列化为二进制.
 
         Args:
@@ -147,7 +147,7 @@ class EnvelopeSerializer:
         return self._dumps_fb(env)
 
     @staticmethod
-    def _dumps_json(env: object) -> bytes:
+    def _dumps_json(env: Envelope) -> bytes:
         """JSON 序列化.
 
         Args:
@@ -160,7 +160,7 @@ class EnvelopeSerializer:
             return env.to_json().encode("utf-8")
         return msgspec.json.encode(env)
 
-    def _dumps_fb(self, env: object) -> bytes:
+    def _dumps_fb(self, env: Envelope) -> bytes:
         """FlatBuffers 序列化.
 
         Args:
@@ -173,11 +173,11 @@ class EnvelopeSerializer:
             RuntimeError: FlatBuffers 不可用时
         """
         if not self._fb_available:
-            msg = "FlatBuffers 不可用,请确保 corecore 已编译且启用了 flatbuffers feature"
+            msg = "FlatBuffers 不可用，请确保 corecore 已编译且启用了 flatbuffers feature"
             raise RuntimeError(msg)
         return self._fb_module.dumps(env)
 
-    def loads(self, data: bytes) -> object:
+    def loads(self, data: bytes) -> Envelope:
         """从二进制反序列化 Envelope.
 
         Args:
@@ -191,7 +191,7 @@ class EnvelopeSerializer:
         return self._loads_fb(data)
 
     @staticmethod
-    def _loads_json(data: bytes) -> object:
+    def _loads_json(data: bytes) -> Envelope:
         """JSON 反序列化.
 
         Args:
@@ -202,7 +202,7 @@ class EnvelopeSerializer:
         """
         return Envelope.from_json(data.decode("utf-8"))
 
-    def _loads_fb(self, data: bytes) -> object:
+    def _loads_fb(self, data: bytes) -> Envelope:
         """FlatBuffers 反序列化.
 
         Args:
@@ -215,7 +215,7 @@ class EnvelopeSerializer:
             RuntimeError: FlatBuffers 不可用时
         """
         if not self._fb_available:
-            msg = "FlatBuffers 不可用,请确保 corecore 已编译且启用了 flatbuffers feature"
+            msg = "FlatBuffers 不可用，请确保 corecore 已编译且启用了 flatbuffers feature"
             raise RuntimeError(msg)
         return self._fb_module.loads(data)
 
@@ -277,11 +277,11 @@ class EnvelopeSerializer:
             RuntimeError: FlatBuffers 不可用时
         """
         if not self._fb_available:
-            msg = "FlatBuffers 不可用,请确保 corecore 已编译且启用了 flatbuffers feature"
+            msg = "FlatBuffers 不可用，请确保 corecore 已编译且启用了 flatbuffers feature"
             raise RuntimeError(msg)
         return self._fb_module.dumps_many(envs)
 
-    def loads_many(self, data_list: list[bytes]) -> list[object]:
+    def loads_many(self, data_list: list[bytes]) -> list[Envelope]:
         """批量反序列化 - 减少 FFI 开销.
 
         一次 FFI 调用反序列化多个二进制数据,比循环调用 loads() 快 5-10x.
@@ -297,7 +297,7 @@ class EnvelopeSerializer:
         return self._loads_many_fb(data_list)
 
     @staticmethod
-    def _loads_many_json(data_list: list[bytes]) -> list[object]:
+    def _loads_many_json(data_list: list[bytes]) -> list[Envelope]:
         """批量 JSON 反序列化.
 
         Args:
@@ -308,20 +308,20 @@ class EnvelopeSerializer:
         """
         return [Envelope.from_json(data.decode("utf-8")) for data in data_list]
 
-    def _loads_many_fb(self, data_list: list[bytes]) -> list[object]:
+    def _loads_many_fb(self, data_list: list[bytes]) -> list[Envelope]:
         """批量 FlatBuffers 反序列化 - 使用 Rust 批量处理.
 
         Args:
             data_list: 二进制数据列表
 
         Returns:
-            list[object]: 反序列化后的对象列表
+            Envelope 实例列表
 
         Raises:
             RuntimeError: FlatBuffers 不可用时
         """
         if not self._fb_available:
-            msg = "FlatBuffers 不可用,请确保 corecore 已编译且启用了 flatbuffers feature"
+            msg = "FlatBuffers 不可用，请确保 corecore 已编译且启用了 flatbuffers feature"
             raise RuntimeError(msg)
         return self._fb_module.loads_many(data_list)
 

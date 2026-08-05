@@ -10,8 +10,9 @@ import asyncio
 import json as _json
 import time
 from abc import ABC
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, override
+from typing import TYPE_CHECKING, Any, override
 
 import aiofiles
 from aiofiles import os as aioos
@@ -20,7 +21,7 @@ from corepkg.runtime.logging import get_logger
 from corepkg.runtime.ports import CrawlerClient
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from adapters.crawlers.base.config import IdentityConfig
 
 try:
     import playwright.async_api as playwright_async_api
@@ -31,6 +32,8 @@ try:
     from selectolax.lexbor import LexborHTMLParser
 except ImportError:
     LexborHTMLParser = None
+
+import contextlib
 
 from adapters.crawlers.base.browser_instance import BrowserInstance
 from adapters.crawlers.base.config import (
@@ -45,14 +48,12 @@ from adapters.crawlers.base.errors import (
     LoginError,
     NetworkError,
     ParseError,
-    ProxyError,
     SessionExpiredError,
 )
 from adapters.crawlers.base.lifecycle import LifecycleManager
 from adapters.crawlers.base.metrics import MetricsCollector
 from adapters.crawlers.base.page_pool import PagePool
 from adapters.crawlers.base.rate_limiter import RateLimiter
-from adapters.crawlers.base.registry import CrawlerRegistry
 
 _logger = get_logger(__name__)
 
@@ -82,6 +83,7 @@ class BaseCrawler(ABC, CrawlerClient):
             async def _do_login(self, inst: BrowserInstance) -> None:
                 # 自定义登录逻辑
                 ...
+
 
         crawler = CrawlerRegistry.create("example", identities=[...])
         html = await crawler.fetch("https://example.com")
@@ -224,10 +226,8 @@ class BaseCrawler(ABC, CrawlerClient):
         except Exception as e:
             if inst.proxy and self.proxy_config:
                 self.proxy_config.mark_failure(inst.proxy)
-            try:
+            with contextlib.suppress(Exception):
                 await inst.browser.close()
-            except Exception:
-                pass
             raise BrowserError(f"创建浏览器上下文失败: {e}", identity=inst.identity) from e
 
         # 多 Page 支持
@@ -253,15 +253,16 @@ class BaseCrawler(ABC, CrawlerClient):
             return
 
         # 尝试从已有 cookies 文件恢复会话
-        if cfg.cookies_path:
-            if await self._load_cookies(inst, cfg.cookies_path):
-                _logger.debug("身份 %r 从 %r 恢复 cookies 成功", inst.identity, cfg.cookies_path)
+        if cfg.cookies_path and await self._load_cookies(inst, cfg.cookies_path):
+            _logger.debug("身份 %r 从 %r 恢复 cookies 成功", inst.identity, cfg.cookies_path)
 
         page = inst.page
         try:
             await page.goto(cfg.login_url, timeout=self.timeout)
         except Exception as e:
-            raise LoginError(f"登录页面加载失败: {e}", identity=inst.identity, url=cfg.login_url) from e
+            raise LoginError(
+                f"登录页面加载失败: {e}", identity=inst.identity, url=cfg.login_url
+            ) from e
 
         try:
             if cfg.username_selector:
@@ -342,8 +343,9 @@ class BaseCrawler(ABC, CrawlerClient):
                     await asyncio.sleep(delay)
             except Exception:
                 raise
-
-        raise last_error
+        else:
+            assert last_error is not None
+            raise last_error
 
     # ---- CrawlerClient Protocol ----
 
@@ -353,7 +355,6 @@ class BaseCrawler(ABC, CrawlerClient):
         子类可覆盖此方法实现具体的过期检测逻辑.
         默认实现不做检查.
         """
-        pass
 
     @override
     async def fetch(self, url: str, *, identity: str | None = None) -> str:
@@ -388,7 +389,9 @@ class BaseCrawler(ABC, CrawlerClient):
                         if "net::ERR_" in str(e):
                             raise NetworkError(str(e), identity=resolved_identity, url=url) from e
                         if "timeout" in str(e).lower():
-                            raise NetworkError(f"请求超时: {e}", identity=resolved_identity, url=url) from e
+                            raise NetworkError(
+                                f"请求超时: {e}", identity=resolved_identity, url=url
+                            ) from e
                         raise
                 else:
                     await inst.page.set_content(url)
@@ -419,11 +422,10 @@ class BaseCrawler(ABC, CrawlerClient):
                     await asyncio.sleep(delay)
             except Exception:
                 raise
-
-        self.metrics.inc(
-            "requests_total", labels={"crawler": self.name, "status": "failure"}
-        )
-        raise last_error
+        else:
+            assert last_error is not None
+            self.metrics.inc("requests_total", labels={"crawler": self.name, "status": "failure"})
+            raise last_error
 
     @staticmethod
     @override
@@ -483,7 +485,7 @@ class BaseCrawler(ABC, CrawlerClient):
             identity: 使用哪个身份
 
         Returns:
-            脚本执行结果
+            脚本执行结果.
         """
         inst = await self.ensure_session(identity)
         inst.touch()
@@ -497,7 +499,7 @@ class BaseCrawler(ABC, CrawlerClient):
             return
         self._is_closing = True
 
-        # 停止生命周期管理器（会取消定期清理任务）
+        # 停止生命周期管理器(会取消定期清理任务)
         await self.lifecycle.shutdown()
 
         # 按正确顺序关闭：page -> context -> browser -> playwright
@@ -505,20 +507,14 @@ class BaseCrawler(ABC, CrawlerClient):
             if inst.page_pool:
                 await inst.page_pool.close_all()
             elif inst.page:
-                try:
+                with contextlib.suppress(Exception):
                     await inst.page.close()
-                except Exception:
-                    pass
             if inst.context:
-                try:
+                with contextlib.suppress(Exception):
                     await inst.context.close()
-                except Exception:
-                    pass
             if inst.browser:
-                try:
+                with contextlib.suppress(Exception):
                     await inst.browser.close()
-                except Exception:
-                    pass
 
         self._instances.clear()
 
@@ -527,7 +523,7 @@ class BaseCrawler(ABC, CrawlerClient):
             await self._playwright.stop()
             self._playwright = None
 
-    async def __aenter__(self) -> "BaseCrawler":
+    async def __aenter__(self) -> BaseCrawler:
         """支持 async with 语法."""
         return self
 
@@ -544,16 +540,14 @@ class BaseCrawler(ABC, CrawlerClient):
 
     # ---- 多 Page 并发接口 ----
 
-    async def acquire_page(
-        self, *, identity: str | None = None
-    ) -> tuple[Any, BrowserInstance]:
+    async def acquire_page(self, *, identity: str | None = None) -> tuple[Any, BrowserInstance]:
         """获取可用 Page (用于并发操作).
 
         Args:
             identity: 身份名称
 
         Returns:
-            (page, instance) 元组
+            (page, instance) 元组.
         """
         inst = await self.ensure_session(identity)
         inst.touch()
@@ -629,7 +623,7 @@ class BaseCrawler(ABC, CrawlerClient):
             identity: 使用哪个身份
 
         Returns:
-            元素的 inner text
+            元素的 inner text.
         """
         inst = await self.ensure_session(identity)
         inst.touch()

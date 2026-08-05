@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Protocol, override
+from typing import Any, Protocol, override
 
 import aiofiles
+import msgspec
 
 from corepkg.runtime.ports import Storage
 
@@ -20,7 +21,7 @@ class StorageHook(Protocol):
     async def on_before_save(self, key: str, data: Any) -> tuple[str, Any] | None:
         """保存前回调.
 
-        返回 ``None`` 表示不介入（保持原 key/data 不变），
+        返回 ``None`` 表示不介入(保持原 key/data 不变)，
         返回 ``(new_key, new_data)`` 元组表示替换 key/data。
         """
 
@@ -34,7 +35,10 @@ class JsonFileStorage(Storage):
     def __init__(
         self,
         storage_dir: str = "./data",
-        on_before_save: Callable[[str, Any], Awaitable[tuple[str, Any] | None] | tuple[str, Any] | None] | None = None,
+        on_before_save: Callable[
+            [str, Any], Awaitable[tuple[str, Any] | None] | tuple[str, Any] | None
+        ]
+        | None = None,
         on_after_save: Callable[[str, Any], Awaitable[None] | None] | None = None,
     ) -> None:
         """Initialize JsonFileStorage.
@@ -112,7 +116,7 @@ class JsonFileStorage(Storage):
 
         async with self._lock:
             async with aiofiles.open(tmp_path, "w", encoding="utf-8") as f:
-                await f.write(json.dumps(data, ensure_ascii=False, indent=2))
+                await f.write(msgspec.json.encode(data).decode())
 
             os.replace(tmp_path, path)
 
@@ -129,17 +133,7 @@ class JsonFileStorage(Storage):
         if not path.exists():
             return None
         async with aiofiles.open(path, encoding="utf-8") as f:
-            return json.loads(await f.read())
-
-    @override
-    async def set(self, key: str, data: Any) -> None:
-        """设置存储值,同 save."""
-        await self.save(key, data)
-
-    @override
-    async def get(self, key: str) -> Any | None:
-        """获取存储值,同 load."""
-        return await self.load(key)
+            return msgspec.json.decode(await f.read())
 
     @override
     async def delete(self, key: str) -> None:

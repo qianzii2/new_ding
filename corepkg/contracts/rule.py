@@ -180,7 +180,7 @@ class _KeywordRule(Rule):
             msg = "KeywordRule 至少需要一个非空关键词"
             raise ValueError(msg)
         self._case = case_sensitive
-        self._kws = kws if case_sensitive else tuple(k.lower() for k in kws)
+        self._kws = cleaned if case_sensitive else tuple(k.lower() for k in cleaned)
 
     @override
     def matches(self, env: Envelope) -> re.Match[str] | None:

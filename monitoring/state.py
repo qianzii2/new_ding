@@ -1,29 +1,29 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""状态管理 - 封装 st.session_state."""
+"""状态管理 - 封装 st.session_state.
+
+HealthStatus 单一源真值:统一使用 ``corepkg.runtime.health_monitor.HealthStatus``
+(StrEnum, 字符串值与名字相同). 历史上 monitoring 侧有重复的
+``HealthStatusEnum``,已删除 — 任何修改枚举值都仅需在 corepkg 一处进行.
+"""
+
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
 from typing import Any
 
 import streamlit as st
 
-
-class HealthStatusEnum(StrEnum):
-    """健康状态枚举."""
-    ALIVE = "ALIVE"
-    SUSPICIOUS = "SUSPICIOUS"
-    DEAD = "DEAD"
-    UNKNOWN = "UNKNOWN"
+from corepkg.runtime.health_monitor import HealthStatus
 
 
 @dataclass
 class PeerHealthSnapshot:
     """对端健康快照."""
+
     name: str
     host: str
     port: int
-    status: HealthStatusEnum
+    status: HealthStatus
     phi: float
     last_heartbeat_ago: float | None
     mean_interval: float | None
@@ -33,6 +33,7 @@ class PeerHealthSnapshot:
 @dataclass
 class EventRecord:
     """事件记录."""
+
     type: str
     data: dict[str, Any]
     timestamp: datetime = field(default_factory=datetime.now)
@@ -83,9 +84,10 @@ class StateManager:
 
         status_str = data.get("status", "UNKNOWN")
         try:
-            status = HealthStatusEnum(status_str)
+            status = HealthStatus(status_str)
         except ValueError:
-            status = HealthStatusEnum.UNKNOWN
+            # 字符串不在 enum 中 (例如后端新增状态还没升级到前端)
+            status = HealthStatus.UNKNOWN
 
         snapshot = PeerHealthSnapshot(
             name=peer_name,
@@ -107,8 +109,7 @@ class StateManager:
         max_history = 100
         if len(state["health_history"][peer_name]) > max_history:
             state["health_history"][peer_name] = deque(
-                list(state["health_history"][peer_name])[-max_history:],
-                maxlen=max_history
+                list(state["health_history"][peer_name])[-max_history:], maxlen=max_history
             )
 
     @staticmethod
@@ -167,7 +168,6 @@ class StateManager:
 
 __all__ = [
     "EventRecord",
-    "HealthStatusEnum",
     "PeerHealthSnapshot",
     "StateManager",
 ]

@@ -6,12 +6,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from adapters.crawlers.base.config import MetricsConfig
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 
 # =============================================================================
@@ -80,7 +77,7 @@ class MetricsCollector:
             self._histograms[key] = []
         self._histograms[key].append(value)
         if len(self._histograms[key]) > self._HISTOGRAM_MAX_SAMPLES:
-            self._histograms[key] = self._histograms[key][-self._HISTOGRAM_MAX_SAMPLES:]
+            self._histograms[key] = self._histograms[key][-self._HISTOGRAM_MAX_SAMPLES :]
 
     def set_gauge(self, name: str, value: float, *, labels: dict[str, str] | None = None) -> None:
         """设置仪表值.

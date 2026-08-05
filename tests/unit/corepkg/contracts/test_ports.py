@@ -83,6 +83,9 @@ class _FakeStorage(Storage):
     async def load(self, key: str) -> Any | None:
         return None
 
+    async def delete(self, key: str) -> None:
+        pass
+
 
 class _FakeCache(Cache):
     """满足 Cache Protocol 的最小实现."""
@@ -138,6 +141,7 @@ class _TestStorageProtocol:
         storage: Storage = _FakeStorage()
         expect_true(callable(storage.save), "has save")
         expect_true(callable(storage.load), "has load")
+        expect_true(callable(storage.delete), "has delete")
 
 
 class _TestCacheProtocol:

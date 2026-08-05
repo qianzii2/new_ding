@@ -11,6 +11,7 @@ from typing import Any
 
 from corepkg.runtime.event import EventBus, Subscription
 from corepkg.runtime.events import (
+    AuditLogRaised,
     HandlerFailed,
     IntentRaised,
     MessageDelivered,
@@ -91,6 +92,7 @@ def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载兼容旧�
 __all__ = [
     "DEFAULT_RETRY_CONFIG",
     "HOP_LIMIT",
+    "AuditLogRaised",
     "Cache",
     "CircuitBreaker",
     "CircuitBreakerConfig",

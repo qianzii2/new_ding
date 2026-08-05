@@ -195,15 +195,18 @@ class LifecycleManager:
         return self._cleanup_task
 
     async def _periodic_cleanup(self, interval: float) -> None:
-        """定期清理循环."""
+        """定期清理循环.
+
+        设计:
+        - ``asyncio.CancelledError`` 是 shutdown 的正常信号, 静默退出.
+        - 其他异常 **不** 被吞掉, 让上层 asyncio 任务失败以便被 observability
+          看到 (否则清理逻辑出错时只能等到 idle 超时才暴露, 太迟).
+        """
         while True:
-            try:
-                await asyncio.sleep(interval)
-                count = await self.cleanup_idle()
-                if count > 0:
-                    _logger.info("清理了 %d 个空闲实例", count)
-            except asyncio.CancelledError:
-                break
+            await asyncio.sleep(interval)
+            count = await self.cleanup_idle()
+            if count > 0:
+                _logger.info("清理了 %d 个空闲实例", count)
 
     async def shutdown(self) -> None:
         """关闭所有实例并停止清理任务."""

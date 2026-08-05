@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import bisect
-import warnings
 from typing import TYPE_CHECKING, Any
 
 import msgspec
@@ -41,42 +40,54 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# 模块级默认上限, 作为最后的回退值.
-# 已废弃:推荐通过 App(hop_limit=...) 或 AppConfig.yaml 配置覆盖.
-# 访问 HOP_LIMIT (不是 _HOP_LIMIT_DEFAULT) 时会发出 DeprecationWarning.
-
-_DEPRECATION_WARNED = False
-
-# 内部默认值,供模块内部使用,不触发警告
-_HOP_LIMIT_DEFAULT = 5
+# 模块级 hop_limit 上限, 作为最后的回退值.
+# 推荐通过 App(hop_limit=...) 或 YAML 配置覆盖.
+HOP_LIMIT: int = 5
 
 
-def _get_hop_limit() -> int:
-    """获取 HOP_LIMIT 值, 触发一次性警告.
+class _MatchProxy:
+    """Rust matcher 路径下 ``env.match`` 的轻量代理.
 
-    Returns:
-        int: HOP_LIMIT 默认值.
+    Rust 侧只导出 regex 捕获组 (group(1), group(2), ...), 不含 group(0) 整体匹配,
+    且不返回 ``re.Match`` 对象 (FFI 不便传 ``re.Match``). handler 业务约定却用
+    ``env.match.group(1)`` 拿第一个捕获组, 这里用轻量 wrapper 满足 ``.group(n)``
+    协议.
+
+    设计取舍:
+    - 不重做 Python re.search (那样要拿 spec.rules 里的 _RegexRule._compiled,
+      增加 hot path 工作量), 直接复用 Rust 已匹配好的捕获组列表;
+    - ``.group(0)`` 返回空串 (Rust 不导出整体匹配), 与 re.Match.group(0) 不同;
+    - ``.groups()`` 返回 ``(g1, g2, ...)`` 元组 (Rust 跳过 group(0));
+    - 调用 ``.string`` / ``.span`` 等其他 re.Match 属性会 AttributeError.
+
+    兼容性: dispatch() 路径走 Python _match_spec, 仍然返回真实 ``re.Match``;
+    collect_intents() 路径 (App 默认) 走 Rust, 返回本代理.
     """
-    global _DEPRECATION_WARNED
-    if not _DEPRECATION_WARNED:
-        warnings.warn(
-            "HOP_LIMIT 已废弃, 请使用 App(hop_limit=...) 或 YAML 配置.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        _DEPRECATION_WARNED = True
-    return _HOP_LIMIT_DEFAULT
 
+    __slots__ = ("_groups",)
 
-def __getattr__(name: str) -> Any:
-    if name == "HOP_LIMIT":
-        return _get_hop_limit()
-    msg = f"module {__name__!r} has no attribute {name!r}"
-    raise AttributeError(msg)
+    def __init__(self, groups: Sequence[str]) -> None:
+        # 防御性拷贝, 防止外部修改 Rust 返回的 list 影响已发布的 Envelope.
+        self._groups: tuple[str, ...] = tuple(groups)
 
+    def group(self, n: int, default: str | None = None) -> str | None:
+        """返回第 n 个捕获组.
 
-# 模块级别名,惰性加载
-HOP_LIMIT = _get_hop_limit()
+        ``n=0`` 返回空串 (Rust 不导出整体匹配); ``n>=1`` 返回对应捕获组,
+        越界返回 ``default`` (默认 None, 与 re.Match 一致).
+        """
+        if n == 0:
+            return ""
+        if 1 <= n <= len(self._groups):
+            return self._groups[n - 1]
+        return default
+
+    def groups(self) -> tuple[str | None, ...]:
+        """返回所有捕获组 (跳过 group(0)), 与 re.Match.groups() 对齐."""
+        return tuple(self._groups)
+
+    def __repr__(self) -> str:
+        return f"_MatchProxy(groups={self._groups!r})"
 
 
 # =============================================================================
@@ -164,9 +175,14 @@ class _HandlerGroup:
         self._spec_index: dict[int, HandlerSpec] = {}
 
     def _ensure_matcher(self) -> None:
-        """懒加载 Rust matcher, corecore 未编译时抛出 RuntimeError."""
+        """初始化 Rust matcher.
+
+        Raises:
+            RuntimeError: corecore Rust 扩展未编译时.
+        """
         if self._matcher is None:
             from corepkg._accel import get_match_engine
+
             self._matcher = get_match_engine()
 
     def _emit_internal_event(self, event: Any) -> Any:
@@ -258,7 +274,7 @@ class _HandlerGroup:
         deps: Mapping[str, Any],
     ) -> list[HandlerOutcome]:
         """分发一条 Envelope (旧接口, App 默认已切换到 collect_intents)."""
-        if env.hop_count >= _HOP_LIMIT_DEFAULT:
+        if env.hop_count >= HOP_LIMIT:
             logger.error(
                 "hop_count 超限, 丢弃 | hop=%d | type=%s | source=%s",
                 env.hop_count,
@@ -301,7 +317,11 @@ class _HandlerGroup:
 
     @staticmethod
     def _match_spec(spec: HandlerSpec, env: Envelope) -> Any | bool:
-        """匹配 spec 与 env (纯 Python 路径, 保留用于测试对比)."""
+        """匹配 spec 与 env (保留用于旧 dispatch API).
+
+        注意: 新代码应使用 collect_intents(), 它完全依赖 Rust Matcher.
+        此方法仅供 dispatch() 旧接口使用, 未来可能废弃.
+        """
         if env.source is not None:
             if spec.sources is not None and env.source.kind not in spec.sources:
                 return False
@@ -331,21 +351,26 @@ class _HandlerGroup:
     ) -> list[Intent]:
         """执行所有命中 spec, 收集 Intent (返回值 + send.* 都汇总).
 
-        P0-A: 当 self._matcher 可用时, 走 Rust 批量匹配路径; 否则退到纯 Python.
+        P0-A: 完全依赖 Rust Matcher. corecore 未编译时抛出 RuntimeError.
 
         Args:
             env: 待调度的 envelope.
             peers: handler 发送意图时使用的 peer 注册表.
             deps: handler 的依赖注入映射.
-            topic_router: 可选语义路由预筛器.
+            topic_router: 可选语义路由预筛器. 提供时, 仅允许 ``subscribers(env.topic)``
+                返回的 handler 触发; ``resolve()`` 返回 ``[]`` 时直接短路, 返回空列表.
+                ``None`` 时不过滤 (全量 Rust matcher 命中).
             workflow: 可选 workflow 调度入口.
             classifier: 可选语义分类器.
             hop_limit: 可选跳数上限; 未提供时使用模块默认值.
 
         Returns:
             list[Intent]: 收集到的 Intent 列表 (按 priority 顺序).
+
+        Raises:
+            RuntimeError: corecore Rust 扩展未编译时.
         """
-        effective_limit = hop_limit if hop_limit is not None else _HOP_LIMIT_DEFAULT
+        effective_limit = hop_limit if hop_limit is not None else HOP_LIMIT
         if env.hop_count >= effective_limit:
             logger.error(
                 "hop_count 超限, 丢弃 | hop=%d | limit=%d | type=%s",
@@ -356,22 +381,20 @@ class _HandlerGroup:
             return []
 
         env = await _HandlerGroup._maybe_classify(classifier, env)
-        allowed = None if topic_router is None else topic_router.resolve(env.topic)
 
-        # Rust matcher 不支持 topic_router 预筛:
-        # - topic_router 未设置 (allowed is None) -> Rust OK
-        # - topic_router.resolve([]) 返回空列表 -> 短路,无需匹配
-        # - topic_router.resolve(...) 返回非空 -> Python 路径 (spec.fn 预筛)
-        if allowed is not None and len(allowed) == 0:
-            # 短路: 无允许的 handler
-            return []
+        # 短路: topic_router.resolve([]) 返回空列表 -> 无允许的 handler.
+        # 同时把 ``allowed`` (允许的 handler 集合) 传给 Rust 路径, 让 Rust
+        # matcher 跳过不在允许列表里的 spec. 这是 TopicRouter 的核心契约:
+        # 只允许订阅了当前 topic 的 handler 触发.
+        allowed: Sequence[Callable[..., Any]] | None = None
+        if topic_router is not None:
+            allowed = topic_router.resolve(env.topic)
+            if allowed is not None and len(allowed) == 0:
+                return []
 
-        # P0-A: Rust Matcher 路径 (无 topic_router)
-        if self._matcher is not None and topic_router is None:
-            return await self._collect_intents_rust(env, peers, deps, workflow)
-
-        # Python 回退路径 (topic_router 场景 或 matcher 未初始化)
-        return await self._collect_intents_python(env, peers, deps, topic_router, workflow, allowed)
+        # P0-A: 确保 Rust Matcher 已初始化 (必需依赖)
+        self._ensure_matcher()
+        return await self._collect_intents_rust(env, peers, deps, workflow, allowed=allowed)
 
     async def _collect_intents_rust(
         self,
@@ -379,8 +402,22 @@ class _HandlerGroup:
         peers: PeerRegistry,
         deps: Mapping[str, Any],
         workflow: WorkflowPillar | None,
+        *,
+        allowed: Sequence[Callable[..., Any]] | None = None,
     ) -> list[Intent]:
-        """P0-A: Rust Matcher 路径 (无 topic_router)."""
+        """P0-A: Rust Matcher 路径.
+
+        TopicRouter 通过 ``allowed`` 形参过滤命中 spec; ``allowed`` 为 ``None``
+        或空表示不过滤.
+
+        Args:
+            env: 入站 envelope.
+            peers: handler 发送时使用的 peer 注册表.
+            deps: handler 依赖注入.
+            workflow: 可选 workflow 调度入口.
+            allowed: 可选 TopicRouter 允许的 handler 列表; 非空时只调用
+                spec.fn 在该列表里的 spec. None 表示不过滤.
+        """
         matcher = self._matcher
         assert matcher is not None  # 仅在 self._matcher is not None 时调用
 
@@ -401,41 +438,21 @@ class _HandlerGroup:
                 logger.warning("Rust matcher 返回未知 spec_id=%d, 跳过", spec_id)
                 continue
 
-            # groups 是 regex 捕获组列表 (无整体匹配)
-            # 与 Python _match_spec 返回的 match 对象等效: 这里 groups==[] 表示无 regex 捕获
-            matched = groups  # type: ignore[assignment]
-
-            if spec.is_workflow:
-                intents = await self._handle_workflow(spec, env, workflow)
-                if intents is None:
-                    continue
-                all_intents.extend(intents)
-            else:
-                intents = await self._handle_regular(spec, env, peers, deps, matched)
-                all_intents.extend(intents)
-
-            if spec.block:
-                break
-
-        return all_intents
-
-    async def _collect_intents_python(
-        self,
-        env: Envelope,
-        peers: PeerRegistry,
-        deps: Mapping[str, Any],
-        topic_router: TopicRouterPillar | None,
-        workflow: WorkflowPillar | None,
-        allowed: list[Any] | None,
-    ) -> list[Intent]:
-        """纯 Python 回退路径 (保留用于 topic_router 场景)."""
-        specs = list(self._specs)
-        all_intents: list[Intent] = []
-
-        for spec in specs:
-            matched = await _HandlerGroup._try_match_spec(spec, env, allowed)
-            if matched is False:
+            # TopicRouter 过滤: 跳过不在 allowed 列表的 spec.
+            # 注: allowed 是 handler 函数引用集合 (订阅时记录的原始函数);
+            # 比较 spec.fn 的引用相等性.
+            if allowed is not None and spec.fn not in allowed:
                 continue
+
+            # groups 是 regex 捕获组列表 (无 group(0) 整体匹配).
+            # handler 业务约定 ``env.match.group(1)`` 是基于 Python re.Match 写的,
+            # Rust 路径返回 list 直接写入会让 handler 拿到 ``.group`` AttributeError.
+            # 用 _MatchProxy 包装, 提供 .group(n) / .groups() 协议.
+            # 无 regex 的 spec (groups=[]) 不写入 match, 保留 env.match 原值.
+            if groups:
+                matched: Any = _MatchProxy(groups)
+            else:
+                matched = None
 
             if spec.is_workflow:
                 intents = await self._handle_workflow(spec, env, workflow)
@@ -464,20 +481,6 @@ class _HandlerGroup:
         except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
             logger.warning("classifier 异常 | %s: %s", type(exc).__name__, exc)
         return env
-
-    @staticmethod
-    async def _try_match_spec(
-        spec: HandlerSpec,
-        env: Envelope,
-        allowed: list[Any] | None,
-    ) -> Any | bool:
-        """尝试匹配 spec, 包括 topic_router 预筛."""
-        m = _HandlerGroup._match_spec(spec, env)
-        if m is False:
-            return False
-        if allowed is not None and spec.fn not in allowed:
-            return False
-        return m
 
     async def _handle_workflow(
         self,
@@ -563,10 +566,25 @@ class _HandlerGroup:
 
     @staticmethod
     def _stamp(intent: Intent, env: Envelope, spec: HandlerSpec | None = None) -> Intent:
-        """把 envelope.id 注入 Intent.env_id, 并在 target 缺省时按 spec.send_to 兜底."""
+        """把 envelope.id 注入 Intent.env_id, 并在 target 缺省时按 spec.send_to 兜底.
+
+        仅当 ``env_id`` 为空时才设置 env_id; ``trace_id`` 独立判断,
+        handler 主动设置的值不会被覆盖. 行为与 ``app._container._stamp_intent``
+        对齐 (都是"独立空值判断"), 修复了早期实现里"env_id 空就把 trace_id 也
+        一起盖"的隐藏 bug.
+
+        Args:
+            intent: handler / workflow 返回的 Intent.
+            env: 触发的 envelope.
+            spec: 可选, handler spec, 用于 ``send_to`` 兜底.
+
+        Returns:
+            Intent: 已注入元信息的新 Intent (若原本已存在则保留原值).
+        """
         updates: dict[str, Any] = {}
         if not intent.env_id:
             updates["env_id"] = env.id
+        if env.trace_id and not intent.trace_id:
             updates["trace_id"] = env.trace_id
         if intent.target is None and spec is not None and spec.send_to:
             updates["target"] = spec.send_to[0]

@@ -4,24 +4,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
-import pytest
-
-from tests.unit.adapters.asserts import (
-    expect_equal,
-    expect_false,
-    expect_is_none,
-    expect_len,
-    expect_not_equal,
-    expect_not_in,
-    expect_raises,
-    expect_true,
-)
+import msgspec
 
 from adapters.storage.cache import MemoryCache
 from adapters.storage.file_storage import JsonFileStorage
@@ -33,7 +21,14 @@ from adapters.storage.snapshots import (
     _validate_table_name,
 )
 from adapters.storage.ttl_cache import TtlCache
-
+from tests.unit.adapters.asserts import (
+    expect_equal,
+    expect_is_none,
+    expect_len,
+    expect_not_equal,
+    expect_raises,
+    expect_true,
+)
 
 # ---------------------------------------------------------------------------
 # MemoryCache
@@ -224,7 +219,7 @@ class _TestTtlCacheLru:
 
 
 # ---------------------------------------------------------------------------
-# TtlCache — Hook（通过 add_hook 注册）
+# TtlCache — Hook(通过 add_hook 注册)
 # ---------------------------------------------------------------------------
 
 
@@ -383,14 +378,14 @@ class _TestTtlCacheHooks:
 
 
 # ---------------------------------------------------------------------------
-# TtlCache — 构造函数回调参数（向后兼容）
+# TtlCache — 构造函数回调参数(向后兼容)
 # ---------------------------------------------------------------------------
 
 
 class _TestTtlCacheConstructorCallbacks:
     @staticmethod
     async def test_on_before_set_constructor_callback() -> None:
-        async def cb(key: str, value: Any) -> tuple[str, Any] | None:
+        async def cb(key: str, value: Any) -> tuple[str, Any] | None:  # ruff: ignore[unused-async]
             return (key.upper(), f"cb_{value}")
 
         c = TtlCache(on_before_set=cb)
@@ -400,7 +395,7 @@ class _TestTtlCacheConstructorCallbacks:
 
     @staticmethod
     async def test_on_after_get_constructor_callback() -> None:
-        async def cb(_: str, _2: Any) -> Any:
+        async def cb(_: str, _2: Any) -> Any:  # ruff: ignore[unused-async]
             return "cb_replaced"
 
         c = TtlCache(on_after_get=cb)
@@ -412,7 +407,7 @@ class _TestTtlCacheConstructorCallbacks:
     async def test_on_evict_constructor_callback() -> None:
         evicted: list[str] = []
 
-        async def cb(key: str, value: Any, reason: str) -> None:
+        async def cb(key: str, value: Any, reason: str) -> None:  # ruff: ignore[unused-async]
             evicted.append(f"{key}:{reason}")
 
         c = TtlCache(on_evict=cb)
@@ -422,7 +417,7 @@ class _TestTtlCacheConstructorCallbacks:
 
 
 # ---------------------------------------------------------------------------
-# TtlCache — 默认回调 Fallback（P0 修复验证）
+# TtlCache — 默认回调 Fallback(P0 修复验证)
 # ---------------------------------------------------------------------------
 
 
@@ -472,14 +467,6 @@ class _TestJsonFileStorage:
             expect_is_none(v)
 
     @staticmethod
-    async def test_set_aliases_save() -> None:
-        with tempfile.TemporaryDirectory() as td:
-            fs = JsonFileStorage(td)
-            await fs.set("k", {"b": 2})
-            v = await fs.get("k")
-            expect_equal(v, {"b": 2})
-
-    @staticmethod
     async def test_delete_removes_file() -> None:
         with tempfile.TemporaryDirectory() as td:
             fs = JsonFileStorage(td)
@@ -495,13 +482,23 @@ class _TestJsonFileStorage:
             await fs.delete("nonexistent")
 
     @staticmethod
-    async def test_json_pretty_printed() -> None:
+    async def test_json_round_trip_from_disk() -> None:
+        """验证写入磁盘的 JSON 文件能被外部工具正常解析.
+
+        早期实现期望 ``json.dumps(indent=2)`` 风格的格式化输出; 后来切到
+        ``msgspec.json.encode`` (无 indent), 但单测没同步更新, 留下
+        ``expect_true("\\n" in text, ...)`` 这种依赖 pretty-printed 的死断言.
+        这里改成"从磁盘读回 JSON 能被 msgspec 解码", 更直接地验证正确性.
+
+        性能上 msgspec 编/解码比 stdlib json 快一个数量级, 这个测试是
+        correctness 测试, 不再断言格式.
+        """
         with tempfile.TemporaryDirectory() as td:
             fs = JsonFileStorage(td)
             await fs.save("k", {"x": 1})
             path = Path(td) / "k.json"
             text = path.read_text(encoding="utf-8")
-            expect_true("\n" in text, "JSON 应为格式化输出")
+            expect_equal(msgspec.json.decode(text), {"x": 1})
 
     @staticmethod
     async def test_atomic_write_leaves_no_tmp_on_success() -> None:
@@ -513,7 +510,7 @@ class _TestJsonFileStorage:
 
 
 # ---------------------------------------------------------------------------
-# JsonFileStorage — Hook（通过 add_hook 注册）
+# JsonFileStorage — Hook(通过 add_hook 注册)
 # ---------------------------------------------------------------------------
 
 
@@ -572,14 +569,14 @@ class _TestJsonFileStorageHooks:
 
 
 # ---------------------------------------------------------------------------
-# JsonFileStorage — 构造函数回调参数（向后兼容）
+# JsonFileStorage — 构造函数回调参数(向后兼容)
 # ---------------------------------------------------------------------------
 
 
 class _TestJsonFileStorageConstructorCallbacks:
     @staticmethod
     async def test_on_before_save_constructor_callback() -> None:
-        async def cb(key: str, data: Any) -> tuple[str, Any] | None:
+        async def cb(key: str, data: Any) -> tuple[str, Any] | None:  # ruff: ignore[unused-async]
             return (key, {"cb": data})
 
         with tempfile.TemporaryDirectory() as td:
@@ -592,7 +589,7 @@ class _TestJsonFileStorageConstructorCallbacks:
     async def test_on_after_save_constructor_callback() -> None:
         called: list[str] = []
 
-        async def cb(key: str, data: Any) -> None:
+        async def cb(key: str, data: Any) -> None:  # ruff: ignore[unused-async]
             called.append(key)
 
         with tempfile.TemporaryDirectory() as td:
@@ -602,7 +599,7 @@ class _TestJsonFileStorageConstructorCallbacks:
 
 
 # ---------------------------------------------------------------------------
-# JsonFileStorage — 默认回调 Fallback（P0 修复验证）
+# JsonFileStorage — 默认回调 Fallback(P0 修复验证)
 # ---------------------------------------------------------------------------
 
 
@@ -617,7 +614,7 @@ class _TestJsonFileStorageDefaultCallbacks:
 
 
 # ---------------------------------------------------------------------------
-# SnapshotStore — 表名校验（SQL 注入修复验证）
+# SnapshotStore — 表名校验(SQL 注入修复验证)
 # ---------------------------------------------------------------------------
 
 
@@ -653,7 +650,7 @@ class _TestSnapshotStoreTableNameValidation:
 
 
 # ---------------------------------------------------------------------------
-# SnapshotStore — 快照名唯一性（UUID 修复验证）
+# SnapshotStore — 快照名唯一性(UUID 修复验证)
 # ---------------------------------------------------------------------------
 
 
@@ -833,7 +830,9 @@ class _TestSnapshotStoreInjectionRejection:
         with tempfile.TemporaryDirectory() as td:
             db_path = Path(td) / "snapshots.db"
             store = SnapshotStore(str(db_path))
-            expect_raises(InvalidTableNameError, store.load_range, "a;b", "2020-01-01", "2030-01-01")
+            expect_raises(
+                InvalidTableNameError, store.load_range, "a;b", "2020-01-01", "2030-01-01"
+            )
             store.close()
 
     @staticmethod

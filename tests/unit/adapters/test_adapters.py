@@ -222,7 +222,9 @@ class _TestDingtalkTokenRefresh:
         with patch.object(token, "_oauth_client") as mock_client:
             mock_client.get_access_token.side_effect = RuntimeError("network")
             with patch("time.sleep") as mock_sleep, pytest.raises(RuntimeError):
-                vars(type(token))["_refresh"](token, 0)
+                # 注: 早期 API 是 ``_refresh(self, now: int)``, 9da289d 改为
+                # ``_refresh(self)`` (内部用 ``time.time()``), 测试调用方同步更新.
+                vars(type(token))["_refresh"](token)
             # 失败 3 次:第 1/2 次 sleep,第 3 次不 sleep → 调用 2 次
             expect_equal(mock_sleep.call_count, 2, "mock_sleep.call_count == 2")
             expect_equal(
@@ -245,7 +247,8 @@ class _TestDingtalkTokenRefresh:
                 ok_resp,
             ]
             with patch("time.sleep"):
-                vars(type(token))["_refresh"](token, 0)
+                # 同上: _refresh 已不接受 now 参数.
+                vars(type(token))["_refresh"](token)
             expect_equal(vars(token)["_token"], expected_token, "刷新后的 token 正确")
 
 

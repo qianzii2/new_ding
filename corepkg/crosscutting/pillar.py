@@ -91,30 +91,6 @@ class MatchPillar(Protocol):
         ...
 
 
-class DispatchPillar(Protocol):
-    """Dispatch 钩子 Protocol (预留)."""
-
-    async def before_dispatch(self, env: Envelope) -> Envelope:
-        """Dispatch 之前预处理/校验 envelope, 返回可能被改写的 envelope."""
-        ...
-
-    async def after_dispatch(self, env: Envelope) -> None:
-        """Dispatch 完成后的钩子, 用于审计/追踪."""
-        ...
-
-
-class SendPillar(Protocol):
-    """Send 钩子 Protocol (预留)."""
-
-    async def before_send(self, intent: Intent, target: Any) -> Intent:
-        """发送前的拦截, 可改写 intent."""
-        ...
-
-    async def after_send(self, intent: Intent, target: Any, result: Any) -> None:
-        """发送完成后的钩子, 用于审计/重试统计."""
-        ...
-
-
 class TracePillar(Protocol):
     """全链路追踪抽象: begin -> record(event) -> end."""
 
@@ -346,11 +322,9 @@ __all__ = [
     "AuditPillar",
     "AutoInjectable",
     "Container",
-    "DispatchPillar",  # 预留 Protocol
     "GuardPillar",
     "MatchPillar",
     "PillarContext",
-    "SendPillar",  # 预留 Protocol
     "TopicRouterPillar",
     "TracePillar",
     "WorkflowPillar",

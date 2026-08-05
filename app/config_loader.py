@@ -6,7 +6,6 @@ from __future__ import annotations
 import importlib
 import os
 import re
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -395,13 +394,11 @@ def _run_cue_validation(raw: dict[str, Any], path: str) -> None:
         ConfigLoadError: CUE 验证失败时抛出.
     """
     cue_validator = CueValidator()
-    if cue_validator.is_available:
+    if cue_validator.is_available():
         result = cue_validator.validate_config(raw)
         if not result.valid:
             errors = [str(e) for e in result.errors]
             raise ConfigLoadError(path, ValueError(f"CUE 验证失败: {errors}"))
-    else:
-        warnings.warn("CUE 验证已启用但 cue 库不可用, 请运行: pip install cue", stacklevel=2)
 
 
 def _load_and_validate_config(raw: dict[str, Any], path: str) -> AppConfig:

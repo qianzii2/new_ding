@@ -16,6 +16,7 @@ from app._container import (
     App,
     AppConfig,
     AppLifecycle,
+    AuditConfig,
     HealthConfig,
     LoggingConfig,
     PillarsConfig,
@@ -23,7 +24,12 @@ from app._container import (
 )
 from app.errors import ConfigLoadError
 from corepkg.contracts.commands import CommandRaised
-from corepkg.runtime.events import HandlerFailed, IntentRaised, MessageDelivered
+from corepkg.runtime.events import (
+    AuditLogRaised,
+    HandlerFailed,
+    IntentRaised,
+    MessageDelivered,
+)
 from corepkg.runtime.sender import apply_intents
 from corepkg.runtime.source import StubSource
 
@@ -31,6 +37,8 @@ __all__ = [
     "App",
     "AppConfig",
     "AppLifecycle",
+    "AuditConfig",
+    "AuditLogRaised",
     "CommandRaised",
     "ConfigLoadError",
     "HandlerFailed",

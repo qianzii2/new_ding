@@ -21,11 +21,13 @@ from typing import Any
 
 import yaml
 
-_CUE_AVAILABLE = True
+_CUE_AVAILABLE = False
 try:
     import cue
 except ImportError:
-    _CUE_AVAILABLE = False
+    pass
+else:
+    _CUE_AVAILABLE = True
 
 
 class CueLoadError(Exception):

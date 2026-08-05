@@ -1,17 +1,13 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""ERP Client Source - 主动连接外部 ERP..
-
-P1-B: build_erp_envelope 改用 corecore.ErpMessageParser (Rust) 解析 JSON 文本,
-跳过 Python dict 逐字段读取, 1 次 FFI 拿到 type/text/sender 字段.
-"""
+"""ERP Client Source - 主动连接外部 ERP."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 from typing import Any, override
 
+import msgspec
 import websockets
 
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
@@ -23,18 +19,6 @@ from corepkg.runtime.source import DispatchFn, Source
 
 logger = get_logger(__name__)
 
-# P1-B: 懒加载 Rust parser
-_erp_parser: Any = None
-
-
-def _get_erp_parser() -> Any:
-    """懒加载 corecore.ErpMessageParser."""
-    global _erp_parser
-    if _erp_parser is None:
-        from corecore import ErpMessageParser
-        _erp_parser = ErpMessageParser()
-    return _erp_parser
-
 
 def build_erp_envelope(
     source_name: str,
@@ -42,9 +26,6 @@ def build_erp_envelope(
     data: dict[str, Any],
 ) -> Envelope:
     """构建 ERP Envelope,ERP Client/Server 共用.
-
-    P1-B: 优先用 Rust parser 从 data 提取 type/text/sender 字段;
-    回退到纯 Python 路径.
 
     Args:
         source_name: source 名称.
@@ -54,22 +35,12 @@ def build_erp_envelope(
     Returns:
         Envelope: 构造好的 Envelope.
     """
-    # P1-B: 尝试用 Rust parser 提取字段
-    try:
-        parser = _get_erp_parser()
-        parsed = parser.parse_dict(data)
-        # Rust parser 返回 "erp.unknown" 表示未找到 type
-        msg_type = parsed.type_ if parsed.type_ != "erp.unknown" else None
-        text = parsed.text
-        msg_type = msg_type or "erp.message"
-        sender_name = parsed.sender_name
-    except Exception:
-        msg_type = str(data.get("type", ""))
-        payload = data.get("payload") or {}
-        if not isinstance(payload, dict):
-            payload = {"value": payload}
-        text = str(payload.get("content", "") or "")
-        sender_name = str(payload.get("sender", "") or "") or None
+    msg_type = str(data.get("type", ""))
+    payload = data.get("payload") or {}
+    if not isinstance(payload, dict):
+        payload = {"value": payload}
+    text = str(payload.get("content", "") or "")
+    sender_name = str(payload.get("sender", "") or "") or None
 
     upstream = data.get("trace_id")
     return Envelope(
@@ -180,6 +151,8 @@ class _ErpClientSource(Source):
             async for raw in ws:
                 if not self._running:
                     break
+                if isinstance(raw, bytes):
+                    raw = raw.decode("utf-8", errors="replace")
                 env = self._try_parse_and_build(raw)
                 if env is not None and self._dispatch is not None:
                     try:
@@ -194,8 +167,8 @@ class _ErpClientSource(Source):
     def _try_parse_and_build(self, raw: str) -> Envelope | None:
         """尝试解析原始消息为 Envelope,失败返回 None."""
         try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
+            data = msgspec.json.decode(raw)
+        except (msgspec.DecodeError, ValueError):
             return None
         if not isinstance(data, dict):
             return None

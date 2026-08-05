@@ -1,6 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """监控配置."""
-from dataclasses import dataclass
+
+from dataclasses import dataclass, replace
 
 
 @dataclass
@@ -24,19 +25,19 @@ class MonitorConfig:
 DEFAULT_CONFIG = MonitorConfig()
 
 
-def get_config(**overrides) -> MonitorConfig:
-    """获取配置，支持覆盖."""
+def get_config(**overrides: object) -> MonitorConfig:
+    """获取配置，支持覆盖.
+
+    仅覆盖 ``overrides`` 中既存在于 ``MonitorConfig`` 字段、且值非 ``None`` 的项.
+    注意: 这里 **不会** 修改 ``DEFAULT_CONFIG`` 本身 (Python 字符串/数值/容器均按值
+    复制语义, ``replace`` 返回新实例); 下次再调用会再次从同一默认出发, 行为可预测.
+    """
     cfg = DEFAULT_CONFIG
     for key, value in overrides.items():
-        if hasattr(cfg, key) and value is not None:
-            cfg = dataclass_replace(cfg, **{key: value})
+        if value is None or not hasattr(cfg, key):
+            continue
+        cfg = replace(cfg, **{key: value})
     return cfg
-
-
-def dataclass_replace(obj, **changes):
-    """简单的 dataclass replace 实现."""
-    from dataclasses import replace
-    return replace(obj, **changes)
 
 
 __all__ = ["DEFAULT_CONFIG", "MonitorConfig", "get_config"]

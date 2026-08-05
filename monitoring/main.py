@@ -1,5 +1,6 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Streamlit 监控主入口 - 简洁版."""
+
 import asyncio
 from datetime import datetime
 
@@ -30,19 +31,30 @@ def init_session_state():
         st.session_state._collector = DataCollector(get_config())
     if "_config" not in st.session_state:
         st.session_state._config = get_config()
+    if "_last_error" not in st.session_state:
+        st.session_state._last_error = ""
     StateManager.init()
 
 
 async def fetch_and_update():
-    """异步获取并更新数据."""
+    """异步获取并更新数据.
+
+    ``fetch_health`` / ``read_recent_logs`` 内部已吃掉异常并返回空结果,
+    本函数正常路径几乎不会抛. 这里的兜底 ``except Exception`` 是为了:
+    1) Streamlit polling 循环不会因偶发渲染错误直接退出 (raise 会终止整页);
+    2) 不让任何单次拉取失败把 ``_last_update`` 时间戳打断, 监控面板仍能看到
+       "最后一次成功拉取" 的时间, 而非变成 "-".
+    错误摘要写到 ``_last_error`` 给 sidebar 显示 (见 main() 下方).
+    """
     try:
         health = await st.session_state._collector.fetch_health()
         st.session_state._collector.update_state_from_health(health)
-        logs = st.session_state._collector.read_recent_logs(100)
+        logs = await st.session_state._collector.read_recent_logs(100)
         st.session_state._collector.parse_events_from_logs(logs)
         st.session_state._last_update = datetime.now()
-    except Exception:
-        pass
+        st.session_state._last_error = ""
+    except Exception as exc:  # noqa: BLE001 - 见函数 docstring
+        st.session_state._last_error = f"{type(exc).__name__}: {exc}"
 
 
 def main():
@@ -53,10 +65,13 @@ def main():
 
     with st.sidebar:
         st.caption(f"端点: {st.session_state._config.health_endpoint}")
-        last_update = st.session_state._last_update
-        has_update = hasattr(st.session_state, "_last_update")
-        update_str = last_update.strftime("%H:%M:%S") if has_update else "-"
+        last_update = st.session_state.get("_last_update")
+        update_str = last_update.strftime("%H:%M:%S") if last_update else "-"
         st.caption(f"更新: {update_str}"[:40])
+
+        last_error = st.session_state.get("_last_error", "")
+        if last_error:
+            st.caption(f"⚠ {last_error[:60]}")
 
         auto = st.checkbox("自动刷新", value=True)
         default_interval = st.session_state._config.refresh_interval

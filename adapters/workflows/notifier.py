@@ -35,7 +35,7 @@ from corepkg.runtime.event import EventBus, Subscription
 from corepkg.runtime.logging import get_logger
 
 if TYPE_CHECKING:
-    from adapters.messaging.base import BotInstance
+    from adapters.messaging import BotInstance
 
 logger = get_logger(__name__)
 
@@ -147,14 +147,12 @@ class SagaNotifier:
         emoji = status_emoji.get(event.status, "📋")
 
         # 格式化模板
-        message = self._notify_text.format_map(
-            {
-                "saga_id": event.saga_id,
-                "workflow_name": event.workflow_name,
-                "status": event.status,
-                "emoji": emoji,
-            }
-        )
+        message = self._notify_text.format_map({
+            "saga_id": event.saga_id,
+            "workflow_name": event.workflow_name,
+            "status": event.status,
+            "emoji": emoji,
+        })
 
         # 替换 emoji 占位符
         message = message.replace("{emoji}", emoji)

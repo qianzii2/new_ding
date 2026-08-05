@@ -104,11 +104,11 @@ health = await collector.fetch_health()
 # 更新状态
 collector.update_state_from_health(health)
 
-# 读取日志
-logs = collector.read_recent_logs(100)
+# 读取日志 (异步 + 反向 seek,不阻塞事件循环)
+logs = await collector.read_recent_logs(100)
 
-# Tail 日志
-collector.tail_logs(callback=lambda log: print(log["message"]))
+# Tail 日志 (异步)
+new_logs = await collector.tail_logs(callback=lambda log: print(log["message"]))
 ```
 
 ## 依赖

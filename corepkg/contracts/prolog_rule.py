@@ -19,17 +19,17 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import TYPE_CHECKING, override
 
 from corepkg.contracts.rule import Rule
+from corepkg.runtime.logging import get_logger
 
 if TYPE_CHECKING:
     from .envelope import Envelope
     from .prolog_adapter import PrologEngine
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class PrologRule(Rule):

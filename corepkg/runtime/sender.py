@@ -17,6 +17,7 @@ resilience 支持:
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +28,7 @@ from corepkg._accel import get_orchestrator
 from corepkg._utils import maybe_await
 from corepkg.contracts.intent import (
     AnyIntent,
+    AuditLogIntent,
     Intent,
     SendFileIntent,
     SendImageIntent,
@@ -35,19 +37,20 @@ from corepkg.contracts.intent import (
     send_image,
     send_text,
 )
+from corepkg.runtime.events import AuditLogRaised
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.resilience import (
     CircuitBreaker,
     CircuitBreakerConfig,
     CircuitOpenError,
     RetryConfig,
-    with_retry,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from corepkg.contracts.envelope import Envelope, Target
+    from corepkg.runtime.event import EventBus
     from corepkg.runtime.peer import PeerRegistry
 
 logger = get_logger(__name__)
@@ -319,7 +322,7 @@ def _resolve_targets(
 
 
 # ---------------------------------------------------------------------------
-# D2:把 Intent 列表实际 fan-out 到 Peer(给 Container/SendPillar 用)
+# D2: 把 Intent 列表实际 fan-out 到 Peer
 # ---------------------------------------------------------------------------
 
 
@@ -459,27 +462,29 @@ async def _run_with_retry(
     breaker: CircuitBreaker,
     cfg: RetryConfig,
 ) -> DeliveryResult:
-    """带重试和熔断地执行单条 Intent,并隔离最终失败.
+    """带重试地执行单条 Intent,并隔离最终失败.
+
+    注意: 熔断器状态由 Rust orchestrator 统一追踪 (见 orch.check_breaker/record_success/failure).
+    Python 侧传入的 breaker 是 noop 占位, 不做实际状态追踪. 这样设计是为了:
+    1. 保持与 with_retry() 签名的兼容性 (未来可能切回 Python 侧追踪)
+    2. 避免移除 breaker 参数导致的 API 破坏
 
     Args:
         intent: 待执行的 Intent.
         target_name: 目标名称.
         peer: 对端实例.
-        breaker: 熔断器.
+        breaker: 熔断器 (Rust orchestrator 统一追踪, 此处为 noop 占位).
         cfg: 重试配置.
 
     Returns:
         DeliveryResult: 执行结果.
     """
     try:
-        return await with_retry(
-            lambda: _handle_intent(peer, intent, target_name),
-            config=cfg,
-            circuit_breaker=breaker,
-        )
+        return await _handle_intent(peer, intent, target_name)
     except CircuitOpenError:
+        # 此分支理论上不应触发, 因为 orchestrator 已拒绝熔断打开的 target
         logger.warning(
-            "熔断打开,拒绝发送 | target=%s | breaker=%s",
+            "Python 侧 CircuitBreaker 打开, 拒绝发送 | target=%s | breaker=%s",
             target_name,
             breaker.name,
         )
@@ -589,6 +594,7 @@ async def apply_intents(
     use_anyio: bool = False,
     circuit_breakers: CircuitBreakerRegistry | None = None,
     retry_config: RetryConfig | None = None,
+    bus: EventBus | None = None,
 ) -> SendResult:
     """执行 Intent 列表,合并所有 SendResult.
 
@@ -602,6 +608,9 @@ async def apply_intents(
         use_anyio: True 时用 anyio.create_task_group 并发.
         circuit_breakers: 每个 peer 的熔断器注册表 (P0-B: 仍在用, Rust orchestrator 有独立追踪).
         retry_config: 重试配置,默认 3 次指数退避.
+        bus: EventBus 实例; 若提供, audit_log Intent 会发布
+            ``AuditLogRaised`` 事件供订阅方落盘. None 时 audit_log 仍
+            计 succeeded=1 但不发事件 (向后兼容,日志告警).
 
     行为约定:
     - Intent.target 为 None 时使用 default_targets 第一个(若存在);
@@ -623,12 +632,47 @@ async def apply_intents(
 
     merged = SendResult()
 
-    # 非发送类 intent (audit_log/remember) 视为成功
-    non_send_kinds = {"audit_log", "remember", "raise_command"}
+    # 非发送类 intent 行为约定:
+    # - audit_log: 发布 AuditLogRaised 事件到 bus (若提供);否则记一条 warning
+    #   (历史上是 silent drop,现在若无人订阅也算 succeeded 但记录告警)
+    # - remember: 缓存写入由 handler/owner 侧自行处理, sender 不介入
+    #
+    # 注意: raise_command 不会进入 sender 路径, 由 app._container._process_raise_commands
+    # 显式消费 (CommandBus.dispatch + CommandRaised 事件). 不要在这里加它.
+    audit_count = 0
+    remember_count = 0
     for idx in plan.skipped:
         intent = intents[idx]
-        if intent.kind in non_send_kinds:
+        if intent.kind == "audit_log":
+            audit_count += 1
+            if bus is not None and isinstance(intent, AuditLogIntent):
+                event = AuditLogRaised(
+                    action=str(intent.payload.get("action", "")),
+                    payload=dict(intent.payload),
+                    env_id=intent.env_id,
+                    trace_id=intent.trace_id,
+                    timestamp=time.time(),
+                )
+                # dispatch() 返回 Task,Fire-and-forget;失败由 EventBus._safe 隔离.
+                bus.dispatch(event)
+            elif bus is None:
+                logger.warning(
+                    "audit_log 无 bus 配置,事件被丢弃 | action=%s | env_id=%s",
+                    intent.payload.get("action", ""),
+                    intent.env_id,
+                )
             merged = merged.merge(SendResult(succeeded=1))
+        elif intent.kind == "remember":
+            remember_count += 1
+            merged = merged.merge(SendResult(succeeded=1))
+
+    if audit_count > 0 and bus is not None and bus.subscriber_count(AuditLogRaised) == 0:
+        logger.warning(
+            "audit_log 事件无任何订阅方,审计可观测性失效 | count=%d",
+            audit_count,
+        )
+    if remember_count > 0:
+        logger.debug("remember Intent 跳过 fan-out | count=%d", remember_count)
 
     for _kind, target_name, idx_list in plan.grouped:
         # P0-B: Rust CB 状态检查 (1 次 FFI)

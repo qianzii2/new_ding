@@ -9,16 +9,13 @@
 from __future__ import annotations
 
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from corepkg.contracts.acceleration import (
     FanOutOrchestratorProtocol,
     MatchEngineProtocol,
     TraceSerializerProtocol,
 )
-
-if TYPE_CHECKING:
-    pass
 
 _LOCK = threading.Lock()
 _MATCH_ENGINE: Any = None
@@ -86,9 +83,6 @@ def clear_caches() -> None:
 
 
 __all__ = [
-    "FanOutOrchestratorProtocol",
-    "MatchEngineProtocol",
-    "TraceSerializerProtocol",
     "clear_caches",
     "get_match_engine",
     "get_orchestrator",

@@ -1,5 +1,6 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """日志页面 - 高信息密度版."""
+import asyncio
 import re
 
 import polars as pl
@@ -31,7 +32,10 @@ def render_page():
     collector = create_collector(
         type("Config", (), {"log_file_path": log_path, "max_log_lines": 500})()
     )
-    logs = collector.read_recent_logs(500)
+    # read_recent_logs 现在是 async;在 Streamlit 同步 page 渲染上下文里
+    # 走 asyncio.run 触发单次事件循环,把 aiofiles 异步 IO 跑完.
+    # 同一次 rerun 期间 fetch_and_update 也用 asyncio.run,顺序串行不冲突.
+    logs = asyncio.run(collector.read_recent_logs(500))
 
     if not logs:
         st.caption(f"文件不存在: {log_path}")

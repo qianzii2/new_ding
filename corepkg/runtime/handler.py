@@ -29,9 +29,11 @@ logger = get_logger(__name__)
 
 @dataclass(frozen=True)
 class HandlerSpec:
-    """已注册 handler 的静态描述.."""
+    """已注册 handler 的静态描述."""
 
     name: str
+    # 返回类型为 Any: handler 可返回 None / Intent / list[Intent] / tuple[Intent, ...]
+    # 运行时在 matching.py 的 _collect_intents_from_result 中统一处理
     fn: Callable[..., Awaitable[Any]]
     rules: tuple[Rule, ...]
     sources: frozenset[SourceKind] | None

@@ -39,6 +39,7 @@ from corepkg.crosscutting.router import RegexClassifier
 from corepkg.crosscutting.trace_store import TraceStore
 from corepkg.runtime.event import EventBus
 from corepkg.runtime.events import (
+    AuditLogRaised,
     IntentRaised,
     MessageDelivered,
     PeerDied,
@@ -74,10 +75,15 @@ def _stamp_intent(intent: Intent, *, env_id: str, trace_id: str) -> Intent:
     """给 CommandBus 派生的 Intent 回填 ``env_id`` / ``trace_id``.
 
     与 ``corepkg.runtime.matching.HandlerGroup._stamp`` 行为对齐:
-    仅当空才回填, 避免覆盖 handler 主动设置的值.
+    ``env_id`` 和 ``trace_id`` **各自独立判断**"仅当空才回填", 避免覆盖
+    handler / 上一级 handler 主动设置的值.
 
-    之所以需要单独的辅助函数: Intent 是 ``frozen=True``, 不能直接赋值;
-    用 ``msgspec.structs.replace`` 构造新实例.
+    之所以需要单独的辅助函数 (而不是复用 HandlerGroup._stamp):
+    1. Intent 是 ``frozen=True``, 不能直接赋值, 用 ``msgspec.structs.replace``
+       构造新实例; 但 HandlerGroup._stamp 是实例方法, 跨模块 import 引入额外
+       依赖.
+    2. 这里不需要 ``spec.send_to`` 兜底 (CommandBus 派生的 Intent 走的是同一
+       envelope 上下文, target 已由 handler 显式指定).
 
     Args:
         intent: 待回填的 Intent.
@@ -150,6 +156,19 @@ class HealthConfig:
 
 
 @dataclass
+class AuditConfig:
+    """审计日志配置.
+
+    - enabled=False: 不订阅 AuditLogRaised 事件 (audit_log 仍 succeeded=1
+      但不会有任何落盘,仅 sender 路径会打 warning)
+    - enabled=True: 默认装上 ``AuditFileSink``, 事件按日期切 JSONL 文件
+    """
+
+    enabled: bool = True
+    sink_dir: str = "./logs/audit"
+
+
+@dataclass
 class AppConfig:
     """App 配置统一入口.
 
@@ -159,6 +178,7 @@ class AppConfig:
             pillars=PillarsConfig(use_otel_trace=True, otlp_endpoint="http://otel:4317"),
             resilience=ResilienceConfig(retry_max_attempts=5),
             logging=LoggingConfig(console_level="DEBUG"),
+            audit=AuditConfig(sink_dir="/var/log/new_ding/audit"),
         )
         app = App.from_config(config)
 
@@ -169,6 +189,7 @@ class AppConfig:
     resilience: ResilienceConfig = field(default_factory=ResilienceConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
+    audit: AuditConfig = field(default_factory=AuditConfig)
 
     use_anyio: bool = False
     hop_limit: int = 5
@@ -219,6 +240,9 @@ class _App:
         log_sample_rate: float = 1.0,
         log_always_keep_errors: bool = True,
         use_json_logging: bool = False,
+        # 审计配置 (默认开启,JSONL 文件 sink 到 ./logs/audit)
+        use_audit_sink: bool = True,
+        audit_sink_dir: str = "./logs/audit",
     ) -> None:
         self.use_anyio = use_anyio
         self.hop_limit = hop_limit
@@ -330,6 +354,18 @@ class _App:
         else:
             self.idempotency_cache = None
 
+        # 审计 sink: 默认启用 JSONL 文件落盘
+        # sink 在 App 整个生命周期常驻,无需 stop — aiofiles append-only,
+        # 进程退出时关闭 OS fd 由 GC 兜底.
+        self._audit_sink = None
+        if use_audit_sink:
+            # 延迟 import: 避免 audit 在所有路径上都强制 IO 依赖
+            from adapters.audit.file_sink import AuditFileSink
+
+            self._audit_sink = AuditFileSink(audit_sink_dir)
+            self.bus.subscribe(AuditLogRaised, self._audit_sink.on_audit)
+            logger.info("audit sink installed | dir=%s", audit_sink_dir)
+
     @classmethod
     def from_config(cls, config: AppConfig) -> _App:
         """从 AppConfig 创建 App.
@@ -352,6 +388,7 @@ class _App:
         resilience = config.resilience
         logging = config.logging
         health = config.health
+        audit = config.audit
 
         return cls(
             # Pillars
@@ -375,6 +412,9 @@ class _App:
             use_health_monitor=health.enabled,
             health_config=health.config,
             health_peers=health.peers,
+            # Audit
+            use_audit_sink=audit.enabled,
+            audit_sink_dir=audit.sink_dir,
             # Core
             use_anyio=config.use_anyio,
             hop_limit=config.hop_limit,
@@ -749,7 +789,7 @@ class _App:
         trace_impl = self.container.trace or self.trace_store
         with TraceContext().use(tid):
             # 1. Guard pillar (可选)
-            if not self._check_guard(env):
+            if not self._check_guard(env, tid):
                 return
 
             # 2. 收集 Intent
@@ -783,11 +823,12 @@ class _App:
                 result.failed,
             )
 
-    def _check_guard(self, env: Envelope) -> bool:
+    def _check_guard(self, env: Envelope, tid: str = "") -> bool:
         """检查 guard pillar, 返回是否通过.
 
         Args:
             env: 消息信封.
+            tid: 追踪 ID, 用于日志关联 (允许空字符串, 表示无 trace 上下文).
 
         Returns:
             是否通过 guard 检查.
@@ -796,7 +837,11 @@ class _App:
         if guard is not None:
             ok, reason = guard.check(env)
             if not ok:
-                logger.info("guard rejected | trace | reason=%s", reason)
+                logger.info(
+                    "guard rejected | trace_id=%s | reason=%s",
+                    tid,
+                    reason,
+                )
                 return False
         return True
 
@@ -914,6 +959,7 @@ class _App:
             use_anyio=self.use_anyio,
             circuit_breakers=self._circuit_breakers,
             retry_config=self._retry_config,
+            bus=self.bus,
         )
         trace_impl.record(
             tid,
@@ -1043,6 +1089,7 @@ __all__ = [
     "App",
     "AppConfig",
     "AppLifecycle",
+    "AuditConfig",
     "HealthConfig",
     "LoggingConfig",
     "PillarsConfig",

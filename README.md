@@ -254,8 +254,8 @@ from corepkg.runtime.handler import handler
 
 
 @handler(
-    name="order_query",                       # 唯一名
-    rules=[RegexRule(r"^/订单\s+(\S+)")],      # 匹配规则
+    name="order_query",  # 唯一名
+    rules=[RegexRule(r"^/订单\s+(\S+)")],  # 匹配规则
     send_to=[Target(kind="bot", name="default")],
     priority=10,
 )
@@ -277,14 +277,19 @@ Handler 返回 `list[Intent]`，声明"想做什么"；`App` 统一 fan-out。
 
 ```python
 from corepkg.contracts.intent import (
-    send_text, send_image, send_file,
-    audit_log, remember, raise_command, call_workflow,
+    send_text,
+    send_image,
+    send_file,
+    audit_log,
+    remember,
+    raise_command,
+    call_workflow,
 )
 
 send_text("hello", target=Target(kind="bot", name="default"))
 send_image("https://example.com/image.png")
 audit_log("order.queried", order_id="12345")
-call_workflow("order_process", env.content)   # 触发 @workflow
+call_workflow("order_process", env.content)  # 触发 @workflow
 ```
 
 ### 4. Workflow — 多步业务流（@workflow + Saga）
@@ -479,7 +484,7 @@ Pillar 是可插拔的横切关注点，在 `Container`（组合根）中注册�
 | --- | --- | --- |
 | `trace` | 全链路追踪（begin / record / end） | `TraceStore`（落盘 `logs/traces/`）/ `OTelTracePillar` |
 | `guard` | 限流 / 鉴权 / 敏感词 | `SlidingWindowRateLimiter`（`kind=sliding_window`）/ `TokenBucketRateLimiter` |
-| `audit` | 订阅 `IntentRaised` / `HandlerFailed`，落审计日志 | `AuditLogger` |
+| `audit` | 订阅 `AuditLogRaised` 事件，落 JSONL 文件按日期切分 | `AuditFileSink`（`adapters/audit/file_sink.py`，默认写 `./logs/audit/`） |
 | `topic` | 基于 `SemanticTopic` 的 handler 预筛 | `TopicRouterPillar` |
 | `workflow` | Saga 流程入口 | `WorkflowPillar`（注入默认实现） |
 | `classifier` | LLM / 规则的意图分类 | `RegexClassifier`（`App(use_router_hook=True)` 启用） |
@@ -810,97 +815,134 @@ A: 推荐用 `${ENV_VAR}` 在 YAML 中引用环境变量；切勿把 `app_key` /
 ```python
 # === app 装配门面 ===
 from app import (
-    App,                      # 应用容器
-    AppLifecycle,             # STOPPED / STARTING / READY / STOPPING
-    AppConfig,                # YAML schema 顶层
-    HealthConfig,             # 健康监控配置
-    LoggingConfig,            # 日志配置
-    PillarsConfig,            # pillars 配置
-    ResilienceConfig,         # 熔断 + 重试配置
-    ConfigLoadError,          # YAML 校验失败的清晰错误
-    CommandRaised,            # 命令触发事件
-    HandlerFailed,            # handler 抛异常时由 corepkg 发布
-    IntentRaised,             # Intent 进入 fan-out 前发布
-    MessageDelivered,         # 有 target 的 Intent 送达后发布
-    StubSource,               # 测试用 Source
-    apply_intents,            # 内部 fan-out（暴露用于 hot-swap 测试）
+    App,  # 应用容器
+    AppLifecycle,  # STOPPED / STARTING / READY / STOPPING
+    AppConfig,  # YAML schema 顶层
+    HealthConfig,  # 健康监控配置
+    LoggingConfig,  # 日志配置
+    PillarsConfig,  # pillars 配置
+    ResilienceConfig,  # 熔断 + 重试配置
+    ConfigLoadError,  # YAML 校验失败的清晰错误
+    CommandRaised,  # 命令触发事件
+    HandlerFailed,  # handler 抛异常时由 corepkg 发布
+    IntentRaised,  # Intent 进入 fan-out 前发布
+    MessageDelivered,  # 有 target 的 Intent 送达后发布
+    StubSource,  # 测试用 Source
+    apply_intents,  # 内部 fan-out（暴露用于 hot-swap 测试）
 )
 
 # === corepkg.contracts ===
 from corepkg.contracts import (
-    Envelope,                 # 统一消息体
-    Intent,                   # 意图基类
-    Target,                   # 发送目标
-    SourceKind,               # 消息来源类型
-    SourceRef,                # 来源引用
-    MsgKind,                  # 消息种类
-    RegexRule, KeywordRule,
-    AllRule, AnyRule,
-    SourceRule, MsgKindRule, TypeRule,
-    send_text,                # 发送文本 Intent
-    send_image, send_file,    # 发送图片 / 文件 Intent
-    audit_log,                # 审计日志 Intent
-    remember,                 # 记忆 Intent
-    raise_command,            # 命令触发 Intent
-    call_workflow,            # 触发 @workflow
+    Envelope,  # 统一消息体
+    Intent,  # 意图基类
+    Target,  # 发送目标
+    SourceKind,  # 消息来源类型
+    SourceRef,  # 来源引用
+    MsgKind,  # 消息种类
+    RegexRule,
+    KeywordRule,
+    AllRule,
+    AnyRule,
+    SourceRule,
+    MsgKindRule,
+    TypeRule,
+    send_text,  # 发送文本 Intent
+    send_image,
+    send_file,  # 发送图片 / 文件 Intent
+    audit_log,  # 审计日志 Intent
+    remember,  # 记忆 Intent
+    raise_command,  # 命令触发 Intent
+    call_workflow,  # 触发 @workflow
     SemanticTopic,
     TopicRegistry,
     topic_from_type,
     topic_from_event,
     EventAction,
     IntentAction,
-    Command, CommandBus,      # 命令总线
-    PrologRule, PrologEngine, # Prolog 规则（可选依赖）
+    Command,
+    CommandBus,  # 命令总线
+    PrologRule,
+    PrologEngine,  # Prolog 规则（可选依赖）
 )
 
 # === corepkg.runtime ===
 from corepkg.runtime import (
-    handler,                  # @handler 装饰器
-    HandlerSpec,              # handler 规范
-    HandlerOutcome,           # handler 返回包装
-    HandlerGroup,             # handler 调度器
-    EventBus, Subscription,   # 进程内事件总线
-    Source, StubSource, StubSink,  # Source 基类与测试桩
-    DispatchFn,               # dispatch 回调签名
-    HOP_LIMIT,                # 消息递归深度上限
-    Sender, apply_intents, SendResult,
-    CircuitBreaker, CircuitBreakerConfig, CircuitBreakerRegistry,
-    CircuitOpenError, RetryConfig, NotSupportedForErpError,
+    handler,  # @handler 装饰器
+    HandlerSpec,  # handler 规范
+    HandlerOutcome,  # handler 返回包装
+    HandlerGroup,  # handler 调度器
+    EventBus,
+    Subscription,  # 进程内事件总线
+    Source,
+    StubSource,
+    StubSink,  # Source 基类与测试桩
+    DispatchFn,  # dispatch 回调签名
+    HOP_LIMIT,  # 消息递归深度上限
+    Sender,
+    apply_intents,
+    SendResult,
+    CircuitBreaker,
+    CircuitBreakerConfig,
+    CircuitBreakerRegistry,
+    CircuitOpenError,
+    RetryConfig,
+    NotSupportedForErpError,
     with_retry,
-    IdempotencyCache, InMemoryIdempotencyCache,
-    TraceContext, current_trace_id, set_trace_id, reset_trace_id,
+    IdempotencyCache,
+    InMemoryIdempotencyCache,
+    TraceContext,
+    current_trace_id,
+    set_trace_id,
+    reset_trace_id,
     ReconnectFSM,
-    HealthMonitor, HealthMonitorConfig,
-    HealthStatus, PeerHealthConfig, PeerHealthStatus,
-    PhiAccrualMonitor, create_health_monitor_from_config,
-    get_logger,               # 统一日志
-    new_envelope_id, new_trace_id,
+    HealthMonitor,
+    HealthMonitorConfig,
+    HealthStatus,
+    PeerHealthConfig,
+    PeerHealthStatus,
+    PhiAccrualMonitor,
+    create_health_monitor_from_config,
+    get_logger,  # 统一日志
+    new_envelope_id,
+    new_trace_id,
     # Protocol（type hints 用）
-    MessageChannel, EventStream, Storage, Cache, CrawlerClient,
+    MessageChannel,
+    EventStream,
+    Storage,
+    Cache,
+    CrawlerClient,
 )
 # Peer / PeerRegistry / BotInstance / ErpInstance / DingtalkToken
 # 通过 corepkg.runtime.peer（适配层懒加载 BotInstance / ErpInstance）
 
 # === corepkg.crosscutting ===
 from corepkg.crosscutting import (
-    Container,                # 组合根
-    PillarContext,            # Pillar 自动注入上下文
-    AutoInjectable,           # 可选协议
-    TracePillar, GuardPillar, AuditPillar,
-    TopicRouterPillar, WorkflowPillar, MatchPillar,
-    DispatchPillar, SendPillar,  # 预留 Protocol
+    Container,  # 组合根
+    PillarContext,  # Pillar 自动注入上下文
+    AutoInjectable,  # 可选协议
+    TracePillar,
+    GuardPillar,
+    AuditPillar,
+    TopicRouterPillar,
+    WorkflowPillar,
+    MatchPillar,
     RegexClassifier,
     IntentClassifier,
-    PluginManifest, load_plugin, install_plugin,
+    PluginManifest,
+    load_plugin,
+    install_plugin,
     TraceStore,
     DispatchTrace,
 )
 
 # === corepkg.orchestration ===
 from corepkg.orchestration import (
-    workflow,                 # @workflow 装饰器
-    Step, StepStatus,
-    Saga, SagaStatus, SagaCompleted,
+    workflow,  # @workflow 装饰器
+    Step,
+    StepStatus,
+    Saga,
+    SagaStatus,
+    SagaCompleted,
     compensation_order,
 )
 
@@ -910,58 +952,122 @@ from corepkg.storage import EnvelopeStorageAdapter
 # === adapters.crawlers ===
 from adapters.crawlers import (
     BaseCrawler,
-    BrowserInstance, CrawlerMeta, CrawlerRegistry, IdentityConfig,
-    LifecycleManager, MetricsCollector, MetricsConfig,
-    PagePool, ProxyConfig, RateLimiter, RateLimitConfig, RetryConfig,
+    BrowserInstance,
+    CrawlerMeta,
+    CrawlerRegistry,
+    IdentityConfig,
+    LifecycleManager,
+    MetricsCollector,
+    MetricsConfig,
+    PagePool,
+    ProxyConfig,
+    RateLimiter,
+    RateLimitConfig,
+    RetryConfig,
     create_enhanced_crawler,
-    CrawlerError, CaptchaError, NetworkError, RateLimitError,
-    DispatchCrawler, DispatchSession, ReportConfig, ReportDownloader,
-    fetch_daily_touch, fetch_login_skill_ids,
-    fetch_queue_status, fetch_touch_records,
+    CrawlerError,
+    CaptchaError,
+    NetworkError,
+    RateLimitError,
+    DispatchCrawler,
+    DispatchSession,
+    ReportConfig,
+    ReportDownloader,
+    fetch_daily_touch,
+    fetch_login_skill_ids,
+    fetch_queue_status,
+    fetch_touch_records,
 )
 
 # === adapters.database ===
 from adapters.database import (
-    DbClient, DbHook, DbResult, PaginatedResult,
-    MySqlClient, PostgreSqlClient,
-    DbMetricsCollector, DbMetricsConfig, create_metrics_collector,
-    Pagination, paginate,
-    build_insert, build_update, build_upsert, sanitize_identifier,
-    DbError, DbConnectionError, QueryTimeoutError, QuerySyntaxError,
-    ConstraintViolationError, TransactionError, TransactionRollbackError,
-    DeadlockError, RateLimitError, DatabaseNotFoundError,
+    DbClient,
+    DbHook,
+    DbResult,
+    PaginatedResult,
+    MySqlClient,
+    PostgreSqlClient,
+    DbMetricsCollector,
+    DbMetricsConfig,
+    create_metrics_collector,
+    Pagination,
+    paginate,
+    build_insert,
+    build_update,
+    build_upsert,
+    sanitize_identifier,
+    DbError,
+    DbConnectionError,
+    QueryTimeoutError,
+    QuerySyntaxError,
+    ConstraintViolationError,
+    TransactionError,
+    TransactionRollbackError,
+    DeadlockError,
+    RateLimitError,
+    DatabaseNotFoundError,
 )
 
 # === adapters.messaging ===
 from adapters.messaging import (
-    BotInstance, DingtalkToken, DingtalkStreamSource,
-    ErpInstance, ErpClientSource, ErpServerSource,
+    BotInstance,
+    DingtalkToken,
+    DingtalkStreamSource,
+    ErpInstance,
+    ErpClientSource,
+    ErpServerSource,
 )
 
 # === adapters.scheduler ===
 from adapters.scheduler import (
-    TickSource, TickSpec,
-    IntervalSource, IntervalTask, IntervalTriggerSpec,
-    CalendarSpec, DailyTriggerSpec, TriggerSpec, TriggerMode,
-    SchedulerSource, SchedulerManager,
-    SchedulerPersistence, SchedulerState, TriggerRecord,
-    SchedulerMetricsCollector, SchedulerMetrics, TriggerMetrics,
+    TickSource,
+    TickSpec,
+    IntervalSource,
+    IntervalTask,
+    IntervalTriggerSpec,
+    CalendarSpec,
+    DailyTriggerSpec,
+    TriggerSpec,
+    TriggerMode,
+    SchedulerSource,
+    SchedulerManager,
+    SchedulerPersistence,
+    SchedulerState,
+    TriggerRecord,
+    SchedulerMetricsCollector,
+    SchedulerMetrics,
+    TriggerMetrics,
 )
 
 # === adapters.storage ===
 from adapters.storage import (
-    MemoryCache, TtlCache, CacheHook, CacheStats, CacheEntry,
-    JsonFileStorage, StorageHook,
-    SnapshotStore, SnapshotMeta,
+    MemoryCache,
+    TtlCache,
+    CacheHook,
+    CacheStats,
+    CacheEntry,
+    JsonFileStorage,
+    StorageHook,
+    SnapshotStore,
+    SnapshotMeta,
 )
 
 # === adapters.workflows ===
 from adapters.workflows import (
-    SagaStore, SagaStoreHook,
-    DuckDbSagaStore, MemorySagaStore,
-    SagaHistory, SagaRecord, SagaStats, StepRecord,
-    SagaNotifier, SagaNotifierGroup, SagaAlertPolicy,
-    SagaStoreError, SagaNotFoundError, SagaSerializationError,
+    SagaStore,
+    SagaStoreHook,
+    DuckDbSagaStore,
+    MemorySagaStore,
+    SagaHistory,
+    SagaRecord,
+    SagaStats,
+    StepRecord,
+    SagaNotifier,
+    SagaNotifierGroup,
+    SagaAlertPolicy,
+    SagaStoreError,
+    SagaNotFoundError,
+    SagaSerializationError,
 )
 ```
 
