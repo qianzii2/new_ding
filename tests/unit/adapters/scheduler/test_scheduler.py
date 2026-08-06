@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -229,9 +230,7 @@ class _TestIntervalSource:
     async def test_get_task_status() -> None:
         """测试获取任务状态."""
         source = IntervalSource(name="test")
-        source.add_task(
-            IntervalTriggerSpec(id="task1", interval_seconds=60, env_type="job.test")
-        )
+        source.add_task(IntervalTriggerSpec(id="task1", interval_seconds=60, env_type="job.test"))
         status = source.get_task_status("task1")
         assert status is not None
         assert status["id"] == "task1"
@@ -256,6 +255,7 @@ class _TestIntervalSource:
 
         # 模拟触发更新
         from adapters.scheduler.interval import IntervalTask
+
         now = datetime.now(tz=UTC)
         today = now.strftime("%Y-%m-%d")
         task = source._tasks[0]
@@ -282,6 +282,7 @@ class _TestIntervalSource:
 
         # 设置为昨天
         from adapters.scheduler.interval import IntervalTask
+
         now = datetime.now(tz=UTC)
         yesterday = "2026-07-30"
         task = source._tasks[0]
@@ -312,6 +313,7 @@ class _TestIntervalSource:
         source.add_task(IntervalTriggerSpec(id="task1", interval_seconds=60, max_fire_per_day=2))
 
         from adapters.scheduler.interval import IntervalTask
+
         now = datetime.now(tz=UTC)
         today = now.strftime("%Y-%m-%d")
 
@@ -496,6 +498,161 @@ class _TestSchedulerMetricsCollector:
         assert "scheduler_fires_total" in output
 
 
+class _TestSchedulerSourceLifecycle:
+    """``SchedulerSource.start/stop`` 生命周期边界测试.
+
+    覆盖:
+    - 重复 start: 是否会 leak 旧 task (历史包袱: 早期实现未先 stop)
+    - 重复 stop: 是否安全 (不应抛错)
+    - start 后 state == RUNNING
+    - stop 后 state == STOPPED
+    - start/stop 后 _task 被清理
+    """
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_initial_state_is_stopped() -> None:
+        """新构造的 SchedulerSource 应处于 STOPPED 状态."""
+        # TickSource 是 SchedulerSource 的具体实现, 用来测生命周期
+        source = TickSource(name="lifecycle")
+        assert source.state == SchedulerSource.State.STOPPED
+        assert not source.is_running()
+        assert not source.is_paused()
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_start_transitions_to_running() -> None:
+        """start 后 state 应为 RUNNING, _task 不为 None."""
+        source = TickSource(name="lifecycle")
+        dispatched: list = []
+
+        async def _fake_dispatch(env: Any) -> None:
+            dispatched.append(env)
+            await asyncio.sleep(0)
+
+        await source.start(_fake_dispatch)
+
+        try:
+            assert source.state == SchedulerSource.State.RUNNING
+            assert source.is_running()
+            assert source._task is not None
+            assert not source._task.done()
+        finally:
+            await source.stop()
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_stop_transitions_to_stopped() -> None:
+        """stop 后 state 应为 STOPPED, _task 被清理."""
+        source = TickSource(name="lifecycle")
+
+        async def _fake_dispatch(env: Any) -> None:
+            del env
+            await asyncio.sleep(0)
+
+        await source.start(_fake_dispatch)
+        await source.stop()
+
+        assert source.state == SchedulerSource.State.STOPPED
+        assert source._task is None
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_repeated_stop_is_safe() -> None:
+        """未 start 直接 stop 应安全 (无操作)."""
+        source = TickSource(name="lifecycle")
+
+        # 不 start 直接 stop -- 不应抛错
+        await source.stop()
+
+        # 再次 stop 也应安全
+        await source.stop()
+        assert source.state == SchedulerSource.State.STOPPED
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_start_after_stop_restarts() -> None:
+        """start -> stop -> start 应能再次启动 (资源被正确清理)."""
+        source = TickSource(name="lifecycle")
+
+        async def _fake_dispatch(env: Any) -> None:
+            del env
+            await asyncio.sleep(0)
+
+        await source.start(_fake_dispatch)
+        await source.stop()
+        assert source._task is None
+
+        # 再次启动
+        await source.start(_fake_dispatch)
+        try:
+            assert source.state == SchedulerSource.State.RUNNING
+            assert source._task is not None
+            assert not source._task.done()
+        finally:
+            await source.stop()
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_repeated_start_replaces_old_task() -> None:
+        """重复 start 应取消旧 task, 避免 leak.
+
+        这是 SchedulerSource.start() 的边界契约:
+        旧实现未先 stop, 直接创建新 task, 导致旧 task 仍在后台跑.
+        当前实现验证: 第二次 start 前, 旧 _task 应被 cancel (CancelledError
+        传播后 .done() == True). 给旧 task 一点时间 yield 才能 done.
+        """
+        source = TickSource(name="lifecycle")
+
+        async def _fake_dispatch(env: Any) -> None:
+            del env
+            await asyncio.sleep(0)
+
+        await source.start(_fake_dispatch)
+        first_task = source._task
+        assert first_task is not None
+
+        # 第二次 start -- 旧 task 应被取消
+        await source.start(_fake_dispatch)
+        try:
+            second_task = source._task
+            assert second_task is not None
+            assert second_task is not first_task, "新 _task 必须是新对象"
+
+            # 让旧 task 跑一下, CancelledError 应在下一个 await 处抛出
+            await asyncio.sleep(0.01)
+            assert first_task.done(), (
+                f"重复 start 后, 旧 _task 必须 done (取消), 不能 leak. 状态: {first_task!r}"
+            )
+        finally:
+            await source.stop()
+
+
+class _TestSchedulerSourceHealth:
+    """``SchedulerSource.is_healthy()`` 健康检查契约."""
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_stopped_is_not_healthy() -> None:
+        source = TickSource(name="health")
+        assert not source.is_healthy()
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_running_is_healthy() -> None:
+        source = TickSource(name="health")
+
+        async def _fake_dispatch(env: Any) -> None:
+            del env
+            await asyncio.sleep(0)
+
+        await source.start(_fake_dispatch)
+        try:
+            assert source.is_healthy()
+        finally:
+            await source.stop()
+
+
 # 测试用 Mock Storage
 class _MockStorage:
     """测试用存储实现."""
@@ -524,3 +681,5 @@ TestIntervalSource = _TestIntervalSource
 TestSchedulerManager = _TestSchedulerManager
 TestSchedulerPersistence = _TestSchedulerPersistence
 TestSchedulerMetricsCollector = _TestSchedulerMetricsCollector
+TestSchedulerSourceLifecycle = _TestSchedulerSourceLifecycle
+TestSchedulerSourceHealth = _TestSchedulerSourceHealth

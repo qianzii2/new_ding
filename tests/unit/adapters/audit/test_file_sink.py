@@ -155,11 +155,85 @@ class _TestInstallHelper:
             shutil.rmtree("/tmp/test-audit-install", ignore_errors=True)
 
 
+class _TestAuditFileSinkTimestampSentinel:
+    """``timestamp=0.0`` (默认值) 表示未设置,不应写到 1970-01-01 文件.
+
+    修 bug: 原代码 ``event.timestamp or datetime.now().timestamp()`` -- 0.0 falsy,
+    但 0.0 是合法 (epoch) 浮点; 当前默认 field 值也是 0.0. 这里要求 ``> 0`` 才视为
+    "已设置", 0.0 走 datetime.now() 兜底.
+    """
+
+    @staticmethod
+    async def test_timestamp_zero_falls_back_to_today(tmp_path: Path) -> None:
+        from datetime import datetime
+
+        sink = AuditFileSink(dir=str(tmp_path))
+        ev = AuditLogRaised(
+            action="x",
+            payload={"k": "v"},
+            env_id="e1",
+            trace_id="t1",
+            timestamp=0.0,  # 默认值, 等价 "未设置"
+        )
+
+        await sink.on_audit(ev)
+
+        # file_sink 用 datetime.fromtimestamp(ts) 不带 tz, 走本地时区
+        # 默认字段 0.0 -> 走 datetime.now() 兜底 -> 同样本地时区
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        files = list(tmp_path.glob("audit-*.jsonl"))
+        # 不应出现 1970-01-01 文件
+        assert files, "应至少写一个文件"
+        assert all("1970-01-01" not in f.name for f in files), (
+            f"timestamp=0.0 不应写到 1970-01-01.jsonl, got {files}"
+        )
+        # 而是应该写到当天 (本地时间)
+        assert any(today_str in f.name for f in files), (
+            f"timestamp=0.0 应兜底到当天 {today_str}, got {files}"
+        )
+
+    @staticmethod
+    async def test_timestamp_positive_uses_event_timestamp(tmp_path: Path) -> None:
+        """``timestamp > 0`` 时, 使用事件 timestamp, 不被 datetime.now() 覆盖."""
+        sink = AuditFileSink(dir=str(tmp_path))
+        # 选一个历史上明确的天
+        specific_ts = datetime(2024, 3, 15, 10, 0, 0).timestamp()
+        assert specific_ts > 0
+
+        ev = AuditLogRaised(
+            action="x",
+            payload={"k": "v"},
+            env_id="e1",
+            trace_id="t1",
+            timestamp=specific_ts,
+        )
+
+        await sink.on_audit(ev)
+
+        files = list(tmp_path.glob("audit-*.jsonl"))
+        assert len(files) == 1
+        # 必须写到 2024-03-15, 不能因为 datetime.now() 跑到今天
+        assert "2024-03-15" in files[0].name
+
+    @staticmethod
+    async def test_timestamp_default_field_writes_to_today(tmp_path: Path) -> None:
+        """AuditLogRaised() 不传 timestamp, 用 field 默认 0.0 -> 仍写到当日."""
+        sink = AuditFileSink(dir=str(tmp_path))
+        ev = AuditLogRaised(action="x", payload={"k": "v"})  # timestamp=0.0 默认
+
+        await sink.on_audit(ev)
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        files = list(tmp_path.glob("audit-*.jsonl"))
+        assert any(today_str in f.name for f in files)
+
+
 # pytest.ini python_classes = Test* 要求顶层 Test 前缀
 TestAuditFileSinkBasic = _TestAuditFileSinkBasic
 TestAuditFileSinkDateSplit = _TestAuditFileSinkDateSplit
 TestAuditFileSinkSerializationFallback = _TestAuditFileSinkSerializationFallback
 TestAuditFileSinkErrorIsolation = _TestAuditFileSinkErrorIsolation
+TestAuditFileSinkTimestampSentinel = _TestAuditFileSinkTimestampSentinel
 TestInstallHelper = _TestInstallHelper
 
 
@@ -168,5 +242,6 @@ __all__ = [
     "TestAuditFileSinkDateSplit",
     "TestAuditFileSinkErrorIsolation",
     "TestAuditFileSinkSerializationFallback",
+    "TestAuditFileSinkTimestampSentinel",
     "TestInstallHelper",
 ]

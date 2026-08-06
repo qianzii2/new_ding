@@ -12,6 +12,7 @@ from typing import Any, Protocol, override
 import aiofiles
 import msgspec
 
+from corepkg._utils import maybe_await
 from corepkg.runtime.ports import Storage
 
 
@@ -53,11 +54,11 @@ class JsonFileStorage(Storage):
         self._hooks: list[StorageHook] = []
         self._lock = asyncio.Lock()
 
-        # NOTE: 即使不传回调参数也要设置实例方法，否则调用时 AttributeError。
-        if on_before_save:
-            self._on_before_save = on_before_save
-        if on_after_save:
-            self._on_after_save = on_after_save
+        # 用户在构造时传了回调, 就替换类级默认实现; 不传时仍能 add_hook 实例钩子.
+        # 这里直接覆盖实例属性 (而不是 ``getattr(self, "_on_before_save", default)``
+        # 那种伪默认机制): 后者默认值其实是类方法引用, 永远拿不到, 是历史遗留.
+        self._on_before_save = on_before_save
+        self._on_after_save = on_after_save
 
     async def _default_before_save(self, key: str, data: Any) -> tuple[str, Any]:
         return (key, data)
@@ -66,33 +67,38 @@ class JsonFileStorage(Storage):
         pass
 
     def _get_before_save(self) -> Callable[..., Awaitable[tuple[str, Any] | None]]:
-        return getattr(self, "_on_before_save", self._default_before_save)
+        return self._on_before_save or self._default_before_save
 
     def _get_after_save(self) -> Callable[..., Awaitable[None]]:
-        return getattr(self, "_on_after_save", self._default_after_save)
+        return self._on_after_save or self._default_after_save
 
     def add_hook(self, hook: StorageHook) -> None:
         """添加钩子实例."""
         self._hooks.append(hook)
 
     async def _call_before_save(self, key: str, data: Any) -> tuple[str, Any]:
-        """执行保存前钩子链."""
+        """执行保存前钩子链.
+
+        钩子可同步可异步, 统一通过 :func:`maybe_await` 适配 --
+        历史教训: 早期实现直接 ``await cb(key, data)`` 当 cb 是同步函数时
+        TypeError ('object dict can't be used in await expression').
+        """
         cb = self._get_before_save()
-        result = await cb(key, data)
+        result = await maybe_await(cb(key, data))
         if result is not None:
             key, data = result
         for hook in self._hooks:
-            res = await hook.on_before_save(key, data)
+            res = await maybe_await(hook.on_before_save(key, data))
             if res is not None:
                 key, data = res
         return (key, data)
 
     async def _call_after_save(self, key: str, data: Any) -> None:
-        """执行保存后钩子链."""
+        """执行保存后钩子链. 同 _call_before_save, 兼容 sync/async 钩子."""
         for hook in self._hooks:
-            await hook.on_after_save(key, data)
+            await maybe_await(hook.on_after_save(key, data))
         cb = self._get_after_save()
-        await cb(key, data)
+        await maybe_await(cb(key, data))
 
     def _path(self, key: str) -> Path:
         """Get file path for key.

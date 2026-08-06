@@ -18,6 +18,9 @@ import duckdb
 import polars as pl
 
 _VALID_TABLE_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,127}$")
+# 快照表名格式: ``{table_name}_{ISO_timestamp}_{8位hex}`` -- ``_make_snapshot_name``
+# 是唯一的构造函数, 因此这个正则可以安全硬编码.
+_SNAPSHOT_TABLE_RE = re.compile(r"^(.+?)_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}_\d+_[a-f0-9]+$")
 
 
 class InvalidTableNameError(ValueError):
@@ -119,10 +122,9 @@ class SnapshotStore:
             """
         ).fetchall()
         # 在 Python 端提取 table_name（_T后是时间戳，到末尾的hex为止）
-        import re
         result: set[str] = set()
         for (snapshot_name,) in rows:
-            match = re.match(r"^(.+?)_\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}_\d+_[a-f0-9]+$", snapshot_name)
+            match = _SNAPSHOT_TABLE_RE.match(snapshot_name)
             if match:
                 result.add(match.group(1))
         return sorted(result)
@@ -191,9 +193,7 @@ class SnapshotStore:
         try:
             con.execute("BEGIN TRANSACTION")
             self._save_meta(snapshot_name, meta)
-            (con.from_arrow(df_with_meta.to_arrow())
-                .set_alias(snapshot_name)
-                .create(snapshot_name))
+            (con.from_arrow(df_with_meta.to_arrow()).set_alias(snapshot_name).create(snapshot_name))
             con.execute("COMMIT")
         except Exception:
             con.execute("ROLLBACK")
@@ -218,45 +218,15 @@ class SnapshotStore:
         df, meta_json = result
         meta = SnapshotMeta(**json.loads(meta_json))
 
-        # 应用 limit（如果指定）。_load_latest 已加载完整 df，需要切片
-        if limit is not None and df is not None:
-            if hasattr(df, "head"):
-                df = df.head(limit)
-            elif hasattr(df, "__getitem__"):
-                df = df[:limit]
+        # ``_load_latest`` 已加载完整快照表, ``df`` 类型固定 ``pl.DataFrame``.
+        # 旧实现 ``hasattr(df, "head")`` 兑底是历史包袱 -- 删了.
+        if limit is not None:
+            df = df.head(limit)
 
-        if df is None or (hasattr(df, "is_empty") and df.is_empty()):
-            snapshot_name = self._find_snapshot_name(table_name, source)
-            if snapshot_name is None:
-                return None, None
-            con = self._ensure_con()
-            limit_clause = f" LIMIT {limit}" if limit is not None else ""
-            df = con.execute(f'SELECT * FROM "{snapshot_name}"{limit_clause}').pl()
-
+        # 旧实现的 "empty 重查" 分支是死代码: ``_load_latest`` 返回非 None 时
+        # ``df`` 一定有内容 (快照表至少含 saved 时的 rows); ``is_empty()`` 永远
+        # False. 该分支依赖的 ``_find_snapshot_name`` 因此也是死代码, 同步删掉.
         return df, meta
-
-    def _find_snapshot_name(self, table_name: str, source: str | None) -> str | None:
-        con = self._ensure_con()
-        pattern = f"{table_name}_%"
-        if source:
-            rows = con.execute(
-                """
-                SELECT snapshot_name FROM snapshots
-                WHERE snapshot_name LIKE ? AND json_extract_string(meta, '$.source') = ?
-                ORDER BY json_extract_string(meta, '$.fetched_at') DESC LIMIT 1
-                """,
-                [pattern, source],
-            ).fetchall()
-        else:
-            rows = con.execute(
-                """
-                SELECT snapshot_name FROM snapshots
-                WHERE snapshot_name LIKE ?
-                ORDER BY json_extract_string(meta, '$.fetched_at') DESC LIMIT 1
-                """,
-                [pattern],
-            ).fetchall()
-        return rows[0][0] if rows else None
 
     def load_range(
         self,

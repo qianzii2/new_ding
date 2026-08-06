@@ -68,7 +68,9 @@ class AuditFileSink:
                 default=str,
                 ensure_ascii=False,
             )
-            path = self._path_for(event.timestamp or datetime.now().timestamp())
+            path = self._path_for(
+                event.timestamp if event.timestamp > 0 else datetime.now().timestamp()
+            )
             async with aiofiles.open(path, "a", encoding="utf-8") as f:
                 await f.write(line + "\n")
         except Exception:

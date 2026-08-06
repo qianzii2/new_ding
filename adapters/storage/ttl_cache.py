@@ -276,8 +276,10 @@ class TtlCache(Cache):
                 self._py.add_hook(h)
             self._py.add_hook(hook)
             self._hooks.append(hook)
-            # 同步已有数据(通过 Rust keys() 导出)
-            for k in self._rust.keys():
+            # 同步已有数据(通过 Rust keys() 导出). _rust 是 corecore LruCache
+            # 对象, ``.keys()`` 是其公开方法 (非 dict.keys()), ruff SIM118
+            # 误报 "Use `key in dict`" -- inline 注释忽略.
+            for k in self._rust.keys():  # ruff: ignore[in-dict-keys]
                 v = self._rust.get(k)
                 if v is not None:
                     self._py._cache[k] = _entry_from_rust(v, self._default_ttl)
@@ -320,7 +322,7 @@ class TtlCache(Cache):
         return result
 
     @override
-    async def set(self, key: str, value: Any, ttl: float | None = None) -> None:
+    async def set(self, key: str, value: Any, *, ttl: float | None = None) -> None:
         if self._use_python:
             await self._py.set(key, value, ttl)
         else:

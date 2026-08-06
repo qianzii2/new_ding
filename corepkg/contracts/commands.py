@@ -8,8 +8,8 @@
 - 与 Intent 关系:Intent.payload["command"] = cmd 是转换点,
   handler return RaiseCommand(cmd) -> App 阶段 7 后转 bus.dispatch(cmd).
 
-CancelOrder / SwapOnCall 是骨架示例(handler 由业务方注册);
-handler 返回的 Intent 由调用方 apply_intents 落地发送.
+CancelOrder 是骨架示例(handler 由业务方注册); 业务方应该在 features/
+下派生自己的 Command 子类, 不直接依赖 corepkg 里的示例.
 """
 
 from __future__ import annotations
@@ -33,20 +33,15 @@ class Command(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class CancelOrder(Command, frozen=True, kw_only=True):
-    """示例: 取消订单命令."""
+    """示例命令: 取消订单. 仅用于测试 CommandBus 行为.
+
+    业务方应派生自己的 Command 子类并放到 features/ 下, 不要直接依赖
+    corepkg 里的示例.
+    """
 
     kind: str = "cancel_order"
     order_id: str = ""
     reason: str = ""
-
-
-class SwapOnCall(Command, frozen=True, kw_only=True):
-    """示例: 换班命令."""
-
-    kind: str = "swap_on_call"
-    from_user: str = ""
-    to_user: str = ""
-    window: str = ""
 
 
 class CommandRaised(msgspec.Struct, frozen=True, kw_only=True):
@@ -148,5 +143,4 @@ __all__ = [
     "CommandBus",
     "CommandHandler",
     "CommandRaised",
-    "SwapOnCall",
 ]

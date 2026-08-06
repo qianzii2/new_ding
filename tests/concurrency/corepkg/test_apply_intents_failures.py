@@ -7,12 +7,31 @@ from typing import Any
 
 import pytest
 
+from corepkg._accel import get_orchestrator
 from corepkg.contracts.envelope import Target
 from corepkg.contracts.intent import AuditLogIntent, SendTextIntent
 from corepkg.runtime.sender import apply_intents
 from tests.unit.corepkg.asserts import expect_equal, expect_in, expect_not_none
 
 pytestmark = pytest.mark.concurrency
+
+
+@pytest.fixture(autouse=True)
+def _reset_orchestrator_circuit_breakers() -> None:
+    """每个测试前重置 Rust orchestrator 的熔断器状态.
+
+    历史教训: 之前 sender.py 在循环里 ``CircuitBreaker(config=breakers._config, name=target)``
+    每次 fanout 都新建一个空 CB, Python 端 CB 状态从不累积 — 但 Rust orchestrator 的
+    CB 状态始终是单例共享的. ``test_send_returning_false`` / ``test_peer_exception``
+    这类失败路径会 ``orch.record_failure(target_name)``, 多个测试连跑会触发熔断,
+    进而污染后续 ``test_mixed_intent_types`` 期望的成功路径.
+
+    之前测试碰巧通过是因为 noop_breaker 没有真正影响 Rust orchestrator 的状态路径.
+    修完 CB 共享 bug 后, Rust orchestrator 端的状态路径更紧密, 必须显式 reset.
+    """
+    orch = get_orchestrator()
+    if hasattr(orch, "reset_all"):
+        orch.reset_all()
 
 
 class _RaisingPeer:

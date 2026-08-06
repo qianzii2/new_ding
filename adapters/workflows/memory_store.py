@@ -9,14 +9,20 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
+from corepkg.orchestration.saga import SagaStatus
+
 if TYPE_CHECKING:
     from adapters.workflows.base import (  # ruff:ignore[unused-import] - runtime protocol check
         SagaStore,
     )
 
-# Saga 状态常量
-_RUNNING_STATUS = "running"
-_FAILED_STATUSES = frozenset({"failed", "compensated", "compensate_failed"})
+# 状态常量(派生自 :class:`SagaStatus`, 避免与 orchestrator 出现字面量分叉).
+_RUNNING_STATUS = SagaStatus.RUNNING.value
+_FAILED_STATUSES = frozenset((
+    SagaStatus.FAILED.value,
+    SagaStatus.COMPENSATED.value,
+    SagaStatus.COMPENSATE_FAILED.value,
+))
 
 
 class _MemorySagaStore:
@@ -185,10 +191,7 @@ class _MemorySagaStore:
             for sid, item in self._items.items()
             if start <= item.get("updated_at", 0) <= end
             and (workflow_name is None or item.get("workflow_name") == workflow_name)
-            and (
-                status is None
-                or (item.get("steps") or [{}])[-1].get("status") == status
-            )
+            and (status is None or (item.get("steps") or [{}])[-1].get("status") == status)
         ]
         items.sort(key=lambda x: x[1])
         return [sid for sid, _ in items]
@@ -202,10 +205,7 @@ class _MemorySagaStore:
         Returns:
             list[str]: 最近的 saga_id 列表.
         """
-        items = [
-            (sid, item.get("updated_at", 0))
-            for sid, item in self._items.items()
-        ]
+        items = [(sid, item.get("updated_at", 0)) for sid, item in self._items.items()]
         items.sort(key=lambda x: x[1], reverse=True)
         return [sid for sid, _ in items[:limit]]
 
@@ -219,10 +219,7 @@ class _MemorySagaStore:
             int: 删除的 saga 数量.
         """
         cutoff = time.time() - max_age_seconds
-        to_delete = [
-            sid for sid, item in self._items.items()
-            if item.get("updated_at", 0) < cutoff
-        ]
+        to_delete = [sid for sid, item in self._items.items() if item.get("updated_at", 0) < cutoff]
         for sid in to_delete:
             del self._items[sid]
         return len(to_delete)

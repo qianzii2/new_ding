@@ -142,6 +142,49 @@ AnyIntent = (
 )
 
 
+def stamp_intent(
+    intent: Intent,
+    *,
+    env_id: str = "",
+    trace_id: str = "",
+    fallback_target: Target | None = None,
+) -> Intent:
+    """回填 ``env_id`` / ``trace_id``, ``target`` 缺省时按 ``fallback_target`` 兜底.
+
+    三处独立判断"仅当空才回填",避免覆盖上游已设置的值:
+    - ``env_id``: 空字符串才回填 (handler 主动设置的优先);
+    - ``trace_id``: 空字符串才回填, 且传入值非空;
+    - ``target``: Intent.target 为 None 时, 用 ``fallback_target`` 兜底 (handler spec 的
+      ``send_to`` 列表就是给这条路径用).
+
+    ``Intent`` 是 ``frozen=True``, 用 ``msgspec.structs.replace`` 构造新实例; 当三个字段
+    都不需要更新时直接返回原对象, 避免无谓拷贝.
+
+    是 :func:`corepkg.runtime.matching.HandlerGroup._stamp` 与
+    :func:`app._container._stamp_intent` 共同依赖的真实实现; 历史上两处各自实现且注释互相
+    引用, 现在合并到 ``corepkg.contracts.intent.stamp_intent`` 一处, 行为对齐 + 减少重复.
+
+    Args:
+        intent: 待回填的 Intent.
+        env_id: 上游 envelope.id; 仅在 ``intent.env_id`` 为空时回填.
+        trace_id: 上游 trace_id; 仅在 ``intent.trace_id`` 为空时回填.
+        fallback_target: ``intent.target`` 为 None 时的兜底目标; None 表示不兜底.
+
+    Returns:
+        Intent: 已注入元信息的新 Intent (若原本已存在则保留原值; 否则返回新构造实例).
+    """
+    updates: dict[str, Any] = {}
+    if env_id and not intent.env_id:
+        updates["env_id"] = env_id
+    if trace_id and not intent.trace_id:
+        updates["trace_id"] = trace_id
+    if intent.target is None and fallback_target is not None:
+        updates["target"] = fallback_target
+    if not updates:
+        return intent
+    return msgspec.structs.replace(intent, **updates)
+
+
 def send_text(
     text: str,
     target: Target | None = None,
@@ -330,4 +373,6 @@ __all__ = [
     "send_file",
     "send_image",
     "send_text",
+    # 工具
+    "stamp_intent",
 ]

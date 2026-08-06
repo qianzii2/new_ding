@@ -54,7 +54,6 @@ allowed-confusables = [
     "？",  # FULLWIDTH QUESTION MARK
     "、",  # IDEOGRAPHIC COMMA
 ]
-
 [lint.mccabe]
 # 单个函数允许的最大圈复杂度；超过 10 通常意味着应拆分职责或简化分支。
 max-complexity = 10

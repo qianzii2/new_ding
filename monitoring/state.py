@@ -40,6 +40,21 @@ class EventRecord:
     level: str = "info"
 
 
+_HEALTH_HISTORY_MAX = 100
+
+
+def _coerce_status(value: object) -> HealthStatus:
+    """把 ``/health`` 接口返回的字符串字段转换为 :class:`HealthStatus`.
+
+    字符串不在 enum 中 (后端新增状态还没升级到前端) 时回退 ``UNKNOWN``,
+    与既有行为兼容.
+    """
+    try:
+        return HealthStatus(value)
+    except ValueError:
+        return HealthStatus.UNKNOWN
+
+
 class StateManager:
     """状态管理器 - 封装 session_state."""
 
@@ -77,40 +92,57 @@ class StateManager:
         st.session_state[StateManager._KEY][key] = value
 
     @staticmethod
-    def update_health(peer_name: str, data: dict[str, Any]) -> None:
-        """更新健康数据."""
-        StateManager.init()
-        state = st.session_state[StateManager._KEY]
+    def peer_snapshot_from(peer_name: str, data: dict[str, Any]) -> PeerHealthSnapshot:
+        """把 ``/health`` 接口的 dict 转换为 :class:`PeerHealthSnapshot`.
 
-        status_str = data.get("status", "UNKNOWN")
-        try:
-            status = HealthStatus(status_str)
-        except ValueError:
-            # 字符串不在 enum 中 (例如后端新增状态还没升级到前端)
-            status = HealthStatus.UNKNOWN
-
-        snapshot = PeerHealthSnapshot(
+        历史上 ``update_state_from_health`` 直接用 dict 塞进 state, 后来
+        引入 snapshot 类型后, 同步 / 重建 peer 时混用 dict 和 snapshot,
+        导致 ``hasattr`` 兜底散落. 现在所有 snapshot 构造都走这个工厂,
+        ``update_health`` 只接受 snapshot -- 类型边界重新对齐.
+        """
+        return PeerHealthSnapshot(
             name=peer_name,
             host=data.get("host", ""),
             port=data.get("port", 0),
-            status=status,
+            status=_coerce_status(data.get("status", "UNKNOWN")),
             phi=data.get("phi", 0.0),
             last_heartbeat_ago=data.get("last_heartbeat_ago"),
             mean_interval=data.get("mean_interval"),
         )
 
-        state["health_data"][peer_name] = snapshot
+    @staticmethod
+    def update_health(peer_name: str, snapshot: PeerHealthSnapshot) -> None:
+        """更新健康数据; 接受 :class:`PeerHealthSnapshot`, 不再接受 dict."""
+        StateManager.init()
+        st.session_state[StateManager._KEY]["health_data"][peer_name] = snapshot
 
-        state["health_history"][peer_name].append({
-            "phi": snapshot.phi,
-            "timestamp": datetime.now(),
-        })
+    @staticmethod
+    def append_health_history(peer_name: str, phi: float) -> None:
+        """记录一条 phi 历史点, 自动截断到最近 ``_HEALTH_HISTORY_MAX`` 条.
 
-        max_history = 100
-        if len(state["health_history"][peer_name]) > max_history:
-            state["health_history"][peer_name] = deque(
-                list(state["health_history"][peer_name])[-max_history:], maxlen=max_history
-            )
+        与 ``update_health`` 分离, 是因为历史点不需要每次都有完整 snapshot
+        (snapshot 是历史 / 未来扩展用的, phi 历史只是曲线点), 也不应该在
+        同一个方法里既写 snapshot 又维护 deque.
+        """
+        StateManager.init()
+        history = st.session_state[StateManager._KEY]["health_history"][peer_name]
+        history.append({"phi": phi, "timestamp": datetime.now()})
+        if len(history) > _HEALTH_HISTORY_MAX:
+            del history[0 : len(history) - _HEALTH_HISTORY_MAX]
+
+    @staticmethod
+    def mark_peer_unknown(peer_name: str) -> None:
+        """把已消失的 peer 标记为 UNKNOWN, 保留 host/port 便于诊断.
+
+        这是历史包袱的清理: 之前实现是直接 ``update_health`` 一个 dict,
+        然后用 ``hasattr`` 检查 host/port, 类型边界模糊. 现在只 mutate
+        snapshot.status, 不再重建 dict.
+        """
+        snapshot = st.session_state[StateManager._KEY]["health_data"].get(peer_name)
+        if snapshot is None:
+            return
+        snapshot.status = HealthStatus.UNKNOWN
+        snapshot.phi = 0.0
 
     @staticmethod
     def add_event(event_type: str, data: dict[str, Any], level: str = "info") -> None:

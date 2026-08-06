@@ -15,7 +15,6 @@ import websockets
 from corepkg.runtime.logging import get_logger
 
 logger = get_logger(__name__)
-__message_channel__: bool = True
 
 
 class _ErpInstance:

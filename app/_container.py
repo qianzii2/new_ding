@@ -12,8 +12,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-import msgspec
-
 from app._msgspec_serializer import _dump
 from corepkg.contracts.commands import (
     CommandBus,
@@ -66,7 +64,7 @@ if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
     from corepkg.runtime.source import Source
 
-from corepkg.contracts.intent import AnyIntent, Intent, RaiseCommandIntent
+from corepkg.contracts.intent import AnyIntent, Intent, RaiseCommandIntent, stamp_intent
 
 logger = get_logger(__name__)
 
@@ -74,16 +72,11 @@ logger = get_logger(__name__)
 def _stamp_intent(intent: Intent, *, env_id: str, trace_id: str) -> Intent:
     """给 CommandBus 派生的 Intent 回填 ``env_id`` / ``trace_id``.
 
-    与 ``corepkg.runtime.matching.HandlerGroup._stamp`` 行为对齐:
-    ``env_id`` 和 ``trace_id`` **各自独立判断**"仅当空才回填", 避免覆盖
-    handler / 上一级 handler 主动设置的值.
-
-    之所以需要单独的辅助函数 (而不是复用 HandlerGroup._stamp):
-    1. Intent 是 ``frozen=True``, 不能直接赋值, 用 ``msgspec.structs.replace``
-       构造新实例; 但 HandlerGroup._stamp 是实例方法, 跨模块 import 引入额外
-       依赖.
-    2. 这里不需要 ``spec.send_to`` 兜底 (CommandBus 派生的 Intent 走的是同一
-       envelope 上下文, target 已由 handler 显式指定).
+    转发到 :func:`corepkg.contracts.intent.stamp_intent`, 这是与
+    :func:`corepkg.runtime.matching.HandlerGroup._stamp` 的统一实现入口,
+    行为完全一致 (各自独立空值判断, 不覆盖上游已设值).
+    这里不需要 ``fallback_target``: CommandBus 派生的 Intent 走的是同一
+    envelope 上下文, target 已由 handler 显式指定.
 
     Args:
         intent: 待回填的 Intent.
@@ -93,14 +86,7 @@ def _stamp_intent(intent: Intent, *, env_id: str, trace_id: str) -> Intent:
     Returns:
         Intent: 已注入 env_id / trace_id 的新 Intent (若原本已存在则保留原值).
     """
-    updates: dict[str, Any] = {}
-    if not intent.env_id:
-        updates["env_id"] = env_id
-    if trace_id and not intent.trace_id:
-        updates["trace_id"] = trace_id
-    if not updates:
-        return intent
-    return msgspec.structs.replace(intent, **updates)
+    return stamp_intent(intent, env_id=env_id, trace_id=trace_id)
 
 
 # =============================================================================

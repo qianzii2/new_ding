@@ -125,9 +125,7 @@ class _TestTailLogs:
         # 追加 5 行
         with log.open("a", encoding="utf-8") as f:
             for i in range(10, 15):
-                f.write(
-                    f"2026-08-05 11:00:{i % 60:02d} [INFO] [main] [-] [logger{i}: tail {i}\n"
-                )
+                f.write(f"2026-08-05 11:00:{i % 60:02d} [INFO] [main] [-] [logger{i}: tail {i}\n")
 
         # 第二次调用: 应该只返回新增的 5 行
         second = await collector.tail_logs(callback=None)
@@ -189,14 +187,242 @@ class _TestCollectOnceAsync:
             await collector.collect_once()
 
 
+class _TestExtractPeerName:
+    """``_extract_peer_name`` 纯函数测试: 正则多 fallback + 大小写不敏感."""
+
+    @staticmethod
+    def test_extract_with_peer_equals() -> None:
+        from monitoring.data_collector import DataCollector
+
+        col = DataCollector()
+        assert col._extract_peer_name("peer=bot1 some context") == "bot1"
+
+    @staticmethod
+    def test_extract_with_peer_colon() -> None:
+        from monitoring.data_collector import DataCollector
+
+        col = DataCollector()
+        assert col._extract_peer_name("peer:erp1 has changed") == "erp1"
+
+    @staticmethod
+    def test_extract_with_peer_space() -> None:
+        from monitoring.data_collector import DataCollector
+
+        col = DataCollector()
+        assert col._extract_peer_name("peer bot1 foo") == "bot1"
+
+    @staticmethod
+    def test_extract_with_name_field() -> None:
+        from monitoring.data_collector import DataCollector
+
+        col = DataCollector()
+        assert col._extract_peer_name("name=alpha_x some text") == "alpha_x"
+
+    @staticmethod
+    def test_extract_with_chinese_field() -> None:
+        from monitoring.data_collector import DataCollector
+
+        col = DataCollector()
+        assert col._extract_peer_name("对端=钉钉机器人") == "钉钉机器人"
+
+    @staticmethod
+    def test_extract_case_insensitive() -> None:
+        from monitoring.data_collector import DataCollector
+
+        col = DataCollector()
+        assert col._extract_peer_name("PEER=bot_upper") == "bot_upper"
+        assert col._extract_peer_name("Peer=bot_mixed") == "bot_mixed"
+
+    @staticmethod
+    def test_no_match_returns_unknown() -> None:
+        from monitoring.data_collector import DataCollector
+
+        col = DataCollector()
+        assert col._extract_peer_name("nothing here") == "unknown"
+        assert col._extract_peer_name("") == "unknown"
+
+
+class _TestParseEventsFromLogs:
+    """``parse_events_from_logs`` 端到端: 日志字符串 -> StateManager 事件.
+
+    用 mock 替换 ``StateManager.add_event`` 不依赖 streamlit.
+    """
+
+    @staticmethod
+    def test_handler_failed_event_extracted(tmp_path: Path) -> None:
+        from unittest.mock import MagicMock
+
+        log = tmp_path / "app.log"
+        _write_lines(log, 0)
+        collector = _make_collector(log)
+
+        # mock add_event, 捕获调用
+        captured: list[tuple[str, dict, str]] = []
+        with __import__("contextlib").suppress(Exception):
+            from monitoring.state import StateManager
+
+            StateManager.add_event = MagicMock(  # type: ignore[method-assign]
+                side_effect=lambda t, d, level="info": captured.append((t, d, level))
+            )
+
+        logs = [
+            {
+                "timestamp": "2026-08-05 10:00:00",
+                "level": "ERROR",
+                "thread": "main",
+                "trace_id": "trace_xyz",
+                "logger": "corepkg.runtime.handler",
+                "message": "handler exception: KeyError",
+            }
+        ]
+        collector.parse_events_from_logs(logs)
+
+        # 至少一个 HandlerFailed 事件
+        handler_failed_events = [c for c in captured if c[0] == "HandlerFailed"]
+        assert len(handler_failed_events) == 1, f"expect 1 HandlerFailed, got {captured}"
+        assert handler_failed_events[0][2] == "error"
+        assert "exception" in handler_failed_events[0][1]["message"]
+
+    @staticmethod
+    def test_peer_died_event_extracted(tmp_path: Path) -> None:
+        from unittest.mock import MagicMock
+
+        log = tmp_path / "app.log"
+        collector = _make_collector(log)
+
+        captured: list[tuple[str, dict, str]] = []
+        with __import__("contextlib").suppress(Exception):
+            from monitoring.state import StateManager
+
+            StateManager.add_event = MagicMock(  # type: ignore[method-assign]
+                side_effect=lambda t, d, level="info": captured.append((t, d, level))
+            )
+
+        logs = [
+            {
+                "timestamp": "2026-08-05 10:00:00",
+                "level": "ERROR",
+                "thread": "main",
+                "trace_id": "trace_xyz",
+                "logger": "corepkg",
+                "message": "peer=bot1 has died 已死亡",
+            }
+        ]
+        collector.parse_events_from_logs(logs)
+
+        peer_died = [c for c in captured if c[0] == "PeerDied"]
+        assert len(peer_died) == 1, f"expect 1 PeerDied, got {captured}"
+        assert peer_died[0][2] == "error"
+        assert peer_died[0][1]["peer"] == "bot1"
+
+    @staticmethod
+    def test_peer_health_changed_event_extracted(tmp_path: Path) -> None:
+        from unittest.mock import MagicMock
+
+        log = tmp_path / "app.log"
+        collector = _make_collector(log)
+
+        captured: list[tuple[str, dict, str]] = []
+        with __import__("contextlib").suppress(Exception):
+            from monitoring.state import StateManager
+
+            StateManager.add_event = MagicMock(  # type: ignore[method-assign]
+                side_effect=lambda t, d, level="info": captured.append((t, d, level))
+            )
+
+        logs = [
+            {
+                "timestamp": "2026-08-05 10:00:00",
+                "level": "WARNING",
+                "thread": "main",
+                "trace_id": "trace_xyz",
+                "logger": "corepkg",
+                "message": "peer=bot1 health status changed",
+            }
+        ]
+        collector.parse_events_from_logs(logs)
+
+        peer_health = [c for c in captured if c[0] == "PeerHealthChanged"]
+        assert len(peer_health) == 1, f"expect 1 PeerHealthChanged, got {captured}"
+        assert peer_health[0][2] == "warning"
+        assert peer_health[0][1]["peer"] == "bot1"
+
+    @staticmethod
+    def test_unrelated_log_no_event(tmp_path: Path) -> None:
+        from unittest.mock import MagicMock
+
+        log = tmp_path / "app.log"
+        collector = _make_collector(log)
+
+        captured: list[tuple[str, dict, str]] = []
+        with __import__("contextlib").suppress(Exception):
+            from monitoring.state import StateManager
+
+            StateManager.add_event = MagicMock(  # type: ignore[method-assign]
+                side_effect=lambda t, d, level="info": captured.append((t, d, level))
+            )
+
+        # 普通 INFO 日志, 不应触发任何事件
+        logs = [
+            {
+                "timestamp": "2026-08-05 10:00:00",
+                "level": "INFO",
+                "thread": "main",
+                "trace_id": "trace_xyz",
+                "logger": "corepkg",
+                "message": "user logged in",
+            }
+        ]
+        collector.parse_events_from_logs(logs)
+
+        assert captured == [], f"INFO 日志不应触发任何事件, got {captured}"
+
+    @staticmethod
+    def test_exception_in_handler_keyword_but_not_dead_keyword(tmp_path: Path) -> None:
+        """包含 'exception' 但不含 'dead/已死亡' -> 只触发 HandlerFailed, 不触发 PeerDied."""
+        from unittest.mock import MagicMock
+
+        log = tmp_path / "app.log"
+        collector = _make_collector(log)
+
+        captured: list[tuple[str, dict, str]] = []
+        with __import__("contextlib").suppress(Exception):
+            from monitoring.state import StateManager
+
+            StateManager.add_event = MagicMock(  # type: ignore[method-assign]
+                side_effect=lambda t, d, level="info": captured.append((t, d, level))
+            )
+
+        logs = [
+            {
+                "timestamp": "2026-08-05 10:00:00",
+                "level": "ERROR",
+                "thread": "main",
+                "trace_id": "trace_xyz",
+                "logger": "corepkg",
+                "message": "handler exception: ValueError",
+            }
+        ]
+        collector.parse_events_from_logs(logs)
+
+        event_types = {c[0] for c in captured}
+        assert "HandlerFailed" in event_types
+        assert "PeerDied" not in event_types
+        assert "PeerHealthChanged" not in event_types
+
+
 # pytest.ini python_classes = Test* 要求顶层 Test 前缀
 TestReadRecentLogs = _TestReadRecentLogs
 TestTailLogs = _TestTailLogs
 TestCollectOnceAsync = _TestCollectOnceAsync
+TestExtractPeerName = _TestExtractPeerName
+TestParseEventsFromLogs = _TestParseEventsFromLogs
 
 
 __all__ = [
     "TestCollectOnceAsync",
+    "TestExtractPeerName",
+    "TestParseEventsFromLogs",
     "TestReadRecentLogs",
     "TestTailLogs",
 ]

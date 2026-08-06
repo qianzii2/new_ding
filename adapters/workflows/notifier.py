@@ -64,7 +64,7 @@ class SagaNotifier:
         bot: BotInstance,
         *,
         channel: str = "default",
-        notify_on: tuple[str, ...] | None = None,
+        notify_on: tuple[SagaStatus, ...] | None = None,
         notify_text: str = "🔔 Saga {saga_id} [{workflow_name}] {status}",
     ) -> None:
         """Initialize SagaNotifier.
@@ -73,13 +73,18 @@ class SagaNotifier:
             bus: EventBus 实例.
             bot: BotInstance 用于发送消息.
             channel: 通知渠道 (对应 bot.conversation_windows 的 key).
-            notify_on: 要通知的状态列表, None 表示全部.
-            notify_text: 通知模板, 支持 {saga_id}, {workflow_name}, {status}.
+            notify_on: 要通知的状态列表, None 表示全部. 接受 ``SagaStatus`` enum
+                (StrEnum); 兼容传字符串写法但内部归一为 enum.
+            notify_text: 通知模板, 支持 {saga_id}, {workflow_name}, {status}, {emoji}.
         """
         self._bus = bus
         self._bot = bot
         self._channel = channel
-        self._notify_on = notify_on
+        # 把传入的 ``notify_on`` 归一为 ``SagaStatus`` tuple. 接受 str 写法
+        # (如 ``"failed"``) 是为了兼容遗留脚本 -- 实际类型安全路径是传 enum.
+        self._notify_on: tuple[SagaStatus, ...] | None = (
+            tuple(SagaStatus(s) for s in notify_on) if notify_on else None
+        )
         self._notify_text = notify_text
         self._sub: Subscription | None = None
 
@@ -137,25 +142,28 @@ class SagaNotifier:
         Returns:
             str: 格式化后的消息.
         """
-        # 状态 emoji
+        # 状态 emoji 映射.
+        # 注意 ``SagaStatus`` 是 StrEnum (value == name 小写字符串), 故
+        # ``event.status.value == event.status`` -- ``status_emoji`` 字典
+        # 直接以 enum 本身为 key 更类型安全; 这里保留 ``.value`` 是为了
+        # 与序列化/日志中的字面量约定保持一致, 实际比较走 enum.__eq__.
         status_emoji = {
-            SagaStatus.DONE.value: "✅",
-            SagaStatus.FAILED.value: "❌",
-            SagaStatus.COMPENSATED.value: "↩️",
-            SagaStatus.COMPENSATE_FAILED.value: "⚠️",
+            SagaStatus.DONE: "✅",
+            SagaStatus.FAILED: "❌",
+            SagaStatus.COMPENSATED: "↩️",
+            SagaStatus.COMPENSATE_FAILED: "⚠️",
         }
         emoji = status_emoji.get(event.status, "📋")
 
-        # 格式化模板
+        # ``{emoji}`` 已经在 format_map 里被替换, 不需要额外 .replace.
+        # 之前 line 163 的 ``message.replace("{emoji}", emoji)`` 是历史死代码 --
+        # ``format_map`` 已覆盖全部占位符, 再次 replace 永远 noop.
         message = self._notify_text.format_map({
             "saga_id": event.saga_id,
             "workflow_name": event.workflow_name,
             "status": event.status,
             "emoji": emoji,
         })
-
-        # 替换 emoji 占位符
-        message = message.replace("{emoji}", emoji)
 
         # 添加 trace_id (如果有)
         if event.trace_id:
@@ -217,8 +225,8 @@ class SagaAlertPolicy:
         """
         # failed_only 策略
         if self.failed_only and event.status not in (
-            SagaStatus.FAILED.value,
-            SagaStatus.COMPENSATE_FAILED.value,
+            SagaStatus.FAILED,
+            SagaStatus.COMPENSATE_FAILED,
         ):
             return False
 

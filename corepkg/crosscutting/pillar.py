@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
+from corepkg.crosscutting.router import IntentClassifier
 from corepkg.runtime.event import EventBus
 from corepkg.runtime.matching import HandlerGroup
 from corepkg.runtime.peer import PeerRegistry
@@ -202,7 +203,7 @@ class Container:
 
     bus: EventBus = field(default_factory=EventBus)
     peers: PeerRegistry = field(default_factory=PeerRegistry)
-    handlers: Any = field(init=False)
+    handlers: HandlerGroup = field(init=False)
     deps: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -215,7 +216,7 @@ class Container:
     audit: AuditPillar | None = None
     topic: TopicRouterPillar | None = None
     workflow: WorkflowPillar | None = None
-    classifier: Any = None  # PR-16: IntentClassifier Protocol 实例; 默认 None 不走 router hook
+    classifier: IntentClassifier | None = None  # PR-16: 默认 None 不走 router hook
 
     # 安装时可接受的 pillar 名字白名单 (注意: ``handlers`` / ``bus`` / ``peers`` / ``deps``
     # 都是 dataclass 字段但**不是** pillar; 白名单显式收紧可避免历史 bug --

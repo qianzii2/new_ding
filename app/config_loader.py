@@ -22,17 +22,26 @@ from app import App
 from app.cue_loader import CueValidator
 from app.errors import ConfigLoadError
 from app.schemas import (
-    AppConfig,
+    AppYamlConfig,
     BotPeerSpec,
+    CompositeRuleSpec,
     DependencySpec,
     DingtalkSourceSpec,
     ErpClientSourceSpec,
     ErpPeerSpec,
     ErpServerSourceSpec,
+    KeywordRuleSpec,
+    MsgKindRuleSpec,
     PeerSpec,
+    PrologRuleSpec,
+    RegexRuleSpec,
     RootConfig,
+    RuleSpec,
+    SourceRuleSpec,
     SourceSpec,
+    TargetSpec,
     TickSourceSpec,
+    TypeRuleSpec,
 )
 from corepkg.contracts.envelope import MsgKind, SourceKind, Target
 from corepkg.contracts.prolog_adapter import get_prolog_engine
@@ -83,71 +92,87 @@ def _erp_instance(**kw: Any) -> Any:
     return ErpInstance(**kw)
 
 
-def _rule_from_spec(spec: dict[str, Any]) -> Rule | PrologRule:
-    """将 dict 转换为 Rule.
+def _rule_from_spec(spec: RuleSpec) -> Rule | PrologRule:
+    """将 :class:`RuleSpec` 反序列化为运行时 Rule 对象.
+
+    历史: 之前签名是 ``dict[str, Any]``, 由 YAML 直接拿到 raw dict 再
+    判断 ``spec["pattern"]`` -- 任何字段拼写错误都静默传播. 改为接收
+    Pydantic 校验过的 ``RuleSpec`` 实例 (具体子类 KeywordRuleSpec /
+    RegexRuleSpec / ...) 之后, ``spec.pattern`` / ``spec.keywords`` 全部
+    类型安全, 拼写错误在 model_validate 阶段就抛 ValidationError.
 
     Args:
-        spec: rule 规范字典.
+        spec: 已经 Pydantic 校验过的 RuleSpec 实例.
 
     Returns:
         对应的 Rule 实例.
 
     Raises:
-        ValueError: 如果 rule kind 未知.
+        ValueError: 如果 rule kind 未知 (defense-in-depth, 已由 Pydantic 拦截).
     """
-    kind = spec.get("kind")
-    match kind:
-        case "keyword":
-            kws = spec.get("keywords", [])
-            rule = KeywordRule(*kws, case_sensitive=spec.get("case_sensitive", False))
-        case "regex":
-            rule = RegexRule(spec["pattern"])
-        case "msg_kind":
-            kinds = [MsgKind(x) for x in spec["kinds"]]
-            rule = MsgKindRule(*kinds)
-        case "source":
-            rule = SourceRule(
-                kind=SourceKind(spec["source_kind"]) if "source_kind" in spec else None,
-                names=spec.get("source_names"),
-            )
-        case "type":
-            rule = TypeRule(spec["pattern"])
-        case "all":
-            rules_list: list[Rule] = [_rule_from_spec(s) for s in spec["rules"]]
-            rule: Rule = AllRule(*rules_list)
-        case "any":
-            rules_list = [_rule_from_spec(s) for s in spec["rules"]]
-            rule = AnyRule(*rules_list)
-        case "prolog":
-            # Prolog 知识规则 (可选依赖)
-            from corepkg.contracts.prolog_rule import (
-                PrologRule,
-            )
+    if isinstance(spec, KeywordRuleSpec):
+        return KeywordRule(*spec.keywords, case_sensitive=spec.case_sensitive)
+    if isinstance(spec, RegexRuleSpec):
+        # RegexRule 用 ``flags`` 而不是 ``case_sensitive: bool`` 接收大小写选项.
+        # case_sensitive=True 等价 ``re.compile(pattern)``; False 等价 ``re.IGNORECASE``.
+        flags = 0 if spec.case_sensitive else re.IGNORECASE
+        return RegexRule(spec.pattern, flags=flags)
+    if isinstance(spec, MsgKindRuleSpec):
+        return MsgKindRule(*[MsgKind(x) for x in spec.kinds])
+    if isinstance(spec, SourceRuleSpec):
+        return SourceRule(
+            kind=SourceKind(spec.source_kind) if spec.source_kind else None,
+            names=spec.source_names,
+        )
+    if isinstance(spec, TypeRuleSpec):
+        return TypeRule(spec.pattern)
+    if isinstance(spec, CompositeRuleSpec):
+        rules_list: list[Rule] = [_rule_from_spec(s) for s in spec.rules]
+        composite: Rule = AllRule(*rules_list) if spec.kind == "all" else AnyRule(*rules_list)
+        return composite
+    if isinstance(spec, PrologRuleSpec):
+        # Prolog 知识规则 (可选依赖)
+        from corepkg.contracts.prolog_rule import (
+            PrologRule,
+        )
 
-            engine = get_prolog_engine()
-            prolog_file = spec.get("file", "business.pl")
-            query = spec.get("query", "matches(X)")
-            rule_id = spec.get("id")
-            if rule_id is None:
-                rule_id = query
-            rule = PrologRule(engine, rule_id=rule_id, query=query)
-            # 预加载知识库
-            engine.load(prolog_file)
-        case _:
-            msg = f"未知 rule kind: {kind!r}"
-            raise ValueError(msg)
-    return rule
+        engine = get_prolog_engine()
+        prolog_file = spec.file or "business.pl"
+        query = spec.query or "matches(X)"
+        rule_id = query
+        rule = PrologRule(engine, rule_id=rule_id, query=query)
+        # 预加载知识库
+        engine.load(prolog_file)
+        return rule
+    msg = f"未知 rule kind: {spec.kind!r}"
+    raise ValueError(msg)
 
 
-def _target_from_spec(spec: dict[str, Any]) -> Target:
-    """把 dict 反序列化为 Target.
+def _target_from_spec(spec: TargetSpec | dict[str, Any]) -> Target:
+    """把 Pydantic 校验过的 :class:`TargetSpec` 转为运行时 ``Target``.
+
+    历史: 之前签名是 ``dict[str, Any]``, 调用方 ``spec["kind"]`` 拼错时直接 KeyError.
+    升级为 ``TargetSpec | dict`` 后:
+    - 生产代码用 Pydantic 校验过的 ``TargetSpec`` (字段路径在 model_validate 阶段就报);
+    - 测试代码仍然能传 ``dict`` 走兼容路径, 不强制每条测试都包一层 ``model_validate``.
 
     Args:
-        spec: target 规范字典.
+        spec: target 规范; Pydantic TargetSpec 或 raw dict.
 
     Returns:
         对应的 Target 实例.
+
+    Raises:
+        KeyError: dict 缺少必需字段 ``kind`` / ``name``.
     """
+    if isinstance(spec, TargetSpec):
+        return Target(
+            kind=spec.kind,
+            name=spec.name,
+            window=spec.window,
+            message_type=spec.message_type or "erp.reply",
+        )
+    # dict 兼容路径, 用于测试与历史 caller.
     return Target(
         kind=spec["kind"],
         name=spec["name"],
@@ -240,7 +265,7 @@ def _source_from_schema(spec: SourceSpec) -> Any:
     raise TypeError(msg)
 
 
-def _install_yaml_pillars(app: App, cfg: AppConfig) -> None:
+def _install_yaml_pillars(app: App, cfg: AppYamlConfig) -> None:
     """将 YAML 的 pillars 配置映射到 app container.
 
     与 topic_router 的语义对称: **只有 "App 尚未装对应 pillar" 时才装**.
@@ -401,7 +426,7 @@ def _run_cue_validation(raw: dict[str, Any], path: str) -> None:
             raise ConfigLoadError(path, ValueError(f"CUE 验证失败: {errors}"))
 
 
-def _load_and_validate_config(raw: dict[str, Any], path: str) -> AppConfig:
+def _load_and_validate_config(raw: dict[str, Any], path: str) -> AppYamlConfig:
     """加载并验证配置.
 
     Args:
@@ -409,7 +434,7 @@ def _load_and_validate_config(raw: dict[str, Any], path: str) -> AppConfig:
         path: 配置文件路径.
 
     Returns:
-        验证后的 AppConfig.
+        验证后的 AppYamlConfig.
 
     Raises:
         ConfigLoadError: 配置验证失败时抛出.
@@ -420,8 +445,8 @@ def _load_and_validate_config(raw: dict[str, Any], path: str) -> AppConfig:
         raise ConfigLoadError(path, e) from e
 
 
-def _build_app_from_config(cfg: AppConfig, path: str) -> App:
-    """从 AppConfig 构建 App 实例.
+def _build_app_from_config(cfg: AppYamlConfig, path: str) -> App:
+    """从 AppYamlConfig 构建 App 实例.
 
     Args:
         cfg: 验证后的配置.
@@ -506,7 +531,7 @@ def _register_dep(app: App, dep_spec: DependencySpec) -> None:
     raise ValueError(msg)
 
 
-def _install_health_monitor(app: App, cfg: AppConfig) -> None:
+def _install_health_monitor(app: App, cfg: AppYamlConfig) -> None:
     """根据 YAML 配置安装健康监控 (走公开 API, 不再戳私有属性).
 
     替代之前的 ``app._health_monitor = ...; # ruff:ignore[private-member-access]`` 风格;

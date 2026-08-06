@@ -35,12 +35,18 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 
+from corepkg.orchestration.saga import SagaStatus
+
 if TYPE_CHECKING:
     from adapters.workflows.base import SagaStoreHook
 
-# Saga 状态常量
-_RUNNING_STATUS = "running"
-_FAILED_STATUSES = frozenset({"failed", "compensated", "compensate_failed"})
+# 状态常量(派生自 :class:`SagaStatus`, 避免与 orchestrator 出现字面量分叉).
+_RUNNING_STATUS = SagaStatus.RUNNING.value
+_FAILED_STATUSES = frozenset((
+    SagaStatus.FAILED.value,
+    SagaStatus.COMPENSATED.value,
+    SagaStatus.COMPENSATE_FAILED.value,
+))
 
 
 class _DuckDbSagaStore:

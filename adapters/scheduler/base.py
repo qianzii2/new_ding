@@ -272,7 +272,18 @@ class SchedulerSource(Source):
 
     @override
     async def start(self, dispatch: DispatchFn) -> None:
-        """启动调度源."""
+        """启动调度源.
+
+        若已有运行中的 task (重复 start), 先 cancel 旧 task 避免 leak.
+        历史包袱: 早期实现直接 ``asyncio.create_task`` 创建新 task, 旧 task
+        永远在后台跑 -- 现在先 cancel.
+        """
+        if self._task is not None and not self._task.done():
+            # 取消旧 task; 不要 await (避免 stop() 调用时阻塞 start()).
+            # 注意: 旧 task 的 cancel() 触发 _loop() 内的 ``except CancelledError: break``,
+            # 自然退出. 这里不等它完成, 让新 start 立即生效.
+            self._task.cancel()
+
         self._dispatch = dispatch
         self._state = self.State.RUNNING
         self._task = asyncio.create_task(self._loop())

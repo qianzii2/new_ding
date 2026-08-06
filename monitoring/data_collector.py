@@ -92,31 +92,24 @@ class DataCollector:
             )
 
     def update_state_from_health(self, health: HealthResponse) -> None:
-        """将健康数据更新到状态管理器."""
+        """将健康数据更新到状态管理器.
+
+        移除之前 ``peer_data.host if hasattr(peer_data, "host") else peer_name``
+        这种 ``hasattr`` 兜底 -- ``health_data`` 字典的 value 类型固定为
+        :class:`PeerHealthSnapshot`, 该判断是历史包袱, 现在 ``snapshot``
+        构造统一在 :func:`StateManager.peer_snapshot_from` 里完成.
+        """
         StateManager.update_app_lifecycle(health.lifecycle)
 
         for peer_name, peer_data in health.peers.items():
-            peer_info = {
-                "status": peer_data.get("status", "UNKNOWN"),
-                "phi": peer_data.get("phi", 0.0),
-                "host": peer_name,
-                "port": 0,
-            }
-            StateManager.update_health(peer_name, peer_info)
+            snapshot = StateManager.peer_snapshot_from(peer_name, peer_data)
+            StateManager.update_health(peer_name, snapshot)
+            StateManager.append_health_history(peer_name, snapshot.phi)
 
+        # 已消失的 peer 标记 UNKNOWN (但保留 host/port/历史曲线)
         for peer_name in list(StateManager.get("health_data", {}).keys()):
             if peer_name not in health.peers:
-                peer_data = StateManager.get("health_data", {}).get(peer_name)
-                if peer_data:
-                    StateManager.update_health(
-                        peer_name,
-                        {
-                            "status": "UNKNOWN",
-                            "phi": 0.0,
-                            "host": peer_data.host if hasattr(peer_data, "host") else peer_name,
-                            "port": peer_data.port if hasattr(peer_data, "port") else 0,
-                        },
-                    )
+                StateManager.mark_peer_unknown(peer_name)
 
     async def read_recent_logs(self, lines: int | None = None) -> list[dict[str, Any]]:
         """异步读取日志文件末尾 N 行 (反向 seek,不加载整个文件).
@@ -293,17 +286,18 @@ class DataCollector:
         for log in logs:
             message = log.get("message", "")
 
-            if log.get("level") == "ERROR":
-                if "handler" in message.lower() or "exception" in message.lower():
-                    StateManager.add_event(
-                        "HandlerFailed",
-                        {
-                            "message": message,
-                            "trace_id": log.get("trace_id", ""),
-                            "logger": log.get("logger", ""),
-                        },
-                        level="error",
-                    )
+            if log.get("level") == "ERROR" and (
+                "handler" in message.lower() or "exception" in message.lower()
+            ):
+                StateManager.add_event(
+                    "HandlerFailed",
+                    {
+                        "message": message,
+                        "trace_id": log.get("trace_id", ""),
+                        "logger": log.get("logger", ""),
+                    },
+                    level="error",
+                )
 
             if "健康监控" in message or "peer" in message.lower():
                 if "已死亡" in message or "dead" in message.lower():

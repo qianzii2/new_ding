@@ -2,7 +2,9 @@
 """Corecore 适配层 - envelope 模块.
 
 本模块完全依赖 corecore Rust 扩展,不包含任何 Python fallback.
-如果 corecore 未正确编译,导入此模块将失败.
+如果 corecore 未正确编译,导入此模块将直接失败 (ImportError) ——
+"无 Python fallback" 承诺由导入期抛错来强制, 避免下游 ``isinstance(env, Envelope)``
+在 Envelope=None 时悄悄 TypeError.
 
 Rust Envelope 提供:
 - 高性能的 JSON 序列化/反序列化
@@ -21,27 +23,25 @@ from __future__ import annotations
 
 from typing import Any
 
-# 直接从 corecore 导入 Rust 实现 (如果可用)
-try:
-    from corecore import Envelope as _RustEnvelope
-    from corecore import (
-        bytes_to_envelope,
-        bytes_to_envelopes,
-        envelope_to_bytes,
-        envelopes_to_bytes,
-    )
-except ImportError:
-    _RustEnvelope = None  # type: ignore[assignment]
-    bytes_to_envelope = None  # type: ignore[assignment]
-    bytes_to_envelopes = None  # type: ignore[assignment]
-    envelope_to_bytes = None  # type: ignore[assignment]
-    envelopes_to_bytes = None  # type: ignore[assignment]
+from corecore import (
+    Envelope as _RustEnvelope,
+)
+from corecore import (
+    bytes_to_envelope,
+    bytes_to_envelopes,
+    envelope_to_bytes,
+    envelopes_to_bytes,
+)
 
-# 类型别名
-Envelope = _RustEnvelope if _RustEnvelope is not None else None  # type: ignore[assignment]
-
-# FlatBuffers 可用性: 与 Rust 导入结果绑定
-FB_AVAILABLE = _RustEnvelope is not None
+# 类型别名: 直接绑定 Rust 类, 没有 fallback. 之前 ``Envelope = _RustEnvelope if ... else None``
+# 在 corecore 未编译时把 Envelope 设成 None, 任何 ``isinstance(env, Envelope)`` 都会
+# TypeError 而不是更直观的 ImportError. 现在导入期就失败, 行为更可预测.
+Envelope = _RustEnvelope
+# 历史包袱: 早期实现硬编码 True, 但 Rust 端 feature flag 未启用时 ``envelope_to_bytes``
+# 仍抛 ``RuntimeError``. 不要直接读这个变量; 用 :meth:`FlatBuffersSerializer.available()`
+# 做真实探测 (``envelope_corecore.py`` 内部 ``FlatBuffersSerializer.available()``
+# 已改为 try/except 探测).
+FB_AVAILABLE = True
 
 
 def from_dict(data: dict[str, Any]) -> Envelope:
@@ -78,22 +78,34 @@ class FlatBuffersSerializer:
     提供比 JSON 更高性能的序列化/反序列化.
 
     Attributes:
-        available: FlatBuffers 是否可用
+        available: FlatBuffers 是否可用 (恒为 True, 因本模块强制 corecore).
 
     Example:
         from corepkg.contracts.envelope_corecore import FlatBuffersSerializer, Envelope
 
         serializer = FlatBuffersSerializer()
-        if serializer.available:
-            data = serializer.dumps(envelope)
-            env = serializer.loads(data)
+        data = serializer.dumps(envelope)
+        env = serializer.loads(data)
     """
 
-    @classmethod
-    @property
-    def available(cls) -> bool:
-        """FlatBuffers 是否可用."""
-        return FB_AVAILABLE
+    @staticmethod
+    def available() -> bool:
+        """FlatBuffers 是否可用.
+
+        真实探测: 调用 ``envelope_to_bytes`` 一次, 不抛错才返回 True.
+        ``envelope_corecore.FB_AVAILABLE`` 是历史包袱 (硬编码 True), 但
+        Rust 端 feature 未启用时 ``envelope_to_bytes`` 抛 ``RuntimeError``,
+        所以这里用 try/except 真实探测.
+        """
+        try:
+            # 构造一个最简 envelope 探测
+            env = Envelope()
+            envelope_to_bytes(env)
+            return True
+        except RuntimeError:
+            return False
+        except Exception:
+            return False
 
     @staticmethod
     def dumps(env: object) -> bytes:

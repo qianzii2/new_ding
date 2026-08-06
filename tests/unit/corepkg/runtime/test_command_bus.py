@@ -14,7 +14,6 @@ from corepkg.contracts.commands import (
     Command,
     CommandBus,
     CommandRaised,
-    SwapOnCall,
 )
 from corepkg.contracts.envelope import Envelope
 from corepkg.contracts.intent import Intent, audit_log, raise_command, send_text
@@ -25,19 +24,18 @@ from tests.unit.corepkg.asserts import expect_equal, expect_in, expect_is, expec
 
 class _TestCommandBase:
     @staticmethod
-    def test_command_is_dataclass() -> None:
+    def test_command_base_defaults() -> None:
+        # 验证 Command 基类的 trace_id 字段存在且默认空
         c = CancelOrder(order_id="O1", reason="user")
         expect_equal(c.kind, "cancel_order", 'c.kind == "cancel_order"')
         expect_equal(c.order_id, "O1", 'c.order_id == "O1"')
         expect_equal(c.reason, "user", 'c.reason == "user"')
         expect_equal(c.trace_id, "", 'c.trace_id == ""')
 
-    @staticmethod
-    def test_swap_on_call_fields() -> None:
-        c = SwapOnCall(from_user="alice", to_user="bob", window="2026-07-18")
-        expect_equal(c.kind, "swap_on_call", 'c.kind == "swap_on_call"')
-        expect_equal(c.from_user, "alice", 'c.from_user == "alice"')
-        expect_equal(c.to_user, "bob", 'c.to_user == "bob"')
+        # 第二个独立实例验证两个 CancelOrder 之间彼此隔离, 不共享字段
+        c2 = CancelOrder(order_id="O2", reason="auto")
+        expect_equal(c2.order_id, "O2", 'c2.order_id == "O2"')
+        expect_equal(c.order_id, "O1", 'c.order_id 仍 == "O1"')
 
 
 class _TestCommandBusBasics:
@@ -57,7 +55,14 @@ class _TestCommandBusBasics:
 
         bus.subscribe(CancelOrder, h)
         expect_true(bus.subscribed(CancelOrder), "bus.subscribed(CancelOrder)")
-        expect_true(not bus.subscribed(SwapOnCall), "not bus.subscribed(SwapOnCall)")
+        # CancelOrder 是 sample; 尚未注册的任意 Command 子类都不应被订阅
+        class _OtherCommand(Command, frozen=True, kw_only=True):
+            kind: str = "other"
+
+        expect_true(
+            not bus.subscribed(_OtherCommand),
+            "not bus.subscribed(_OtherCommand)",
+        )
         expect_equal(bus.handler_count(), 1, "bus.handler_count() == 1")
 
     @pytest.mark.asyncio

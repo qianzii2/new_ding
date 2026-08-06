@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import TypeAdapter, ValidationError
 
 from app.config_loader import (
     _expand_env,
@@ -17,6 +18,7 @@ from app.config_loader import (
     load_app_from_yaml,
     load_yaml_text,
 )
+from app.schemas import RuleSpec
 from corepkg.contracts.rule import (
     AllRule,
     AnyRule,
@@ -27,6 +29,9 @@ from corepkg.contracts.rule import (
     TypeRule,
 )
 from tests.unit.app.asserts import expect_equal, expect_true
+
+# RuleSpec 是 discriminated union, 必须经过 TypeAdapter 才能从 dict 走判别路径.
+_RULE_SPEC_ADAPTER: TypeAdapter[RuleSpec] = TypeAdapter(RuleSpec)
 
 # ---------------------------------------------------------------------------
 # _target_from_spec 测试
@@ -72,79 +77,98 @@ class _TestTargetFromSpec:
 class _TestRuleFromSpec:
     @staticmethod
     def test_keyword_rule() -> None:
-        spec = {"kind": "keyword", "keywords": ["hello", "hi"]}
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "keyword", "keywords": ["hello", "hi"]},
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, KeywordRule), "应该是 KeywordRule")
 
     @staticmethod
     def test_keyword_rule_case_sensitive() -> None:
-        spec = {
-            "kind": "keyword",
-            "keywords": ["Hello"],
-            "case_sensitive": True,
-        }
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {
+                "kind": "keyword",
+                "keywords": ["Hello"],
+                "case_sensitive": True,
+            },
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, KeywordRule), "应该是 KeywordRule")
 
     @staticmethod
     def test_regex_rule() -> None:
-        spec = {"kind": "regex", "pattern": r"order-\d{6,}"}
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "regex", "pattern": r"order-\d{6,}"},
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, RegexRule), "应该是 RegexRule")
 
     @staticmethod
     def test_msg_kind_rule() -> None:
-        spec = {"kind": "msg_kind", "kinds": ["text", "image"]}
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "msg_kind", "kinds": ["text", "image"]},
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, MsgKindRule), "应该是 MsgKindRule")
 
     @staticmethod
     def test_source_rule_kind_only() -> None:
-        spec = {"kind": "source", "source_kind": "dingtalk"}
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "source", "source_kind": "dingtalk"},
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, SourceRule), "应该是 SourceRule")
 
     @staticmethod
     def test_source_rule_with_names() -> None:
-        spec = {"kind": "source", "source_kind": "dingtalk", "source_names": ["bot1", "bot2"]}
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "source", "source_kind": "dingtalk", "source_names": ["bot1", "bot2"]},
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, SourceRule), "应该是 SourceRule")
 
     @staticmethod
     def test_type_rule() -> None:
-        spec = {"kind": "type", "pattern": "dingtalk.*"}
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "type", "pattern": "dingtalk.*"},
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, TypeRule), "应该是 TypeRule")
 
     @staticmethod
     def test_all_rule() -> None:
-        spec = {
-            "kind": "all",
-            "rules": [
-                {"kind": "keyword", "keywords": ["hello"]},
-                {"kind": "msg_kind", "kinds": ["text"]},
-            ],
-        }
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {
+                "kind": "all",
+                "rules": [
+                    {"kind": "keyword", "keywords": ["hello"]},
+                    {"kind": "msg_kind", "kinds": ["text"]},
+                ],
+            },
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, AllRule), "应该是 AllRule")
 
     @staticmethod
     def test_any_rule() -> None:
-        spec = {
-            "kind": "any",
-            "rules": [
-                {"kind": "keyword", "keywords": ["hello"]},
-                {"kind": "keyword", "keywords": ["hi"]},
-            ],
-        }
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {
+                "kind": "any",
+                "rules": [
+                    {"kind": "keyword", "keywords": ["hello"]},
+                    {"kind": "keyword", "keywords": ["hi"]},
+                ],
+            },
+        )
         rule = _rule_from_spec(spec)
         expect_true(isinstance(rule, AnyRule), "应该是 AnyRule")
 
     @staticmethod
     def test_unknown_rule_kind_raises() -> None:
-        spec = {"kind": "unknown_kind"}
-        with pytest.raises(ValueError, match="未知"):
-            _rule_from_spec(spec)
+        # 未知 kind 会在 Pydantic 验证阶段就抛 ValidationError,
+        # 不再像旧实现那样 "用 dict 静默通过 + 抛 ValueError".
+        with pytest.raises(ValidationError):
+            _RULE_SPEC_ADAPTER.validate_python({"kind": "unknown_kind"})
 
 
 # ---------------------------------------------------------------------------

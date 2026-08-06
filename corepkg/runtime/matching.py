@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import msgspec
 
-from corepkg.contracts.intent import Intent
+from corepkg.contracts.intent import Intent, stamp_intent
 
 from .events import HandlerFailed
 from .handler import (
@@ -542,7 +542,14 @@ class _HandlerGroup:
         spec: HandlerSpec,
         sender: Sender,
     ) -> list[Intent]:
-        """从 handler 返回值收集 intents."""
+        """从 handler 返回值收集 intents.
+
+        此方法只做"返回值归一化" (None/Intent/list[Intent] → list[Intent]),
+        不再做异常隔离 — 调用方 ``_handle_regular`` 已经把 handler 异常翻译成
+        ``HandlerFailed`` 事件并提前 return [] 了. 早期实现把 sender 拼接
+        包在 try/except 里, 一旦 list() 真抛异常 (实际不会发生), 会**丢掉
+        sender_intents**; 这是隐藏的数据丢失路径, 现在去掉.
+        """
         result_intents: list[Intent] = []
         if isinstance(result, list):
             result_intents.extend(
@@ -550,19 +557,7 @@ class _HandlerGroup:
             )
         elif isinstance(result, Intent):
             result_intents.append(self._stamp(result, env, spec))
-        sender_intents = sender.intents()
-        try:
-            return result_intents + list(sender_intents)
-        except Exception as exc:
-            logger.exception("handler 异常 | name=%s | type=%s", spec.name, env.type)
-            self._emit_internal_event(
-                HandlerFailed(
-                    handler_name=spec.name,
-                    error=f"{type(exc).__name__}: {exc}",
-                    trace_id=env.trace_id,
-                ),
-            )
-        return result_intents
+        return result_intents + list(sender.intents())
 
     @staticmethod
     def _stamp(intent: Intent, env: Envelope, spec: HandlerSpec | None = None) -> Intent:
@@ -573,6 +568,9 @@ class _HandlerGroup:
         对齐 (都是"独立空值判断"), 修复了早期实现里"env_id 空就把 trace_id 也
         一起盖"的隐藏 bug.
 
+        实际逻辑下沉到 :func:`corepkg.contracts.intent.stamp_intent`,
+        这里仅做 envelope -> 参数翻译, 避免两处并行实现漂移.
+
         Args:
             intent: handler / workflow 返回的 Intent.
             env: 触发的 envelope.
@@ -581,16 +579,13 @@ class _HandlerGroup:
         Returns:
             Intent: 已注入元信息的新 Intent (若原本已存在则保留原值).
         """
-        updates: dict[str, Any] = {}
-        if not intent.env_id:
-            updates["env_id"] = env.id
-        if env.trace_id and not intent.trace_id:
-            updates["trace_id"] = env.trace_id
-        if intent.target is None and spec is not None and spec.send_to:
-            updates["target"] = spec.send_to[0]
-        if updates:
-            return msgspec.structs.replace(intent, **updates)
-        return intent
+        fallback = spec.send_to[0] if spec is not None and spec.send_to else None
+        return stamp_intent(
+            intent,
+            env_id=env.id,
+            trace_id=env.trace_id,
+            fallback_target=fallback,
+        )
 
     @staticmethod
     async def _invoke(

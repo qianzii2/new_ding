@@ -42,8 +42,10 @@ from corepkg.runtime.logging import get_logger
 from corepkg.runtime.resilience import (
     CircuitBreaker,
     CircuitBreakerConfig,
+    CircuitBreakerRegistry,
     CircuitOpenError,
     RetryConfig,
+    with_retry,
 )
 
 if TYPE_CHECKING:
@@ -57,73 +59,6 @@ logger = get_logger(__name__)
 
 
 # ============================================================
-# 熔断器管理器
-# ============================================================
-
-
-class _CircuitBreakerRegistry:
-    """按 peer name 管理独立的熔断器.
-
-    每个 peer 一个熔断器,避免某个 peer 故障影响其他 peer.
-    默认配置:连续 5 次失败后熔断,30 秒后半开探测.
-    """
-
-    def __init__(self, config: CircuitBreakerConfig | None = None) -> None:
-        self._config = config or CircuitBreakerConfig()
-        self._breakers: dict[str, CircuitBreaker] = {}
-        self._lock = asyncio.Lock()
-
-    async def get_or_create(self, name: str) -> CircuitBreaker:
-        """获取或创建指定 name 的熔断器.
-
-        Args:
-            name: peer 名称.
-
-        Returns:
-            CircuitBreaker: 对应 peer 的 CircuitBreaker(并发安全).
-        """
-        if name not in self._breakers:
-            async with self._lock:
-                # 双重检查:已有其他协程在锁内创建.
-                if name not in self._breakers:
-                    self._breakers[name] = CircuitBreaker(
-                        config=self._config,
-                        name=name,
-                    )
-        return self._breakers[name]
-
-    async def get_stats(self) -> dict[str, dict[str, Any]]:
-        """获取所有熔断器状态.
-
-        Returns:
-            dict[str, dict[str, Any]]: 每个 peer 名称 -> 熔断器状态.
-        """
-        result: dict[str, dict[str, Any]] = {}
-        for name, cb in self._breakers.items():
-            state = await cb.get_state()
-            result[name] = {"state": state}
-        return result
-
-    async def reset(self, name: str | None = None) -> None:
-        """重置熔断器状态."""
-        if name is None:
-            for cb in self._breakers.values():
-                await cb.reset()
-        elif name in self._breakers:
-            await self._breakers[name].reset()
-
-
-# 全局默认重试配置
-DEFAULT_RETRY_CONFIG = RetryConfig(
-    max_attempts=3,
-    base_delay=1.0,
-    max_delay=30.0,
-    backoff_factor=2.0,
-    jitter=0.3,
-)
-
-
-# ============================================================
 # 异常定义
 # ============================================================
 
@@ -134,6 +69,16 @@ class NotSupportedForErpError(TypeError):
 
 class IntentExecutionError(RuntimeError):
     """单条 Intent 执行失败;异常用于驱动重试与熔断.."""
+
+
+# 全局默认重试配置
+DEFAULT_RETRY_CONFIG = RetryConfig(
+    max_attempts=3,
+    base_delay=1.0,
+    max_delay=30.0,
+    backoff_factor=2.0,
+    jitter=0.3,
+)
 
 
 @dataclass(frozen=True)
@@ -454,7 +399,7 @@ async def _do_send_file(peer: Any, intent: SendFileIntent, target: Target | None
     return await maybe_await(peer.send_file(intent.path, **kwargs))
 
 
-async def _run_with_retry(
+async def _send_one_with_resilience(
     intent: AnyIntent,
     *,
     target_name: str,
@@ -462,36 +407,46 @@ async def _run_with_retry(
     breaker: CircuitBreaker,
     cfg: RetryConfig,
 ) -> DeliveryResult:
-    """带重试地执行单条 Intent,并隔离最终失败.
+    """带熔断+重试地执行单条 Intent; 隔离最终失败.
 
-    注意: 熔断器状态由 Rust orchestrator 统一追踪 (见 orch.check_breaker/record_success/failure).
-    Python 侧传入的 breaker 是 noop 占位, 不做实际状态追踪. 这样设计是为了:
-    1. 保持与 with_retry() 签名的兼容性 (未来可能切回 Python 侧追踪)
-    2. 避免移除 breaker 参数导致的 API 破坏
+    熔断/重试由 :func:`corepkg.runtime.resilience.with_retry` 统一提供.
+    之前实现的空壳 ``_run_with_retry`` 签名叫 "with retry" 但内部只调用一次
+    就吞异常, ``cfg`` 形同虚设 -- 这是历史包袱, 现在真正接上 ``with_retry``.
 
     Args:
         intent: 待执行的 Intent.
-        target_name: 目标名称.
+        target_name: 目标名称 (用于日志和 breaker 名空间).
         peer: 对端实例.
-        breaker: 熔断器 (Rust orchestrator 统一追踪, 此处为 noop 占位).
+        breaker: 对应 target 的熔断器 (与 retry 联动).
         cfg: 重试配置.
 
     Returns:
         DeliveryResult: 执行结果.
     """
     try:
-        return await _handle_intent(peer, intent, target_name)
+
+        async def _do_send() -> DeliveryResult:
+            return await _handle_intent(peer, intent, target_name)
+
+        return await with_retry(_do_send, config=cfg, circuit_breaker=breaker)
     except CircuitOpenError:
-        # 此分支理论上不应触发, 因为 orchestrator 已拒绝熔断打开的 target
         logger.warning(
-            "Python 侧 CircuitBreaker 打开, 拒绝发送 | target=%s | breaker=%s",
+            "CircuitBreaker 打开, 拒绝发送 | target=%s | breaker=%s",
             target_name,
             breaker.name,
         )
         return DeliveryResult(intent=intent, success=False, error="circuit_open")
+    except IntentExecutionError as exc:
+        logger.warning(
+            "Intent 重试耗尽仍失败 | target=%s | kind=%s | error=%s",
+            target_name,
+            intent.kind,
+            exc,
+        )
+        return DeliveryResult(intent=intent, success=False, error=str(exc))
     except Exception as exc:
         logger.exception(
-            "Intent 最终执行失败 | target=%s | kind=%s",
+            "Intent 异常且非 retryable | target=%s | kind=%s",
             target_name,
             intent.kind,
         )
@@ -551,7 +506,7 @@ async def _fanout_group(
 
         async def _collect(intent: AnyIntent) -> None:
             results.append(
-                await _run_with_retry(
+                await _send_one_with_resilience(
                     intent,
                     target_name=target_name,
                     peer=peer,
@@ -566,7 +521,7 @@ async def _fanout_group(
         return results
     return await asyncio.gather(
         *(
-            _run_with_retry(
+            _send_one_with_resilience(
                 intent,  # type: ignore[arg-type]
                 target_name=target_name,
                 peer=peer,
@@ -709,14 +664,25 @@ async def apply_intents(
                 )
             continue
 
-        # CB state is tracked by Rust orchestrator
-        noop_breaker = CircuitBreaker(config=breakers._config, name=target_name)
+        # 关键修复: 必须用 registry 维护 per-peer 的 CB, 而不能每次 fanout 都新建.
+        # 之前直接 ``CircuitBreaker(config=breakers._config, name=target_name)`` 在循环里
+        # 每次都构造新实例, 重试过程中 record_success/record_failure 都丢失 (状态仅
+        # 在本次 fanout 内部共享, 跨 dispatch 完全不保留). 真正的状态管理交给
+        # Rust orchestrator (``orch.check_breaker`` / ``orch.record_*``), 这里 Python
+        # 端用 registry 缓存的 CB 仅供 ``with_retry`` 的 circuit_breaker 参数消费 —
+        # 它至少保证重试次数内的失败计数是累加的, 避免 "前 N 次失败但仍继续尝试"
+        # 这种熔断器本应阻止的行为.
+        #
+        # 后续: 进一步删除了 sender._CircuitBreakerRegistry (Python dict 实现), 统一
+        # 用 corepkg.runtime.resilience.CircuitBreakerRegistry (Rust 包装) —
+        # "按 name 共享状态" 的语义全项目只有一处.
+        breaker = breakers.get_or_create(target_name)
 
         results = await _fanout_group(
             [intents[idx] for idx in idx_list],
             target_name=target_name,
             peer=peer,
-            breaker=noop_breaker,
+            breaker=breaker,
             cfg=cfg,
             use_anyio=use_anyio,
         )
@@ -734,7 +700,6 @@ async def apply_intents(
     return merged
 
 
-CircuitBreakerRegistry = _CircuitBreakerRegistry
 Sender = _Sender
 
 

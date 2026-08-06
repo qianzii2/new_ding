@@ -39,11 +39,18 @@ logger = get_logger(__name__)
 
 @dataclass(frozen=True, kw_only=True)
 class SagaCompleted:
-    """Saga 执行完成时发布 (无论成功还是补偿后完成)."""
+    """Saga 执行完成时发布 (无论成功还是补偿后完成).
+
+    字段类型从 ``str`` 收紧为 :class:`SagaStatus` (StrEnum). SagaStatus 是
+    StrEnum, 与 str 字节级兼容 (== 仍然是真值), 但消费者直接拿到 enum
+    实例, 避免散落 ``== "done"`` 拼写错误. 早期版本字段注释是 ``str``
+    ("SagaStatus.value"), 调用方需要 ``.value`` 还原字符串 — 这是历史包袱,
+    现在 Saga / SagaNotifier 一律传 enum.
+    """
 
     saga_id: str
     workflow_name: str
-    status: str  # SagaStatus.value
+    status: SagaStatus
     trace_id: str = ""
 
 
@@ -125,7 +132,7 @@ class Saga:
             SagaCompleted(
                 saga_id=self.saga_id,
                 workflow_name=self.workflow.name,
-                status=self.status.value,
+                status=self.status,
                 trace_id=self._get_trace_id(env),
             ),
         )
@@ -202,7 +209,7 @@ class Saga:
             SagaCompleted(
                 saga_id=self.saga_id,
                 workflow_name=self.workflow.name,
-                status=self.status.value,
+                status=self.status,
                 trace_id=self._get_trace_id(env),
             ),
         )

@@ -74,6 +74,27 @@ class CircuitBreaker:
         self._cb = _RustCircuitBreaker(name=name, **kwargs)
         self._name = name
 
+    @classmethod
+    def _from_rust(cls, rust_cb: Any, *, name: str) -> CircuitBreaker:
+        """从已有的 Rust 熔断器包装, **不** 创建新的 Rust 实例.
+
+        仅供 :class:`CircuitBreakerRegistry` 使用. 早期实现每次 ``get_or_create``
+        都用 Rust cb 的字段构造新 ``CircuitBreaker`` (``_RustCircuitBreaker(name=..., **kwargs)``),
+        那一步实际新建了一个独立的 Rust CB — 真正的 registry 状态被孤立.
+        这里直接把 Rust 对象挂到 wrapper 上, 保证状态一致.
+
+        Args:
+            rust_cb: 已有的 Rust 熔断器实例.
+            name: 熔断器名称 (保留供日志).
+
+        Returns:
+            CircuitBreaker: 包装了 rust_cb 的 Python 实例.
+        """
+        inst = cls.__new__(cls)
+        inst._cb = rust_cb
+        inst._name = name
+        return inst
+
     @property
     def name(self) -> str:
         """获取熔断器名称.
@@ -118,9 +139,20 @@ class CircuitBreakerRegistry:
 
     Attributes:
         _reg: Rust 注册表实现.
+        _cache: Python 侧 name -> CircuitBreaker 缓存, 用于按 name 查找 CB.
+            同步 Rust registry 的内容 (每次 get_or_create 同步填充);
+            唯一作用是让 reset(name) / __contains__ / names() 这类按 name 查
+            的方法无需新增 Rust 接口. 真正的熔断状态仍在 Rust 端,
+            这里只是 Python 引用表.
+
+    Note:
+        Rust 端 ``PyCircuitBreakerRegistry`` 没有暴露 ``get(name)`` 方法;
+        早期实现只调 Rust ``get_or_create`` 后就把 CB 丢给调用方, 不持有引用,
+        导致 reset / contains / 遍历只能改 Rust 或自己缓存. 这里选最简单
+        的方案: 在 wrapper 内同步一份 name -> CircuitBreaker 缓存.
     """
 
-    __slots__ = ("_reg",)
+    __slots__ = ("_cache", "_reg")
 
     def __init__(
         self,
@@ -139,6 +171,7 @@ class CircuitBreakerRegistry:
             success_threshold=success_threshold,
             recovery_timeout_secs=recovery_timeout_secs,
         )
+        self._cache: dict[str, CircuitBreaker] = {}
 
     def get_or_create(self, name: str) -> CircuitBreaker:
         """按名称获取或创建熔断器.
@@ -148,14 +181,58 @@ class CircuitBreakerRegistry:
 
         Returns:
             CircuitBreaker: 熔断器实例.
+
+        历史教训:
+            早期实现先 ``self._reg.get_or_create(name)`` 拿到 Rust 端的 CB,
+            再用其字段 ``failure_threshold / success_threshold / recovery_timeout_secs``
+            作为 kwargs 构造**新的** CircuitBreaker. 这样 Rust registry 里那个
+            CB 实例永远没有 Python wrapper 操作它的状态, record_success /
+            record_failure 都作用在新建的孤儿 CB 上, 真正的 registry 状态被孤立.
+            现在直接复用 Rust registry 返回的 CB, 保留 ``name`` 引用方便日志.
         """
+        # 缓存命中直接返回; Rust 端的同名 CB 也是同一个实例, 无副作用.
+        cached = self._cache.get(name)
+        if cached is not None:
+            return cached
         cb = self._reg.get_or_create(name)
-        return CircuitBreaker(
-            name=name,
-            failure_threshold=cb.failure_threshold,
-            success_threshold=cb.success_threshold,
-            recovery_timeout_secs=cb.recovery_timeout_secs,
-        )
+        # 注意: 不重新构造 CircuitBreaker, 复用 Rust 返回的实例.
+        # CircuitBreaker.__init__ 会创建**新的** Rust CB, 那就绕过了 registry 的
+        # 状态共享; 这里直接复用 cb.
+        wrapper = CircuitBreaker._from_rust(cb, name=name)
+        self._cache[name] = wrapper
+        return wrapper
+
+    async def reset(self, name: str | None = None) -> None:
+        """重置单个或全部熔断器.
+
+        ``name=None`` 时清空整个注册表;``name`` 指定时仅重置该 CB.
+        未注册的 name 视为 noop.
+
+        Args:
+            name: 目标熔断器名称,None 表示全部.
+        """
+        if name is None:
+            self._reg.clear()
+            self._cache.clear()
+            return
+        wrapper = self._cache.get(name)
+        if wrapper is None:
+            return
+        await wrapper.reset()
+
+    def names(self) -> list[str]:
+        """返回当前注册的全部熔断器名称."""
+        return list(self._cache.keys())
+
+    def __len__(self) -> int:
+        """注册表中 CB 实例数量."""
+        return len(self._cache)
+
+    def __contains__(self, name: object) -> bool:
+        """支持 ``name in registry`` 语法."""
+        if not isinstance(name, str):
+            return False
+        return name in self._cache
 
 
 # 类型别名
@@ -232,6 +309,9 @@ async def with_retry[T](
 ) -> T:
     """带重试和熔断的调用包装器.
 
+    所有退出路径要么 ``return`` 要么 ``raise``: 循环结束时不可达, 仅
+    保留 ``RuntimeError`` 作为兜底供 mypy/pyright 识别 ``NoReturn``.
+
     Args:
         coro: 协程函数.
         config: 重试配置.
@@ -243,10 +323,9 @@ async def with_retry[T](
     Raises:
         CircuitOpenError: 熔断器打开时.
         Exception: 所有重试都失败时.
-        RuntimeError: 实现意外分支时的兜底；正常情况下不应触发.
+        RuntimeError: 不可达, 满足类型推导 (NoReturn 兜底).
     """
     cfg = config or RetryConfig()
-    result: T | None = None
 
     for attempt in range(cfg.max_attempts):
         if circuit_breaker and not await circuit_breaker.can_proceed():
@@ -272,7 +351,9 @@ async def with_retry[T](
                 await circuit_breaker.record_success()
             return result
 
-    # 兜底返回满足隐式返回检查；逻辑上所有路径都已 raise 或 return。
+    # 不可达: 循环每个 attempt 都 raise 或 return. RuntimeError 仅为满足
+    # ``from typing import NoReturn`` 的 NoReturn 推导; 类型推导要求函数路径
+    # 必须有返回类型或 NoReturn, 这里实质等价于 NoReturn.
     msg = "with_retry fell through unexpectedly"
     raise RuntimeError(msg)
 

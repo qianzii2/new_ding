@@ -23,11 +23,8 @@ from corepkg.runtime.logging import get_logger
 from corepkg.runtime.trace import current_trace_id
 
 logger = get_logger(__name__)
-
 # E402: SDK 边界——dingtalk_token 导入放在 logger 之后，确保 token 初始化失败时能记录日志
 from .dingtalk_token import DingtalkToken  # ruff: ignore[module-import-not-at-top-of-file]
-
-__message_channel__: bool = True
 
 # 钉钉消息内容长度上限
 _MAX_CONTENT_LENGTH: int = 2048

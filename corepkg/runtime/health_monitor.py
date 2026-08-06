@@ -46,7 +46,7 @@ from corepkg.runtime.logging import get_logger
 #   - 如果需要但 aiohttp 不可用,会在运行时抛出 ImportError
 _AIOHTTP_AVAILABLE: bool = False
 try:
-    import aiohttp  # noqa: F401
+    import aiohttp
 except ImportError:
     pass
 else:
@@ -61,9 +61,7 @@ if TYPE_CHECKING:
     LifecycleGetter = Callable[[], Any] | None
 
 # Phi Accrual 算法的几个关键常数.
-MIN_HISTORY_FULL: int = 10  # 进入完整均值/方差估计所需的最小样本数
 MIN_HISTORY_PARTIAL: int = 2  # 至少 2 个样本才能计算 mean
-PHI_LOG10_INV: float = 0.4342944819032518  # 1 / ln(10), 把 log_e 转换为 log_10
 
 # 健康监控网络/运行时常量.
 PEER_CHECK_STAGGER: float = 0.5  # peer 之间错开间隔 (秒)
@@ -177,6 +175,19 @@ class _PhiAccrualMonitor:
     def calculate_phi(self, node_id: str) -> float:
         """计算节点当前的 φ 怀疑值.
 
+        实现采用指数分布假设 (Hayashibara et al. 2004, Cassandra/Akka 实践):
+            P(T > elapsed) = exp(-elapsed / mean)
+            φ = -log10(P) = elapsed / (mean * ln(10))
+
+        在这种实现下, 阈值 8.0 对应 ``elapsed / mean ≈ 18.4``, 即
+        "距离上次心跳过去了 18.4 倍平均间隔" 时判定死亡 -- 与模块顶部的
+        注释承诺一致.
+
+        历史教训: 之前实现同时算了 ``(elapsed - mean) / std`` (正态分布
+        标准差倍数) 和 ``elapsed / mean`` (指数分布期望倍数), 取 max 后
+        乘 ``1/ln(10)``. 两个分布假设不同、量纲不同, 公式无物理意义.
+        这里改成单一分布假设, 与注释保持一致.
+
         Args:
             node_id: 节点 ID.
 
@@ -189,36 +200,19 @@ class _PhiAccrualMonitor:
         elapsed = time.time() - self._last_heartbeat[node_id]
         history = self._histories.get(node_id)
 
-        # 历史数据不足, 用简化计算
+        # 估计指数分布参数 mean. 历史样本不足时退化为默认 5s (与
+        # HealthMonitorConfig.check_interval 默认对齐, 保持观测期
+        # 内的 φ 值不至于在头几个心跳就飙到不可用).
         if history is None or len(history) < MIN_HISTORY_PARTIAL:
-            # 假设正常间隔为 5 秒
             mean = 5.0
-            std = 2.0
-        elif len(history) < MIN_HISTORY_FULL:
-            # 样本少, 用保守估计
-            mean = sum(history) / len(history)
-            std = max(mean * 0.3, 0.5)
         else:
             mean = sum(history) / len(history)
-            variance = sum((x - mean) ** 2 for x in history) / len(history)
-            std = math.sqrt(variance) if variance > 0 else mean * 0.3
 
-        # 避免除零
-        if std <= 0:
-            std = mean * 0.3 if mean > 0 else 1.0
+        if mean <= 0 or elapsed <= 0:
+            return 0.0
 
-        # Phi 计算(简化版,基于指数分布)
-        # P(t > elapsed | interval ~ Exp(1/mean)) = exp(-elapsed / mean)
-        # phi = -log10(P(t > elapsed)),当 phi = elapsed / mean ~= 1 时
-        # phi = 8 对应 elapsed / mean ~= 8 * ln(10) ~= 18.4
-        if mean > 0:
-            raw_phi = (elapsed - mean) / std if std > 0 else elapsed / mean
-            exponential_phi = elapsed / mean if mean > 0 else elapsed / 5.0
-            # 综合两者
-            phi = max(raw_phi, exponential_phi) * PHI_LOG10_INV  # 0.434 ≈ ln(10) 的倒数
-            # 确保 φ 不会太小 (心跳刚超时就判定死亡)
-            return max(0.0, phi)
-        return elapsed / 5.0 * PHI_LOG10_INV
+        # φ = -log10(exp(-elapsed/mean)) = elapsed / (mean * ln(10))
+        return elapsed / (mean * math.log(10.0))
 
     def is_dead(self, node_id: str) -> bool:
         """判定节点是否死亡.

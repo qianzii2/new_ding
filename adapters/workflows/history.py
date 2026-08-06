@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from corepkg.orchestration.saga import SagaStatus
 from corepkg.runtime.logging import get_logger
 
 if TYPE_CHECKING:
@@ -58,17 +59,21 @@ class SagaRecord:
     @property
     def is_running(self) -> bool:
         """是否运行中."""
-        return self.status == "running"
+        return self.status == SagaStatus.RUNNING.value
 
     @property
     def is_done(self) -> bool:
         """是否正常完成."""
-        return self.status == "done"
+        return self.status == SagaStatus.DONE.value
 
     @property
     def is_failed(self) -> bool:
         """是否失败或已补偿."""
-        return self.status in ("failed", "compensated", "compensate_failed")
+        return self.status in (
+            SagaStatus.FAILED.value,
+            SagaStatus.COMPENSATED.value,
+            SagaStatus.COMPENSATE_FAILED.value,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -165,13 +170,9 @@ class SagaHistory:
         all_records: list[SagaRecord] = []
         seen_ids: set[str] = set()
         # 当 status_filter 已知时, 只遍历对应的 status bucket, 避免全量扫描.
-        statuses = (status_filter,) if status_filter else (
-            "running",
-            "done",
-            "failed",
-            "compensated",
-            "compensate_failed",
-        )
+        # status 列表从 :class:`SagaStatus` 派生 (历史是裸字面量), 避免与
+        # orchestrator 出现字面量分叉.
+        statuses = (status_filter,) if status_filter else tuple(s.value for s in SagaStatus)
         for status in statuses:
             ids = await self._store.list_by_status(status)
             for sid in ids:
@@ -191,6 +192,7 @@ class SagaHistory:
         def get_updated_at(r: SagaRecord) -> datetime:
             v = r.updated_at
             return v if isinstance(v, datetime) else datetime.fromtimestamp(float(v), tz=UTC)
+
         all_records.sort(key=get_updated_at, reverse=True)
         return all_records[:limit]
 
@@ -201,9 +203,7 @@ class SagaHistory:
             [saga_id],
         )
 
-    def _py_list_by_workflow(
-        self, workflow_name: str, limit: int
-    ) -> list[dict[str, Any]]:
+    def _py_list_by_workflow(self, workflow_name: str, limit: int) -> list[dict[str, Any]]:
         """Python fallback: list by workflow."""
         return self._py_query(
             "SELECT * FROM sagas WHERE workflow_name = ? ORDER BY updated_at DESC LIMIT ?",
@@ -234,9 +234,7 @@ class SagaHistory:
             params,
         )
 
-    def _py_query(
-        self, sql: str, params: list[Any]
-    ) -> list[dict[str, Any]]:
+    def _py_query(self, sql: str, params: list[Any]) -> list[dict[str, Any]]:
         """Execute a query against the store's DuckDB path."""
         import duckdb
 
@@ -315,16 +313,12 @@ class SagaHistory:
         """按时间范围查询 Saga 记录 (Python fallback)."""
         start_ts = start.timestamp()
         end_ts = end.timestamp()
-        rows = self._py_list_by_time_range(
-            start_ts, end_ts, workflow_name, status_filter, 10000
-        )
+        rows = self._py_list_by_time_range(start_ts, end_ts, workflow_name, status_filter, 10000)
         return [self._to_record(r) for r in rows]
 
     async def list_running(self) -> list[SagaRecord]:
         """列出所有运行中的 Saga (Python fallback)."""
-        rows = self._py_list_by_time_range(
-            0.0, f64_max(), None, "running", 1000
-        )
+        rows = self._py_list_by_time_range(0.0, f64_max(), None, SagaStatus.RUNNING.value, 1000)
         return [self._to_record(r) for r in rows]
 
     async def list_failed(
@@ -335,11 +329,13 @@ class SagaHistory:
     ) -> list[SagaRecord]:
         """列出失败的 Saga (Python fallback)."""
         records: list[SagaRecord] = []
-        for status in ("failed", "compensated", "compensate_failed"):
+        for status in (
+            SagaStatus.FAILED.value,
+            SagaStatus.COMPENSATED.value,
+            SagaStatus.COMPENSATE_FAILED.value,
+        ):
             start_ts = since.timestamp() if since else 0.0
-            rows = self._py_list_by_time_range(
-                start_ts, f64_max(), workflow_name, status, 1000
-            )
+            rows = self._py_list_by_time_range(start_ts, f64_max(), workflow_name, status, 1000)
             for row in rows:
                 rec = self._to_record(row)
                 if since and rec.updated_at < since:

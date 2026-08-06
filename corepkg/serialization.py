@@ -89,12 +89,18 @@ class EnvelopeSerializer:
 
     @classmethod
     def _ensure_availability(cls) -> None:
-        """检查 FlatBuffers 可用性,仅执行一次."""
+        """检查 FlatBuffers 可用性,仅执行一次.
+
+        历史包袱: 早期实现只看 ``FB_AVAILABLE`` (硬编码 True), 但 Rust 端
+        feature 未启用时 ``envelope_to_bytes`` 仍抛 ``RuntimeError``.
+        这里改为真实探测: 调 ``FlatBuffersSerializer.available()`` (后者内部
+        真实 try/except ``envelope_to_bytes``).
+        """
         if cls._fb_available:
             return
 
         if cls._fb_module is None:
-            if FB_AVAILABLE:
+            if FlatBuffersSerializer.available():
                 cls._fb_available = True
                 cls._fb_module = FlatBuffersSerializer
                 logger.debug("FlatBuffers 序列化已启用")

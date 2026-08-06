@@ -4,10 +4,10 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from app.schemas import (
-    AppConfig,
+    AppYamlConfig,
     BotPeerSpec,
     DependencySpec,
     DingtalkSourceSpec,
@@ -26,6 +26,9 @@ from app.schemas import (
     TopicRouterPillarConfig,
 )
 from tests.unit.app.asserts import expect_equal
+
+# RuleSpec 是 discriminated union, 用 TypeAdapter 反序列化 dict 才能走判别路径.
+_RULE_SPEC_ADAPTER: TypeAdapter[RuleSpec] = TypeAdapter(RuleSpec)
 
 # ---------------------------------------------------------------------------
 # Peer Specs 测试
@@ -285,9 +288,8 @@ class _TestPeerHealthSpec:
 class _TestRuleSpec:
     @staticmethod
     def test_keyword_rule() -> None:
-        spec = RuleSpec(
-            kind="keyword",
-            keywords=["hello", "hi"],
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "keyword", "keywords": ["hello", "hi"]},
         )
         expect_equal(spec.kind, "keyword")
         expect_equal(spec.keywords, ["hello", "hi"])
@@ -295,34 +297,40 @@ class _TestRuleSpec:
     @staticmethod
     def test_keyword_rule_requires_keywords() -> None:
         with pytest.raises(ValidationError):
-            RuleSpec(kind="keyword")
+            _RULE_SPEC_ADAPTER.validate_python({"kind": "keyword"})
 
     @staticmethod
     def test_regex_rule() -> None:
-        spec = RuleSpec(kind="regex", pattern=r"order-\d+")
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "regex", "pattern": r"order-\d+"},
+        )
         expect_equal(spec.pattern, r"order-\d+")
 
     @staticmethod
     def test_regex_rule_requires_pattern() -> None:
         with pytest.raises(ValidationError):
-            RuleSpec(kind="regex")
+            _RULE_SPEC_ADAPTER.validate_python({"kind": "regex"})
 
     @staticmethod
     def test_msg_kind_rule() -> None:
-        spec = RuleSpec(kind="msg_kind", kinds=["text", "image"])
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "msg_kind", "kinds": ["text", "image"]},
+        )
         expect_equal(spec.kinds, ["text", "image"])
 
     @staticmethod
     def test_msg_kind_rule_requires_kinds() -> None:
         with pytest.raises(ValidationError):
-            RuleSpec(kind="msg_kind")
+            _RULE_SPEC_ADAPTER.validate_python({"kind": "msg_kind"})
 
     @staticmethod
     def test_source_rule() -> None:
-        spec = RuleSpec(
-            kind="source",
-            source_kind="dingtalk",
-            source_names=["bot1", "bot2"],
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {
+                "kind": "source",
+                "source_kind": "dingtalk",
+                "source_names": ["bot1", "bot2"],
+            },
         )
         expect_equal(spec.source_kind, "dingtalk")
         expect_equal(spec.source_names, ["bot1", "bot2"])
@@ -330,36 +338,38 @@ class _TestRuleSpec:
     @staticmethod
     def test_all_rule_requires_rules() -> None:
         with pytest.raises(ValidationError):
-            RuleSpec(kind="all")
+            _RULE_SPEC_ADAPTER.validate_python({"kind": "all"})
 
     @staticmethod
     def test_all_rule_with_sub_rules() -> None:
-        spec = RuleSpec(
-            kind="all",
-            rules=[
-                RuleSpec(kind="keyword", keywords=["hello"]),
-                RuleSpec(kind="msg_kind", kinds=["text"]),
-            ],
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {
+                "kind": "all",
+                "rules": [
+                    {"kind": "keyword", "keywords": ["hello"]},
+                    {"kind": "msg_kind", "kinds": ["text"]},
+                ],
+            },
         )
         expect_equal(len(spec.rules), 2)
 
     @staticmethod
     def test_any_rule() -> None:
-        spec = RuleSpec(
-            kind="any",
-            rules=[
-                RuleSpec(kind="keyword", keywords=["hello"]),
-                RuleSpec(kind="keyword", keywords=["hi"]),
-            ],
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {
+                "kind": "any",
+                "rules": [
+                    {"kind": "keyword", "keywords": ["hello"]},
+                    {"kind": "keyword", "keywords": ["hi"]},
+                ],
+            },
         )
         expect_equal(len(spec.rules), 2)
 
     @staticmethod
     def test_prolog_rule() -> None:
-        spec = RuleSpec(
-            kind="prolog",
-            file="business.pl",
-            query="matches(X)",
+        spec = _RULE_SPEC_ADAPTER.validate_python(
+            {"kind": "prolog", "file": "business.pl", "query": "matches(X)"},
         )
         expect_equal(spec.file, "business.pl")
         expect_equal(spec.query, "matches(X)")
@@ -370,10 +380,10 @@ class _TestRuleSpec:
 # ---------------------------------------------------------------------------
 
 
-class _TestAppConfig:
+class _TestAppYamlConfig:
     @staticmethod
     def test_default_values() -> None:
-        config = AppConfig()
+        config = AppYamlConfig()
         expect_equal(len(config.peers), 0)
         expect_equal(len(config.sources), 0)
         expect_equal(len(config.handlers), 0)
@@ -382,7 +392,7 @@ class _TestAppConfig:
 
     @staticmethod
     def test_full_config() -> None:
-        config = AppConfig(
+        config = AppYamlConfig(
             peers=[
                 BotPeerSpec(
                     kind="bot",
@@ -415,7 +425,7 @@ class _TestRootConfig:
     @staticmethod
     def test_valid_root_config() -> None:
         config = RootConfig(
-            app=AppConfig(
+            app=AppYamlConfig(
                 peers=[
                     BotPeerSpec(
                         kind="bot",
@@ -433,7 +443,7 @@ class _TestRootConfig:
     def test_extra_fields_forbidden() -> None:
         with pytest.raises(ValidationError):
             RootConfig(
-                app=AppConfig(),
+                app=AppYamlConfig(),
                 unknown_field="should_fail",
             )
 
@@ -447,7 +457,7 @@ class _TestEdgeCases:
     @staticmethod
     def test_empty_config() -> None:
         """空配置应该有效."""
-        config = RootConfig(app=AppConfig())
+        config = RootConfig(app=AppYamlConfig())
         expect_equal(len(config.app.peers), 0)
         expect_equal(len(config.app.sources), 0)
 
@@ -479,6 +489,6 @@ TestSerializationConfig = _TestSerializationConfig
 TestHealthMonitorConfigSpec = _TestHealthMonitorConfigSpec
 TestPeerHealthSpec = _TestPeerHealthSpec
 TestRuleSpec = _TestRuleSpec
-TestAppConfig = _TestAppConfig
+TestAppYamlConfig = _TestAppYamlConfig
 TestRootConfig = _TestRootConfig
 TestEdgeCases = _TestEdgeCases

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from app.schemas import AppConfig
+from app.schemas import AppYamlConfig
 from corepkg.crosscutting.plugin import PluginManifest, install_plugin, load_plugin
 from tests.unit.app.test_plugin_demo import handlers as demo_handlers
 from tests.unit.corepkg.asserts import expect_equal, expect_false, expect_in, expect_true
@@ -168,9 +168,9 @@ class _TestInstallPlugin:
 class _TestYamlPluginField:
     @staticmethod
     def test_app_config_has_plugins_field() -> None:
-        cfg = AppConfig()
+        cfg = AppYamlConfig()
         expect_equal(cfg.plugins, [], "cfg.plugins == []")
-        cfg2 = AppConfig(plugins=["a.json", "b.json"])
+        cfg2 = AppYamlConfig(plugins=["a.json", "b.json"])
         expect_equal(cfg2.plugins, ["a.json", "b.json"], 'cfg2.plugins == ["a.json", "b.json"]')
 
 

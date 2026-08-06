@@ -160,6 +160,48 @@ class _TestDbErrorHierarchy:
         error = QuerySyntaxError("syntax error", sql="SYNTAX ERROR", params=None)
         assert error.sql == "SYNTAX ERROR"
 
+    def test_db_error_no_sql_str_omits_sql_segment(self) -> None:
+        """``sql=None`` 时 ``__str__`` 不应添加 sql 段."""
+
+        error = DbConnectionError("simple failure")
+        assert error.sql is None
+        rendered = str(error)
+        # message 应该有, sql 段不应该出现
+        assert "simple failure" in rendered
+        assert "sql=" not in rendered
+
+    def test_db_error_sql_truncated_to_100_chars(self) -> None:
+        """``sql`` 超过 100 字符时, ``__str__`` 截断到 100 字符."""
+        long_sql = "SELECT " + ("a" * 200)
+        error = DbConnectionError("boom", sql=long_sql)
+
+        rendered = str(error)
+        # 截断到 100 字符 (不含前缀 "sql=")
+        assert "sql=SELECT " + ("a" * 88) in rendered
+        assert len(rendered) < len(long_sql) + 50  # 远小于原始 200 字符
+
+    def test_db_error_sql_with_empty_string_omits_segment(self) -> None:
+        """``sql=""`` 是 falsy, ``__str__`` 同样省略 sql 段."""
+        error = DbConnectionError("m", sql="")
+        assert "sql=" not in str(error)
+
+    def test_query_timeout_error_kwargs_only(self) -> None:
+        """``QueryTimeoutError`` 强制 timeout 必填."""
+        with pytest.raises(TypeError):
+            QueryTimeoutError("boom")  # type: ignore[call-arg]
+
+    def test_constraint_violation_error_default_constraint(self) -> None:
+        """``constraint_name`` 默认 None 时, 属性可读."""
+        error = ConstraintViolationError("v", sql="INSERT")
+        assert error.constraint_name is None
+
+    def test_db_error_is_subclass_of_exception(self) -> None:
+        """DbError + 子类都继承 Exception, 可被 except Exception 捕获."""
+        assert issubclass(DbConnectionError, Exception)
+        assert issubclass(QueryTimeoutError, Exception)
+        assert issubclass(ConstraintViolationError, Exception)
+        assert issubclass(QuerySyntaxError, Exception)
+
 
 class _TestMySqlErrorMapping:
     """MySQL 错误映射测试。"""

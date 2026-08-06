@@ -101,9 +101,7 @@ class IntervalSource(SchedulerSource):
             tasks: 初始任务列表.
         """
         super().__init__(name=name)
-        self._tasks: list[IntervalTask] = [
-            IntervalTask(spec=spec) for spec in (tasks or [])
-        ]
+        self._tasks: list[IntervalTask] = [IntervalTask(spec=spec) for spec in (tasks or [])]
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
 
     def add_task(self, spec: IntervalTriggerSpec) -> None:
@@ -157,9 +155,7 @@ class IntervalSource(SchedulerSource):
         """
         for i, task in enumerate(self._tasks):
             if task.spec.id == task_id:
-                self._running_tasks[task_id] = asyncio.create_task(
-                    self._run_interval_task(task, i)
-                )
+                self._running_tasks[task_id] = asyncio.create_task(self._run_interval_task(task, i))
                 logger.info("任务已恢复 | task_id=%s", task_id)
                 return
 
@@ -199,17 +195,16 @@ class IntervalSource(SchedulerSource):
         3. 其他任务 → 返回间隔剩余时间
         """
         now = datetime.now(tz=UTC)
-        today = now.strftime("%Y-%m-%d")
         min_seconds: float | None = None
 
         for task in self._tasks:
             if task.spec.id in self._running_tasks:
                 continue
 
-            # 检查并重置每日计数
-            task = task.reset_daily(today)
-
-            # 在退避期内 → 跳过不参与最小值计算
+            # 注: 此处只读快照, 不调 ``task.reset_daily(today)`` 写回列表 --
+            # 旧实现每次循环都构造一个临时 IntervalTask 实例然后丢弃, 性能浪费
+            # 且没有语义收益 (真正的重置由 ``_fire_due_tasks`` 完成后写回 ``self._tasks[i]``).
+            # 这里直接读 ``_last_reset_date`` 即可判断 "是否处于退避期".
             if task.is_in_backoff(now):
                 continue
 
@@ -243,7 +238,11 @@ class IntervalSource(SchedulerSource):
 
             # 检查退避期
             if task.is_in_backoff(now):
-                logger.debug("任务在退避期内 | task_id=%s | until=%s", task.spec.id, task._current_backoff_until)
+                logger.debug(
+                    "任务在退避期内 | task_id=%s | until=%s",
+                    task.spec.id,
+                    task._current_backoff_until,
+                )
                 continue
 
             # 检查日历排除
@@ -312,12 +311,10 @@ class IntervalSource(SchedulerSource):
             now = datetime.now(tz=UTC)
             failures = task._consecutive_failures + 1
             backoff_seconds = min(
-                task.spec.interval_seconds * (task.spec.backoff_multiplier ** failures),
+                task.spec.interval_seconds * (task.spec.backoff_multiplier**failures),
                 task.spec.max_backoff_seconds,
             )
-            backoff_until = datetime.fromtimestamp(
-                now.timestamp() + backoff_seconds, tz=UTC
-            )
+            backoff_until = datetime.fromtimestamp(now.timestamp() + backoff_seconds, tz=UTC)
 
             # 更新退避状态
             updated_task = IntervalTask(

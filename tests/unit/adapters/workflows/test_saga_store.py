@@ -315,7 +315,7 @@ class _TestSagaAlertPolicy:
         event = SagaCompleted(
             saga_id="s1",
             workflow_name="wf",
-            status=SagaStatus.FAILED.value,
+            status=SagaStatus.FAILED,
             trace_id=None,
         )
         expect_true(policy.should_notify(event), "should notify on failed")
@@ -327,7 +327,7 @@ class _TestSagaAlertPolicy:
         event = SagaCompleted(
             saga_id="s1",
             workflow_name="wf",
-            status=SagaStatus.DONE.value,
+            status=SagaStatus.DONE,
             trace_id=None,
         )
         expect_false(policy.should_notify(event), "should skip on done")
@@ -343,7 +343,7 @@ class _TestSagaAlertPolicy:
         event = SlowEvent(
             saga_id="s1",
             workflow_name="wf",
-            status=SagaStatus.DONE.value,
+            status=SagaStatus.DONE,
             trace_id=None,
         )
         expect_false(policy.should_notify(event), "should skip when under threshold")
@@ -359,7 +359,7 @@ class _TestSagaAlertPolicy:
         event = SlowEvent(
             saga_id="s1",
             workflow_name="wf",
-            status=SagaStatus.DONE.value,
+            status=SagaStatus.DONE,
             trace_id=None,
         )
         expect_true(policy.should_notify(event), "should notify when over threshold")
@@ -375,7 +375,7 @@ class _TestSagaAlertPolicy:
         event = FastEvent(
             saga_id="s1",
             workflow_name="wf",
-            status=SagaStatus.DONE.value,
+            status=SagaStatus.DONE,
             trace_id=None,
         )
         expect_false(policy.should_notify(event), "should skip when both conditions fail")

@@ -16,6 +16,12 @@ import msgspec
 if TYPE_CHECKING:
     from corepkg.contracts.intent import Intent
 
+# HealthStatus 是 StrEnum, 值 == 名字 (如 "ALIVE"), 与之前字段 ``str``
+# 在 JSON 序列化字节级一致. 改成 enum 后类型检查更严格, 但因为
+# PeerHealthChanged 从未被生产代码 publish, 也无 consumer 做 str 解码,
+# 改类型是安全的 (只有单元测试在构造/解事件时用到, 见 test_events.py).
+from corepkg.runtime.health_monitor import HealthStatus
+
 
 class HandlerFailed(msgspec.Struct, frozen=True, kw_only=True):
     """handler 抛异常时发布的事件.."""
@@ -71,12 +77,21 @@ class PeerHealthChanged(msgspec.Struct, frozen=True, kw_only=True):
     """对端健康状态变更时发布..
 
     用于告警,监控等.
+
+    字段类型从 ``str`` 收紧为 :class:`HealthStatus` (StrEnum).
+    因为 :class:`HealthStatus` 的 ``.value == .name``, msgspec JSON 序列化
+    字节级兼容 (写入/读出仍是 "ALIVE" / "DEAD" 等字面量), 但消费者拿到
+    的是 enum 实例而非裸字符串, 避免散落 ``== "ALIVE"`` 拼写错误.
+
+    注意: 本事件类型从未被生产路径发布 (``health_monitor._check_peer``
+    只更新 ``PeerHealthStatus`` 快照, 不发事件), 保留它仅为支持未来扩展
+    与单测 roundtrip 验证. 等真实发布方落地后, 字段类型仍然是稳定契约.
     """
 
     peer_name: str
     peer_host: str
-    old_status: str  # HealthStatus value (StrEnum, value == name)
-    new_status: str  # HealthStatus value (StrEnum, value == name)
+    old_status: HealthStatus
+    new_status: HealthStatus
     phi: float
 
 
@@ -93,7 +108,15 @@ class PeerDied(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class PeerRestarted(msgspec.Struct, frozen=True, kw_only=True):
-    """对端节点重启成功时发布.."""
+    """对端节点重启成功时发布..
+
+    历史注记: 本事件类型在仓库内**未被任何生产路径发布** ——
+    :class:`corepkg.runtime.health_monitor.HealthMonitor` 当前仅在
+    ``_check_peer`` 内更新 ``PeerHealthStatus`` 快照, 不发此事件.
+    保留在 ``__all__`` 是为未来扩展点 (重启命令执行结果 + 告警), 与
+    :class:`PeerHealthChanged` 的保留理由一致. 调用方拿到此事件应预期
+    "目前没有生产 source 触发", 仅用于测试 roundtrip 与未来 hook.
+    """
 
     peer_name: str
     success: bool

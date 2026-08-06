@@ -17,6 +17,7 @@ from corepkg.runtime.events import (
     PeerHealthChanged,
     PeerRestarted,
 )
+from corepkg.runtime.health_monitor import HealthStatus
 from tests.unit.corepkg.asserts import expect_equal, expect_true
 
 
@@ -45,8 +46,8 @@ def _instance_of(event_cls: type) -> Any:
         return PeerHealthChanged(
             peer_name="a",
             peer_host="b",
-            old_status="healthy",
-            new_status="dead",
+            old_status=HealthStatus.ALIVE,
+            new_status=HealthStatus.DEAD,
             phi=8.0,
         )
     if event_cls is PeerRestarted:
@@ -64,7 +65,7 @@ def _mutator_kwargs(event_cls: type) -> dict[str, Any]:
     if event_cls is PeerDied:
         return {"peer_name": "x"}
     if event_cls is PeerHealthChanged:
-        return {"old_status": "x"}
+        return {"old_status": HealthStatus.UNKNOWN}
     if event_cls is PeerRestarted:
         return {"peer_name": "x"}
     msg = f"unknown event_cls: {event_cls}"
@@ -156,20 +157,20 @@ def test_peer_health_changed_roundtrip() -> None:
     event = PeerHealthChanged(
         peer_name="bot_a",
         peer_host="10.0.0.2",
-        old_status="healthy",
-        new_status="dead",
+        old_status=HealthStatus.ALIVE,
+        new_status=HealthStatus.DEAD,
         phi=8.0,
     )
     raw = msgspec.json.encode(event)
     decoded = msgspec.json.decode(raw, type=PeerHealthChanged)
     expect_equal(
         decoded.old_status,
-        "healthy",
-        "PeerHealthChanged.old_status roundtrip 后不变",
+        HealthStatus.ALIVE,
+        "PeerHealthChanged.old_status roundtrip 后不变 (反序列化为 HealthStatus 枚举)",
     )
     expect_equal(
         decoded.new_status,
-        "dead",
+        HealthStatus.DEAD,
         "PeerHealthChanged.new_status roundtrip 后不变",
     )
 

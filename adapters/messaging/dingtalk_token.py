@@ -24,8 +24,6 @@ from alibabacloud_tea_openapi import (  # ruff: ignore[module-import-not-at-top-
     models as open_api_models,
 )
 
-__message_channel__: bool = False  # Token 不是 MessageChannel
-
 
 class _DingtalkToken:
     """Access Token 管理,带线程安全与指数退避."""

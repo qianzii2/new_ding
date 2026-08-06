@@ -14,7 +14,6 @@ from .commands import (
     CommandBus,
     CommandHandler,
     CommandRaised,
-    SwapOnCall,
 )
 from .envelope import (
     Envelope,
@@ -87,7 +86,6 @@ __all__ = [
     "SourceKind",
     "SourceRef",
     "SourceRule",
-    "SwapOnCall",
     "Target",
     "TopicRegistry",
     "TypeRule",

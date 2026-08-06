@@ -114,14 +114,27 @@ class Storage(Protocol):
 
 
 class Cache(Protocol):
-    """进程级或远端缓存抽象 (与 Storage 独立, Redis 风格)."""
+    """进程级或远端缓存抽象 (与 Storage 独立, Redis 风格).
+
+    ``ttl`` 是可选参数, 不传表示永不失效; 接收方按需实现. 历史上
+    ``TtlCache.set`` 实现了 ``ttl`` 但 ``Cache`` Protocol 没有声明,
+    导致静态检查误报 + 内存实现 ``MemoryCache`` 静默丢弃 ttl --
+    Protocol 与实现已经多次打架. 这里把 ``ttl`` 提升到协议层, 所有
+    实现必须按需支持 (实现可以是 noop, 但接口要对齐).
+    """
 
     async def get(self, key: str) -> Any | None:
         """读取 key 缓存, 没有则返回 None."""
         ...
 
-    async def set(self, key: str, value: Any) -> None:
-        """写入 key/value 到缓存."""
+    async def set(self, key: str, value: Any, *, ttl: float | None = None) -> None:
+        """写入 key/value 到缓存.
+
+        Args:
+            key: 缓存键.
+            value: 缓存值.
+            ttl: 过期秒数, ``None`` 表示永不失效.
+        """
         ...
 
     async def delete(self, key: str) -> None:

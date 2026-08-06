@@ -25,9 +25,17 @@ class MemoryCache(Cache):
         return self._cache.get(key)  # 同步操作；async 签名与 Cache 协议一致
 
     @override
-    async def set(self, key: str, value: Any) -> None:
-        """设置缓存值."""
-        self._cache[key] = value  # 同步操作；async 签名与 Cache 协议一致
+    async def set(self, key: str, value: Any, *, ttl: float | None = None) -> None:
+        """设置缓存值.
+
+        Args:
+            key: 缓存键.
+            value: 缓存值.
+            ttl: 进程内 ``MemoryCache`` 不支持 TTL, 此参数忽略 --
+                业务方需要 TTL 时请用 :class:`adapters.storage.ttl_cache.TtlCache`.
+        """
+        del ttl
+        self._cache[key] = value
 
     @override
     async def delete(self, key: str) -> None:
