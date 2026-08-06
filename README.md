@@ -925,7 +925,6 @@ from corepkg.crosscutting import (
     AuditPillar,
     TopicRouterPillar,
     WorkflowPillar,
-    MatchPillar,
     RegexClassifier,
     IntentClassifier,
     PluginManifest,

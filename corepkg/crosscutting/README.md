@@ -32,7 +32,6 @@ Pillar 是横切关注点的可插拔抽象，每个 Pillar 是一个 Protocol +
 | `TopicRouterPillar` | `resolve` | 语义话题预筛 |
 | `AuditPillar` | `register` | 审计日志订阅 |
 | `WorkflowPillar` | `dispatch_workflow` | Saga 流程入口 |
-| `MatchPillar` | `find` | handler 预筛 |
 
 ### Container
 
@@ -140,7 +139,6 @@ from corepkg.crosscutting import (
     TopicRouterPillar,
     AuditPillar,
     WorkflowPillar,
-    MatchPillar,
     RegexClassifier,
     IntentClassifier,
     ClassifierFn,

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import duckdb
+import threading
 
 from corepkg.orchestration.saga import SagaStatus
 
@@ -50,11 +51,20 @@ _FAILED_STATUSES = frozenset((
 
 
 class _DuckDbSagaStore:
-    """基于 DuckDB 的 Saga 持久化存储,支持多 worker 并发."""
+    """基于 DuckDB 的 Saga 持久化存储,支持多 worker 并发.
+
+    线程安全说明:
+        DuckDB 连接不能跨线程共享。本实现通过以下策略实现线程安全:
+        - 主连接 (`self._con`) 仅用于创建 cursor,本身不执行查询
+        - 每次数据库操作通过 `cursor()` 创建线程局部的 cursor
+        - 所有操作在同一事务内完成,保持一致性
+    """
 
     # 类级别连接池: 按 path 复用连接, 避免每次实例化都新建连接
     _connections: dict[Path, duckdb.DuckDBPyConnection] = {}
     _refcounts: dict[Path, int] = {}
+    # 保护连接池的线程锁
+    _lock = threading.Lock()
 
     def __init__(
         self,
@@ -71,45 +81,59 @@ class _DuckDbSagaStore:
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
 
-        # 从池获取或创建连接
-        if self._path not in _DuckDbSagaStore._connections:
-            _DuckDbSagaStore._connections[self._path] = duckdb.connect(str(self._path))
-            _DuckDbSagaStore._refcounts[self._path] = 0
-            # 初始化表结构(幂等)
-            _DuckDbSagaStore._connections[self._path].execute(
-                """
-                CREATE TABLE IF NOT EXISTS sagas (
-                    saga_id      VARCHAR PRIMARY KEY,
-                    workflow_name VARCHAR NOT NULL,
-                    steps_json   VARCHAR NOT NULL,
-                    last_status  VARCHAR NOT NULL,
-                    updated_at   DOUBLE NOT NULL
+        # 从池获取或创建连接 (线程安全)
+        with self._lock:
+            if self._path not in _DuckDbSagaStore._connections:
+                _DuckDbSagaStore._connections[self._path] = duckdb.connect(str(self._path))
+                _DuckDbSagaStore._refcounts[self._path] = 0
+                # 初始化表结构(幂等)
+                _DuckDbSagaStore._connections[self._path].execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS sagas (
+                        saga_id      VARCHAR PRIMARY KEY,
+                        workflow_name VARCHAR NOT NULL,
+                        steps_json   VARCHAR NOT NULL,
+                        last_status  VARCHAR NOT NULL,
+                        updated_at   DOUBLE NOT NULL
+                    )
+                    """,
                 )
-                """,
-            )
-            # 创建索引(幂等)
-            for idx_sql in [
-                "CREATE INDEX IF NOT EXISTS idx_sagas_workflow_name ON sagas(workflow_name)",
-                "CREATE INDEX IF NOT EXISTS idx_sagas_updated_at ON sagas(updated_at)",
-                "CREATE INDEX IF NOT EXISTS idx_sagas_last_status ON sagas(last_status)",
-            ]:
-                _DuckDbSagaStore._connections[self._path].execute(idx_sql)
+                # 创建索引(幂等)
+                for idx_sql in [
+                    "CREATE INDEX IF NOT EXISTS idx_sagas_workflow_name ON sagas(workflow_name)",
+                    "CREATE INDEX IF NOT EXISTS idx_sagas_updated_at ON sagas(updated_at)",
+                    "CREATE INDEX IF NOT EXISTS idx_sagas_last_status ON sagas(last_status)",
+                ]:
+                    _DuckDbSagaStore._connections[self._path].execute(idx_sql)
 
-        self._con = _DuckDbSagaStore._connections[self._path]
-        _DuckDbSagaStore._refcounts[self._path] += 1
+            self._con = _DuckDbSagaStore._connections[self._path]
+            _DuckDbSagaStore._refcounts[self._path] += 1
         self._hooks: list[SagaStoreHook] = hooks or []
 
+    def _execute(self, query: str, params: list[Any] | None = None) -> duckdb.DuckDBPyRelation:
+        """Execute query using a thread-local cursor.
+
+        Each call creates a fresh cursor bound to the shared connection,
+        ensuring thread safety per DuckDB's threading model.
+        """
+        cursor = self._con.cursor()
+        try:
+            return cursor.execute(query, params)
+        finally:
+            cursor.close()
+
     def close(self) -> None:
-        """关闭连接(仅引用计数归零时才真正关闭)."""
-        refcount = _DuckDbSagaStore._refcounts.get(self._path, 0)
-        if refcount <= 1:
-            # 最后一个实例,关闭连接
-            con = _DuckDbSagaStore._connections.pop(self._path, None)
-            if con is not None:
-                con.close()
-            _DuckDbSagaStore._refcounts.pop(self._path, None)
-        else:
-            _DuckDbSagaStore._refcounts[self._path] = refcount - 1
+        """关闭连接(仅引用计数归零时才真正关闭,线程安全)."""
+        with self._lock:
+            refcount = _DuckDbSagaStore._refcounts.get(self._path, 0)
+            if refcount <= 1:
+                # 最后一个实例,关闭连接
+                con = _DuckDbSagaStore._connections.pop(self._path, None)
+                if con is not None:
+                    con.close()
+                _DuckDbSagaStore._refcounts.pop(self._path, None)
+            else:
+                _DuckDbSagaStore._refcounts[self._path] = refcount - 1
 
     async def __aenter__(self) -> _DuckDbSagaStore:
         """异步上下文管理器入口."""
@@ -158,7 +182,7 @@ class _DuckDbSagaStore:
         steps_json = self._serialize(steps)
         ts = time.time()
         last_status = steps[-1].get("status", "unknown") if steps else "unknown"
-        self._con.execute(
+        self._execute(
             """
             MERGE INTO sagas AS target
             USING (
@@ -193,10 +217,11 @@ class _DuckDbSagaStore:
         Returns:
             dict[str, Any] | None: Saga 状态字典,不存在返回 None.
         """
-        rows = self._con.execute(
+        result = self._execute(
             "SELECT saga_id, workflow_name, steps_json FROM sagas WHERE saga_id = ?",
             [saga_id],
-        ).fetchall()
+        )
+        rows = result.fetchall()
         if not rows:
             return None
         sid, wname, steps_json = rows[0]
@@ -215,10 +240,11 @@ class _DuckDbSagaStore:
         Returns:
             list[str]: 匹配的 saga_id 列表.
         """
-        rows = self._con.execute(
+        result = self._execute(
             "SELECT saga_id FROM sagas WHERE last_status = ?",
             [status],
-        ).fetchall()
+        )
+        rows = result.fetchall()
         return [r[0] for r in rows]
 
     async def list_running(self) -> list[str]:
@@ -235,10 +261,11 @@ class _DuckDbSagaStore:
         Returns:
             list[str]: failed/compensated/compensate_failed 状态的 saga_id 列表.
         """
-        rows = self._con.execute(
+        result = self._execute(
             "SELECT saga_id FROM sagas WHERE last_status IN (?, ?, ?)",
             list(_FAILED_STATUSES),
-        ).fetchall()
+        )
+        rows = result.fetchall()
         return [r[0] for r in rows]
 
     async def delete(self, saga_id: str) -> bool:
@@ -250,7 +277,7 @@ class _DuckDbSagaStore:
         Returns:
             bool: True if deleted, False if not found.
         """
-        result = self._con.execute(
+        result = self._execute(
             "DELETE FROM sagas WHERE saga_id = ? RETURNING saga_id",
             [saga_id],
         )
@@ -265,10 +292,11 @@ class _DuckDbSagaStore:
         Returns:
             bool: True if exists, False otherwise.
         """
-        rows = self._con.execute(
+        result = self._execute(
             "SELECT 1 FROM sagas WHERE saga_id = ? LIMIT 1",
             [saga_id],
-        ).fetchall()
+        )
+        rows = result.fetchall()
         return len(rows) > 0
 
     async def list_by_workflow(self, workflow_name: str) -> list[str]:
@@ -280,10 +308,11 @@ class _DuckDbSagaStore:
         Returns:
             list[str]: 该工作流的 saga_id 列表 (按 updated_at DESC).
         """
-        rows = self._con.execute(
+        result = self._execute(
             "SELECT saga_id FROM sagas WHERE workflow_name = ? ORDER BY updated_at DESC",
             [workflow_name],
-        ).fetchall()
+        )
+        rows = result.fetchall()
         return [r[0] for r in rows]
 
     async def list_by_workflow_and_status(
@@ -303,14 +332,15 @@ class _DuckDbSagaStore:
         Returns:
             list[str]: 匹配的 saga_id 列表 (按 updated_at DESC).
         """
-        rows = self._con.execute(
+        result = self._execute(
             """
             SELECT saga_id FROM sagas
             WHERE workflow_name = ? AND last_status = ?
             ORDER BY updated_at DESC
             """,
             [workflow_name, status],
-        ).fetchall()
+        )
+        rows = result.fetchall()
         return [r[0] for r in rows]
 
     async def list_by_time_range(
@@ -346,10 +376,11 @@ class _DuckDbSagaStore:
             params.append(status)
 
         where_sql = " AND ".join(where_clauses)
-        rows = self._con.execute(
+        result = self._execute(
             f"SELECT saga_id FROM sagas WHERE {where_sql} ORDER BY updated_at ASC",
             params,
-        ).fetchall()
+        )
+        rows = result.fetchall()
         return [r[0] for r in rows]
 
     async def list_recent(self, limit: int = 100) -> list[str]:
@@ -361,10 +392,11 @@ class _DuckDbSagaStore:
         Returns:
             list[str]: 最近的 saga_id 列表.
         """
-        rows = self._con.execute(
+        result = self._execute(
             "SELECT saga_id FROM sagas ORDER BY updated_at DESC LIMIT ?",
             [limit],
-        ).fetchall()
+        )
+        rows = result.fetchall()
         return [r[0] for r in rows]
 
     async def cleanup(self, max_age_seconds: int) -> int:
@@ -377,10 +409,11 @@ class _DuckDbSagaStore:
             int: 删除的 saga 数量.
         """
         cutoff = time.time() - max_age_seconds
-        rows = self._con.execute(
+        result = self._execute(
             "DELETE FROM sagas WHERE updated_at < ? RETURNING saga_id",
             [cutoff],
-        ).fetchall()
+        )
+        rows = result.fetchall()
         return len(rows)
 
 

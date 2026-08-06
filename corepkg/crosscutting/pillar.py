@@ -84,22 +84,6 @@ class AutoInjectable(Protocol):
 # ---------- Pillar Protocols ----------
 
 
-class MatchPillar(Protocol):
-    """根据 envelope 查找候选 handler 列表的钩子.
-
-    .. deprecated::
-        仓库内部已无任何 caller 实现/安装此 Protocol (``Container.match``
-        字段长期为 None). 保留仅为兼容外部读 README/GUIDE 的用户:
-        后续真要扩展 handler 预筛, 推荐改用 ``TopicRouterPillar`` 或自定义
-        ``Container.handlers.add_specs`` 前的筛选函数. 下个主版本 (v9)
-        会移除. 不要在 v8.x 范围里新加调用方.
-    """
-
-    def find(self, env: Envelope) -> list[Any]:
-        """返回与 envelope 匹配的候选 handler 列表."""
-        ...
-
-
 class TracePillar(Protocol):
     """全链路追踪抽象: begin -> record(event) -> end."""
 
@@ -200,7 +184,6 @@ class Container:
         peers: peer 注册表.
         handlers: handler 调度器, 由 __post_init__ 初始化.
         deps: 依赖注入字典 (handler 通过 kw-only 参数访问).
-        match: 可选, handler 匹配前的过滤钩子.
         trace: 可选, 全链路追踪实现.
         guard: 可选, 鉴权/限流实现.
         audit: 可选, 审计订阅器.
@@ -222,7 +205,6 @@ class Container:
         # 把 ``_dispatch_evt`` 重命名/移除时把 App 一起拖崩.
         object.__setattr__(self, "handlers", HandlerGroup(bus=self.bus))
 
-    match: MatchPillar | None = None
     trace: TracePillar | None = None
     guard: GuardPillar | None = None
     audit: AuditPillar | None = None
@@ -236,7 +218,6 @@ class Container:
     # 通过 ``setattr`` 挂上,造成后续 invariant 失效.这里列出所有合法 pillar 名.
     _ALLOWED_PILLARS: ClassVar[frozenset[str]] = frozenset(
         {
-            "match",
             "trace",
             "guard",
             "audit",
@@ -249,7 +230,7 @@ class Container:
     def install(self, **pillars: Any) -> None:
         """注册多个 pillar 到容器并自动注入上下文.
 
-        仅接受白名单内的 pillar 名 (``match / trace / guard / audit / topic /
+        仅接受白名单内的 pillar 名 (``trace / guard / audit / topic /
         workflow / classifier``), 防止 ``container.handlers`` / ``container.bus``
         等核心字段被误覆盖.
 
@@ -350,7 +331,6 @@ __all__ = [
     "AutoInjectable",
     "Container",
     "GuardPillar",
-    "MatchPillar",
     "PillarContext",
     "TopicRouterPillar",
     "TracePillar",

@@ -321,7 +321,6 @@ container.install(
 | `audit`    | `AuditPillar`       | 订阅 IntentRaised/HandlerFailed，落审计日志 |
 | `topic`    | `TopicRouterPillar` | 基于 SemanticTopic 的 handler 预筛       |
 | `workflow` | `WorkflowPillar`    | 工作流调度入口                             |
-| `match`    | `MatchPillar`       | handler 匹配前的过滤钩子                    |
 
 
 

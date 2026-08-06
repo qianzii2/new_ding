@@ -17,7 +17,6 @@ from corepkg.crosscutting.pillar import (
     AutoInjectable,
     Container,
     GuardPillar,
-    MatchPillar,
     PillarContext,
     TopicRouterPillar,
     TracePillar,
@@ -50,7 +49,6 @@ __all__ = [
     # 路由器
     "IntentClassifier",
     # Pillar Protocol + 容器
-    "MatchPillar",
     "OTelTracePillar",
     # 插件
     "PillarContext",

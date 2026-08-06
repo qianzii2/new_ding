@@ -69,6 +69,7 @@ __all__ = [
     "Envelope",
     "FlatBuffersSerializer",
     "from_dict",
+    "flatbuffers_serializer",
 ]
 
 

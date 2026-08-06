@@ -101,7 +101,6 @@ class HealthMonitorConfig:
     health_port: int = 8080  # 本节点暴露的 /health 端口
     phi_threshold: float = 8.0  # φ > 此值判定死亡 (默认 8.0 = 99.9999% 置信)
     initial_history_size: int = 10  # 初始历史数据不足时的容错采样数
-    on_dead: str = ""  # 节点死亡回调命令 (如告警通知)
     check_interval: float = 5.0  # 检查所有对端的总间隔
 
 
@@ -648,13 +647,11 @@ class _HealthMonitor:
         最多重试 3 次, 指数退避 (1s, 2s, 3s).
         全部失败时记录 error 级别日志, 提醒运维排查.
         """
-        last_error: Exception | None = None
         for attempt in range(self._ON_DEAD_RETRIES):
             try:
                 await self._on_dead(peer.name, peer.host)  # type: ignore[call-args]
                 return  # 成功, 退出
             except Exception as exc:
-                last_error = exc
                 if attempt < self._ON_DEAD_RETRIES - 1:
                     delay = self._ON_DEAD_RETRY_BASE_DELAY * (attempt + 1)
                     logger.warning(
