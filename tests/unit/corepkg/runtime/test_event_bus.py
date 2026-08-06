@@ -67,16 +67,17 @@ class _TestEventBusSubscribe:
         expect_equal(bus.subscriber_count(MessageDelivered), 0, "未订阅事件计数为 0")
 
     @staticmethod
-    def test_subscribe_does_not_dedupe() -> None:
-        """EventBus 不去重,显式契约:同一 handler 多次订阅会触发多次."""
+    def test_subscribe_deduplicates() -> None:
+        """EventBus 自动去重: 同一 handler 多次订阅只注册一次, 防止重复触发."""
         bus = EventBus()
         handler = _CountingHandler()
         bus.subscribe(HandlerFailed, handler)
         bus.subscribe(HandlerFailed, handler)
+        # 同一 handler 去重, 计数应为 1
         expect_equal(
             bus.subscriber_count(HandlerFailed),
-            2,
-            "EventBus 故意不去重(多次订阅 → 多次调用)",
+            1,
+            "EventBus 同一 handler 去重(多次订阅 → 只触发一次)",
         )
 
 

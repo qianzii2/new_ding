@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 from tests.unit.corepkg._asserts import (
+    assert_function_body_no_fstring_with_interp,
+    assert_function_body_no_match,
     expect_all_in,
     expect_approx,
     expect_contains,
@@ -29,6 +31,8 @@ from tests.unit.corepkg._asserts import (
 )
 
 __all__ = [
+    "assert_function_body_no_fstring_with_interp",
+    "assert_function_body_no_match",
     "expect_all_in",
     "expect_approx",
     "expect_contains",
@@ -51,4 +55,4 @@ __all__ = [
     "expect_seq_equal",
     "expect_subset",
     "expect_true",
-]
+] 

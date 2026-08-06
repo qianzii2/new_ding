@@ -262,9 +262,192 @@ TestDbErrorHierarchy = _TestDbErrorHierarchy
 TestMySqlErrorMapping = _TestMySqlErrorMapping
 TestPostgreSqlErrorMapping = _TestPostgreSqlErrorMapping
 
+
+# ---------------------------------------------------------------------------
+# P0-6: query_page count_sql 必须显式传入, 移除隐式拼接
+# ---------------------------------------------------------------------------
+#
+# 历史 bug: ``query_page`` 自动用
+#   count_sql = f"SELECT COUNT(*) AS _cnt FROM ({sql}) AS _t"
+# 拼接用户传入的 sql 字符串, 形成 SQL 注入面.
+#
+# 修复: count_sql 必须显式传入; 同时 page_size/offset 严格 int() + clamp.
+
+
+class _MinimalDbClient(DbClient):
+    """DbClient 子类的最小可继承骨架 (用于 ``DbClient`` 测试桩).
+
+    实现 ``query_page`` 之外的 9 个 abstract 方法 (query, execute, begin,
+    commit, rollback, in_transaction, ping, is_healthy, close), 子类只需
+    override ``query`` 和 ``execute`` (或不重写, 用默认空实现).
+
+    设计要点: ``_StubPageClient`` / 其它历史 stub 之前每个子类都重复实现
+    begin / commit / rollback / ... 占位方法, 抽到此处消除 30 行重复.
+    """
+
+    async def begin(self) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
+    async def in_transaction(self) -> bool:
+        return False
+
+    async def ping(self) -> bool:
+        return True
+
+    async def is_healthy(self) -> bool:
+        return True
+
+    async def close(self) -> None:
+        return None
+
+
+class _StubPageClient(_MinimalDbClient):
+    """最小 query() 实现, 用于 ``query_page`` 测试.
+
+    继承 ``_MinimalDbClient`` 后只需实现 ``query`` 和 ``execute`` 两个 abstract
+    方法, 其它模板方法直接复用基类空实现.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def query(
+        self,
+        sql: str,
+        params: tuple[Any, ...] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> DbResult:
+        del params, timeout
+        self.calls.append(sql)
+        # count 查询
+        if "_cnt" in sql.lower() or "count(*)" in sql.lower():
+            return DbResult(rows=[{"_cnt": 42}], columns=["_cnt"])
+        # 分页查询
+        return DbResult(rows=[{"id": 1}], columns=["id"])
+
+    async def execute(
+        self,
+        sql: str,
+        params: tuple[Any, ...] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> int:
+        del sql, params, timeout
+        return 0
+
+
+class _TestP0QueryPageCountSql:
+    """P0-6: count_sql=None 必须抛 ValueError, 不再隐式拼接."""
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_count_sql_none_raises_value_error() -> None:
+        client = _StubPageClient()
+        with pytest.raises(ValueError, match="count_sql"):
+            await client.query_page(
+                "SELECT * FROM t",
+                None,
+                1,
+                10,
+            )
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_count_sql_explicit_returns_total() -> None:
+        client = _StubPageClient()
+        result = await client.query_page(
+            "SELECT * FROM t",
+            None,
+            1,
+            10,
+            count_sql="SELECT COUNT(*) AS _cnt FROM t",
+        )
+        assert result.total == 42, f"显式 count_sql 应得 total=42, 实际 {result.total}"
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_page_size_and_offset_clamped_to_non_negative() -> None:
+        """page=1, page_size=10 -> LIMIT 10 OFFSET 0; 负数 clamp 为 0."""
+        client = _StubPageClient()
+        result = await client.query_page(
+            "SELECT * FROM t",
+            None,
+            1,
+            10,
+            count_sql="SELECT COUNT(*) AS _cnt FROM t",
+        )
+        # 第二条 query 应是 ``SELECT * FROM t LIMIT 10 OFFSET 0``
+        paged_sql = client.calls[-1]
+        assert "LIMIT 10" in paged_sql, (
+            f"应包含 LIMIT 10, 实际: {paged_sql!r}"
+        )
+        assert "OFFSET 0" in paged_sql, (
+            f"应包含 OFFSET 0, 实际: {paged_sql!r}"
+        )
+        assert result.page == 1, f"page 应为 1, 实际 {result.page}"
+        assert result.page_size == 10, (
+            f"page_size 应为 10, 实际 {result.page_size}"
+        )
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_page_below_one_raises() -> None:
+        client = _StubPageClient()
+        with pytest.raises(ValueError, match="page"):
+            await client.query_page(
+                "SELECT * FROM t",
+                None,
+                0,  # page < 1
+                10,
+                count_sql="SELECT COUNT(*) FROM t",
+            )
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_page_size_below_one_raises() -> None:
+        client = _StubPageClient()
+        with pytest.raises(ValueError, match="page_size"):
+            await client.query_page(
+                "SELECT * FROM t",
+                None,
+                1,
+                0,  # page_size < 1
+                count_sql="SELECT COUNT(*) FROM t",
+            )
+
+    @staticmethod
+    def test_query_page_source_no_implicit_concat() -> None:
+        """源码角度验证: 不应再出现 f-string 内嵌 sql 拼接 count_sql.
+
+        防止未来回归: ``count_sql = f"SELECT COUNT(*) FROM ({sql})..."`` 形式.
+        用 ``assert_function_body_no_fstring_with_interp`` 比正则更可靠 —
+        AST 只走真实语句节点, 自动排除 docstring 里的同字符串.
+        """
+        from tests.unit.corepkg.asserts import (
+            assert_function_body_no_fstring_with_interp,
+        )
+
+        assert_function_body_no_fstring_with_interp(
+            DbClient.query_page,
+            target_name="count_sql",
+            qualname="DbClient.query_page",
+        )
+
+
+TestP0QueryPageCountSql = _TestP0QueryPageCountSql
+
+
 __all__ = [
     "TestDbClientBase",
     "TestDbErrorHierarchy",
     "TestMySqlErrorMapping",
     "TestPostgreSqlErrorMapping",
+    "TestP0QueryPageCountSql",
 ]

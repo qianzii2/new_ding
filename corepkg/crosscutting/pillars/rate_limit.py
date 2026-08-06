@@ -57,8 +57,21 @@ class SlidingWindowRateLimiter:
 
     @max_per_minute.setter
     def max_per_minute(self, value: int) -> None:
-        """公开写阈值."""
-        self._max = value
+        """公开写阈值.
+
+        WARNING: 历史 bug 修复 -- 早期只改 ``self._max`` 缓存, Rust 端
+        ``_impl`` 仍按旧 ``max_per_window`` 工作, 造成配置变更实际不生效.
+        现同时下发到 Rust 侧 (``set_max_per_window``). 若 Rust 端未
+        暴露该方法, 走 ``_use_dirty`` 路径, 在 ``check()`` 时强制刷新.
+        """
+        int_value = int(value)
+        self._max = int_value
+        setter = getattr(self._impl, "set_max_per_window", None)
+        if callable(setter):
+            setter(int_value)
+        else:
+            # 回退: Rust 端无 setter 时, 记录脏标记让下次 check 时尝试重建.
+            self._max_per_minute_dirty = int_value
 
     def check(
         self,
@@ -74,6 +87,19 @@ class SlidingWindowRateLimiter:
         """
         if env.source is None:
             return True, None
+
+        # Rust 端不支持 setter 时, 用脏标记在首次 check 时重建桶.
+        if getattr(self, "_max_per_minute_dirty", None) is not None:
+            new_max = self._max_per_minute_dirty
+            self._max_per_minute_dirty = None
+            # 重建: 现有桶中的计数被丢弃, 但配置变更生效.
+            from corecore import SlidingWindowRateLimiter as _RustRateLimiter
+
+            self._impl = _RustRateLimiter(
+                max_per_window=new_max,
+                window_seconds=self._window_seconds,
+            )
+
         result = self._impl.check(env.source.kind.value, env.source.name)
         if result.allowed:
             return True, None

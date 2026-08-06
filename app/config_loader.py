@@ -7,7 +7,7 @@ import importlib
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import yaml
 from pydantic import ValidationError
@@ -63,9 +63,6 @@ from corepkg.runtime.health_monitor import (
     HealthMonitorConfig,
     PeerHealthConfig,
 )
-
-if TYPE_CHECKING:
-    from types import ModuleType
 
 
 def _bot_instance(**kw: Any) -> Any:
@@ -363,6 +360,11 @@ def load_yaml_text(path: str) -> dict[str, Any]:
 def _handlers_from_reference(reference: str) -> tuple[Any, ...]:
     """解析 ``module:object``, 或读取模块显式导出的 ``HANDLERS``.
 
+    合并自旧的 ``_handlers_from_module``: 没有 ``:object`` 后缀时, 视为
+    ``module.HANDLERS`` 必须显式导出 (list/tuple 非空). 整段语义在过去
+    散落到两个函数里, 反复切分后只剩 4 行实质逻辑, 合并后 caller 走单一
+    入口.
+
     Returns:
         解析得到的 handler 实例元组.
 
@@ -377,10 +379,6 @@ def _handlers_from_reference(reference: str) -> tuple[Any, ...]:
         except AttributeError as exc:
             msg = f"handler 引用不存在: {reference}"
             raise ValueError(msg) from exc
-    return _handlers_from_module(module, reference)
-
-
-def _handlers_from_module(module: ModuleType, reference: str) -> tuple[Any, ...]:
     exported = getattr(module, "HANDLERS", None)
     if not isinstance(exported, (list, tuple)) or not exported:
         msg = f"handler 模块 {reference!r} 必须显式导出非空 HANDLERS, 或使用 module:object"

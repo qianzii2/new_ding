@@ -263,21 +263,33 @@ class _OTelTracePillar:
 
         return should_sample
 
-    def begin(self, env: Envelope) -> str | None:
+    # 采样丢弃时, 让 begin() 返回这个 sentinel 字符串而不是 None.
+    # 这样 App._dispatch_with_trace(env, tid) 不必 None-check;
+    # record/end 见此前缀便 noop, 不污染 OTel SDK.
+    _SAMPLED_OUT_PREFIX = "_sampled_out_"
+
+    def begin(self, env: Envelope) -> str:
         """开始 trace.
 
         Args:
             env: Envelope.
 
         Returns:
-            str: trace_id_hex[:12]; None 表示被采样丢弃 (但错误会记录).
+            str: trace_id_hex[:12]; 采样丢弃时返回 ``_sampled_out_<id>``
+            (``record`` / ``end`` 都会按此前缀 noop).
         """
-        # 采样决策
-        has_error = env.type is not None and "error" in env.type.lower()
-        should_sample = self._should_sample(has_error=bool(has_error))
+        # P0-4 修复: 历史实现用 ``"error" in env.type.lower()`` 嗅探错误,
+        # 不可靠 (任何 type 字段含 ``error`` 子串都被当成错误, 包括合法消息
+        # 类型 ``error_status``). 改为按 env.type 预设错误类别常量严格匹配.
+        env_type = (env.type or "").lower()
+        has_error = env_type in {"error", "exception", "failed", "exception_event"}
+        should_sample = self._should_sample(has_error=has_error)
 
         if not should_sample:
-            return None
+            # 生成 sentinel trace_id, 与 _active 字典解耦, 不会触发 record/end.
+            import uuid as _uuid
+
+            return f"{self._SAMPLED_OUT_PREFIX}{_uuid.uuid4().hex[:8]}"
 
         attrs: dict[str, Any] = {}
         if env.source is not None:
@@ -311,6 +323,10 @@ class _OTelTracePillar:
             trace_id: trace ID.
             **kw: 事件属性.
         """
+        # P0-3 fix: begin() 对采样丢弃返回 sentinel 字符串, 此处短路避免
+        # 在 OTel 未持有 span 的情况下调用 ``add_event`` 触发 RuntimeError.
+        if trace_id.startswith(self._SAMPLED_OUT_PREFIX):
+            return
         span = self._active.get(trace_id)
         if span is None:
             return
@@ -330,6 +346,9 @@ class _OTelTracePillar:
         Args:
             trace_id: trace ID.
         """
+        # P0-3 fix: 采样丢弃的 sentinel 字符串不入 self._active, 直接返回.
+        if trace_id.startswith(self._SAMPLED_OUT_PREFIX):
+            return
         span = self._active.pop(trace_id, None)
         if span is not None:
             span.end()

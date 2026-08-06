@@ -224,18 +224,58 @@ class Saga:
         logger.debug("Saga 状态变化 | saga=%s | status=%s", self.saga_id, status)
 
     async def _persist(self, steps: tuple[Step, ...]) -> None:
+        """持久化 Saga 状态到 store.
+
+        异常分级:
+        - AttributeError / TypeError / ValueError: 开发错误, logger.error.
+          这些表示调用方传了错误的参数或 store 接口不匹配, 需要开发者修复.
+        - RuntimeError / OSError: 运行时错误, logger.warning.
+          可能是网络抖动或数据库暂时不可用, Saga 仍可继续运行(内存模式).
+        """
         store = getattr(self.runner, "saga_store", None)
         if store is None:
             return
         # 轻量持久化:仅存 step 名称 + status + error(避免 result 序列化风险)
+        step_data = [
+            {"name": s.name, "status": s.status.value, "error": s.error} for s in steps
+        ]
         try:
-            await store.put(
+            await store.put(self.saga_id, self.workflow.name, step_data)
+        except AttributeError as exc:
+            # 开发错误: store 接口与预期不匹配
+            logger.error(
+                "Saga 持久化接口错误(需开发者修复) | saga=%s | %s",
                 self.saga_id,
-                self.workflow.name,
-                [{"name": s.name, "status": s.status.value, "error": s.error} for s in steps],
+                exc,
             )
-        except (AttributeError, TypeError, ValueError, RuntimeError, OSError) as exc:
-            logger.warning("Saga 持久化失败 | saga=%s | %s", self.saga_id, exc)
+        except TypeError as exc:
+            # 开发错误: 参数类型错误
+            logger.error(
+                "Saga 持久化类型错误(需开发者修复) | saga=%s | %s",
+                self.saga_id,
+                exc,
+            )
+        except ValueError as exc:
+            # 开发错误: 值不合法
+            logger.error(
+                "Saga 持久化值错误(需开发者修复) | saga=%s | %s",
+                self.saga_id,
+                exc,
+            )
+        except RuntimeError as exc:
+            # 运行时错误: 可能是序列化失败或其他运行时问题
+            logger.warning(
+                "Saga 持久化运行时错误(可恢复,Saga 继续运行) | saga=%s | %s",
+                self.saga_id,
+                exc,
+            )
+        except OSError as exc:
+            # 运行时错误: IO 问题, 网络或数据库暂时不可用
+            logger.warning(
+                "Saga 持久化 IO 错误(可恢复,Saga 继续运行) | saga=%s | %s",
+                self.saga_id,
+                exc,
+            )
 
 
 __all__ = ["Saga", "SagaCompleted", "SagaStatus"]

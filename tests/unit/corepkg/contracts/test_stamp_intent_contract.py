@@ -1,8 +1,9 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """``corepkg.contracts.intent.stamp_intent`` 单元测试.
 
-与 ``app._container._stamp_intent`` 共享同一实现 (后者是 thin-wrapper),
-但 ``stamp_intent`` 还支持 ``fallback_target`` 参数, 单独覆盖这条路径.
+stamp_intent 是 ``app._container._stamp_intent`` 与 ``corepkg.runtime.matching.HandlerGroup._stamp``
+共同依赖的真实实现. v8.1 起 ``app._container._stamp_intent`` 已合并到这里,
+``HandlerGroup._stamp`` 仅多支持 ``fallback_target``, 由这个测试单独覆盖.
 """
 
 from __future__ import annotations

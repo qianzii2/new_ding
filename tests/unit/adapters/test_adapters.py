@@ -362,12 +362,14 @@ class _TestErpInstance:
         expect_equal(data["source"], "app", 'data["source"] == "app"')
 
     @staticmethod
-    async def test_send_image_falls_back_to_text() -> None:
-        """验证图片发送回退到文本.
+    async def test_send_image_must_raise_not_implemented() -> None:
+        """P0-11: ERP send_image 必须显式抛 NotImplementedError, 不能再 fallback.
 
-        Raises:
-            AssertionError: 验证失败.
+        历史: send_image(/path/...) 内部转 send_text("[image] /path/..."),
+        上游若没检测就把文本当图片处理. 修复后立刻抛错.
         """
+        import pytest
+
         peer = ErpInstance(name="erp1", ws_url="ws://example/x")
 
         class DummyWs:
@@ -379,14 +381,13 @@ class _TestErpInstance:
 
         ws = DummyWs()
         vars(peer)["_ws"] = ws
-        ok = await peer.send_image("/path/x.png")
-        if ok is not True:
-            msg = "send_image should return True"
-            raise AssertionError(msg)
-        expect_in(
-            "[image]",
-            json.loads(ws.sent[0])["payload"]["content"],
-            '"[image]" in json.loads(ws.sent[0])["payload"]["content"]',
+        with pytest.raises(NotImplementedError):
+            await peer.send_image("/path/x.png")
+        # 不应触发文本发送
+        expect_equal(
+            len(ws.sent),
+            0,
+            "send_image 不应再 fallback 到 send_text",
         )
 
 

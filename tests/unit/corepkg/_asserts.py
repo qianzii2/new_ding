@@ -7,7 +7,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, NoReturn
+import ast
+from typing import TYPE_CHECKING, Any, Callable, NoReturn
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -310,3 +311,102 @@ def expect_seq_equal(
         label: 可读性更好的人类可读标签。
     """
     expect_equal(list(actual), list(expected), label or "序列不匹配")
+
+
+# -----------------------------------------------------------------------
+# 源码静态检查辅助 (测试代码侵入式 check 函数体)
+# -----------------------------------------------------------------------
+#
+# 用途: 某些 "行为" 测试无法通过 mock 验证 (e.g. 缺失的数据库 / SDK),
+# 但能用 AST 静态检查源码行为 (e.g. "函数体内不应出现 f-string 拼接用户输入").
+#
+# 决策日志:
+# - 不用正则: docstring 里也会出现相似文本, 正则容易误判 docstring.
+#   AST 只走真实语句节点, 完全排除 docstring 干扰.
+# - 接口设计: 接受 ``pred`` 谓词, 让调用方自描述 "什么模式被视为非法".
+#   这样未来扩展 (比如 "禁止出现 var.lower() 出现在 substring 检测中")
+#   不需要新增 helper 函数.
+
+
+def assert_function_body_no_match(
+    func: Any,
+    pred: Callable[[ast.AST], bool],
+    *,
+    description: str,
+    qualname: str | None = None,
+) -> None:
+    """AST 走 ``func`` 函数体, 任何节点满足 ``pred`` 即断言失败.
+
+    参数:
+        func: 被检查的函数 / 方法.
+        pred: 谓词, 接受 ``ast.AST`` 节点, 命中 "非法" 返回 True.
+        description: 失败信息中可读的语义描述 (eg. "f-string 拼接 sql").
+        qualname: 可选显示名 (默认用 ``func.__qualname__``).
+
+    抛出:
+        AssertionError: 任一函数体节点命中 ``pred`` 即抛出, 包含行号定位.
+    """
+    import inspect as _inspect
+    import textwrap as _textwrap
+
+    raw = _inspect.getsource(func)
+    source = _textwrap.dedent(raw)
+    tree = ast.parse(source)
+
+    func_def = tree.body[0]
+    if not isinstance(func_def, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        _fail(
+            f"{description}: 给定的不是函数 / 协程函数, "
+            f"得到 {type(func_def).__name__}"
+        )
+
+    matched_line: int | None = None
+    for node in ast.walk(func_def):
+        if pred(node):
+            matched_line = getattr(node, "lineno", None)
+            break
+
+    if matched_line is not None:
+        name = qualname or getattr(func, "__qualname__", repr(func))
+        _fail(
+            f"{description}: {name} 函数体内出现非法模式 (行号={matched_line})"
+        )
+
+
+def assert_function_body_no_fstring_with_interp(
+    func: Any,
+    target_name: str,
+    *,
+    qualname: str | None = None,
+) -> None:
+    """快捷封装: 函数体内不应有形如 ``target_name = f"...{...}..."`` 的赋值.
+
+    参数:
+        func: 被检查函数.
+        target_name: 被赋值的变量名 (eg. ``"count_sql"``).
+        qualname: 可选显示名.
+
+    用于防止历史 buggy 的 f-string 隐式拼接回归, 例如 P0-6 修复后
+    ``count_sql = f"SELECT COUNT(*) FROM ({sql}) AS _t"`` 绝不再出现.
+
+    比正则更可靠: AST 只走真实语句节点, 自动排除 docstring 里的同字符串.
+    """
+    def _pred(node: ast.AST) -> bool:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == target_name
+            and isinstance(node.value, ast.JoinedStr)
+        ):
+            for child in ast.walk(node.value):
+                if isinstance(child, ast.FormattedValue):
+                    return True
+        return False
+
+    assert_function_body_no_match(
+        func,
+        _pred,
+        description=f"不应出现 {target_name!r} 的 f-string 拼接赋值",
+        qualname=qualname,
+    )

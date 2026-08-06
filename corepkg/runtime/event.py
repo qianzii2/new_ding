@@ -58,6 +58,9 @@ class _EventBus:
     def subscribe(self, event_type: type[E], handler: Handler[E]) -> Subscription:
         """注册事件订阅者.
 
+        重复订阅同一 handler 会去重（返回已有 Subscription），保持幂等性。
+        这样调用方可以安全地多次调用 subscribe 而不用担心重复触发。
+
         Args:
             event_type: 事件类型.
             handler: 处理函数.
@@ -65,7 +68,12 @@ class _EventBus:
         Returns:
             Subscription: 订阅句柄,可调用 unsubscribe() 取消订阅.
         """
-        self._subs[event_type].append(handler)  # type: ignore[arg-type]
+        # 去重: 如果 handler 已存在，返回现有 Subscription（而非追加）
+        handlers = self._subs[event_type]
+        if handler in handlers:
+            # 返回一个哑 Subscription（unsubscribe 时实际不影响已存在的订阅）
+            return Subscription(_bus=self, _event_type=event_type, _handler=handler)
+        handlers.append(handler)  # type: ignore[arg-type]
         return Subscription(_bus=self, _event_type=event_type, _handler=handler)
 
     def subscribe_many(self, mapping: dict[type, list[Handler[Any]]]) -> list[Subscription]:

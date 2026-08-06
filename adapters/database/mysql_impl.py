@@ -235,7 +235,11 @@ class MySqlClient(DbClient):
         *,
         timeout: float | None = None,
     ) -> int:
-        """Execute an INSERT/UPDATE/DELETE and return row count."""
+        """Execute an INSERT/UPDATE/DELETE and return row count.
+
+        方案 (b): after_query 钩子链返回 DbResult, 从 affected_rows 提取 int 返.
+        理由: 基类 DbClient.execute() 契约要求 -> int, 不可破坏.
+        """
         sql, params = await self._run_hooks_before(sql, params)
 
         start_time = time.monotonic()
@@ -271,7 +275,15 @@ class MySqlClient(DbClient):
             )
             self._metrics.record_connection_released()
 
-        return affected
+        # after_query 钩子链返回 DbResult, 提取 affected_rows 保留 int 契约
+        from adapters.database.base import DbResult
+
+        db_result = await self._run_hooks_after(
+            sql,
+            params,
+            DbResult(rows=[], columns=[], affected_rows=affected),
+        )
+        return db_result.affected_rows
 
     @override
     async def executemany(
@@ -281,7 +293,10 @@ class MySqlClient(DbClient):
         *,
         timeout: float | None = None,
     ) -> int:
-        """Execute batch DML statements."""
+        """Execute batch DML statements.
+
+        方案 (b): after_query 钩子链返回 DbResult, 从 affected_rows 提取 int 返.
+        """
         sql, _ = await self._run_hooks_before(sql, None)
 
         start_time = time.monotonic()
@@ -314,7 +329,15 @@ class MySqlClient(DbClient):
             )
             self._metrics.record_connection_released()
 
-        return total
+        # after_query 钩子链返回 DbResult, 提取 affected_rows 保留 int 契约
+        from adapters.database.base import DbResult
+
+        db_result = await self._run_hooks_after(
+            sql,
+            None,
+            DbResult(rows=[], columns=[], affected_rows=total),
+        )
+        return db_result.affected_rows
 
     @override
     async def begin(self) -> None:

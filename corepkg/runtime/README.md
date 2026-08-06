@@ -152,7 +152,6 @@ from corepkg.runtime import (
     SendResult,
     CircuitOpenError,
     NotSupportedForErpError,
-    CircuitState,
     DEFAULT_RETRY_CONFIG,
     with_retry,
     TraceContext,

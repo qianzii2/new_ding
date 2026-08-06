@@ -69,26 +69,6 @@ from corepkg.contracts.intent import AnyIntent, Intent, RaiseCommandIntent, stam
 logger = get_logger(__name__)
 
 
-def _stamp_intent(intent: Intent, *, env_id: str, trace_id: str) -> Intent:
-    """给 CommandBus 派生的 Intent 回填 ``env_id`` / ``trace_id``.
-
-    转发到 :func:`corepkg.contracts.intent.stamp_intent`, 这是与
-    :func:`corepkg.runtime.matching.HandlerGroup._stamp` 的统一实现入口,
-    行为完全一致 (各自独立空值判断, 不覆盖上游已设值).
-    这里不需要 ``fallback_target``: CommandBus 派生的 Intent 走的是同一
-    envelope 上下文, target 已由 handler 显式指定.
-
-    Args:
-        intent: 待回填的 Intent.
-        env_id: 上游 envelope.id.
-        trace_id: 上游 trace_id.
-
-    Returns:
-        Intent: 已注入 env_id / trace_id 的新 Intent (若原本已存在则保留原值).
-    """
-    return stamp_intent(intent, env_id=env_id, trace_id=trace_id)
-
-
 # =============================================================================
 # AppConfig - 配置分组, 简化 App 构造函数
 # =============================================================================
@@ -252,8 +232,14 @@ class _App:
         # ``_bg_tasks`` 集合, stop 后仍能 ``asyncio.create_task`` 出来
         # fire-and-forget 事件, 触发 GC 警告 + 审计订阅方丢失告警).
         self.container = Container(bus=self.bus)
-        # post-init: 把 ``App._emit`` 注入 ``HandlerGroup``.
-        self.container.handlers._dispatch_evt = self._emit
+        # post-init: 把 ``App._emit`` 注入 ``HandlerGroup`` 走 :meth:`Container.set_dispatch_evt`
+        # 的公开 API, 替代直接戳 ``handlers._dispatch_evt = ...`` 这种破窗写法.
+        # 历史注记: 早期实现曾在 Container 上戳私有属性 ``container.classifier = ...``,
+        # 导致后续 invariant / audit hook 失效; 现在统一走 Container 公开 API.
+        self.container.set_dispatch_evt(self._emit)
+        # 兼容 alias: 测试 / handler 代码库大量使用 ``app.peers`` / ``app.handlers`` /
+        # ``app.deps`` 的短名; 真实组件归属在 :attr:`App.container`. 这三个 alias
+        # 保留以避免破坏所有调用方, 但内部新代码应走 :attr:`App.container`.
         self.peers = self.container.peers
         self.sources: list[Source] = []
         self.handlers = self.container.handlers
@@ -756,10 +742,15 @@ class _App:
             env: 消息信封.
 
         Returns:
-            trace_id: 追踪 ID.
+            trace_id: 追踪 ID. 永不为 None -- 实现方若返回 None, 退回到
+            ``env.id`` (避免 TraceContext.use(None) 污染 ContextVar).
         """
         trace_impl = self.container.trace or self.trace_store
-        return trace_impl.begin(env)
+        tid = trace_impl.begin(env)
+        if not tid:
+            # 防御: 任何 trace 实现返回 falsy 都视为脏. 退到 env.id.
+            tid = env.id
+        return tid
 
     def _end_trace(self, tid: str) -> None:
         """结束追踪.
@@ -893,14 +884,14 @@ class _App:
                 raise ValueError(msg)
             produced = await self._command_bus.dispatch(cmd)
             if produced:
-                # 注: CommandBus 派生的 Intent 没有走 corepkg.runtime.matching.HandlerGroup._stamp,
-                #    _stamp 只在 handler 链路 (spec_from -> collect_intents) 注入 env_id/trace_id.
+                # 注: CommandBus 派生的 Intent 没有走 corepkg.runtime.matching 的 stamp 链路,
+                #    stamp 只在 handler 链路 (spec_from -> collect_intents) 注入 env_id/trace_id.
                 #    这里手工回填, 否则:
                 #    - MessageDelivered.intent_id 是空串, 事件溯源无法关联 envelope
                 #    - apply_intents 后续若按 env_id 排重, 会把派生 Intent 误判为新消息
                 # frozen=True 不允许直接赋值, 用 msgspec.structs.replace 构造新实例.
                 stamped: list[AnyIntent] = [  # type: ignore[assignment]
-                    _stamp_intent(p, env_id=env_id, trace_id=tid)
+                    stamp_intent(p, env_id=env_id, trace_id=tid)
                     for p in produced  # type: ignore[misc]
                 ]
                 executable.extend(stamped)  # type: ignore[arg-type]

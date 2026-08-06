@@ -11,7 +11,6 @@ import pytest
 from adapters.messaging.erp_ws import ErpInstance
 from tests.unit.adapters.asserts import expect_equal, expect_false, expect_is_none, expect_true
 
-
 class _TestErpInstance:
     """ErpInstance 行为验证."""
 
@@ -106,32 +105,49 @@ class _TestErpInstance:
         mock_ws.do_send.assert_awaited_once()
 
     @staticmethod
-    async def test_send_image_placeholder() -> None:
-        """send_image 作为占位实现,内部调 send_text。"""
+    async def test_send_image_must_raise_not_implemented() -> None:
+        """P0-11: send_image 必须显式抛 NotImplementedError, 不再静默发送文本.
+
+        历史行为: send_image(path) 内部调 send_text("[image] path"),
+        上游若没检测就把文本误当作图片处理. 修复后显式抛错让调用方
+        立即知道 ERP 通道暂未实现图片上传.
+        """
+        import pytest
+
         inst = ErpInstance(name="test_erp", ws_url="ws://127.0.0.1:9999/ws")
         mock_ws = MagicMock()
         mock_ws.send = AsyncMock()
         mock_ws.do_send = None
         inst._ws = mock_ws
 
-        result = await inst.send_image("/path/to/image.png")
-        expect_true(result, "send_image 返回 True")
-        call_args = mock_ws.send.await_args[0][0]
-        assert "[image] /path/to/image.png" in call_args
+        with pytest.raises(NotImplementedError):
+            await inst.send_image("/path/to/image.png")
+
+        # 不再触发文本发送
+        expect_false(
+            mock_ws.send.await_count > 0
+            or (mock_ws.do_send and mock_ws.do_send.await_count > 0),
+            "send_image 不应再触发 send_text 占位实现",
+        )
 
     @staticmethod
-    async def test_send_file_placeholder() -> None:
-        """send_file 作为占位实现,内部调 send_text。"""
+    async def test_send_file_must_raise_not_implemented() -> None:
+        """P0-11: send_file 必须显式抛 NotImplementedError."""
+        import pytest
+
         inst = ErpInstance(name="test_erp", ws_url="ws://127.0.0.1:9999/ws")
         mock_ws = MagicMock()
         mock_ws.send = AsyncMock()
         mock_ws.do_send = None
         inst._ws = mock_ws
 
-        result = await inst.send_file("/path/to/doc.pdf")
-        expect_true(result, "send_file 返回 True")
-        call_args = mock_ws.send.await_args[0][0]
-        assert "[file] /path/to/doc.pdf" in call_args
+        with pytest.raises(NotImplementedError):
+            await inst.send_file("/path/to/doc.pdf")
+
+        expect_false(
+            mock_ws.send.await_count > 0,
+            "send_file 不应再触发 send_text 占位实现",
+        )
 
 
 TestErpInstance = _TestErpInstance

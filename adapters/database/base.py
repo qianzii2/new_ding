@@ -314,15 +314,30 @@ class DbClient(ABC):
             msg = f"page_size 必须 >= 1, 实际为 {page_size}"
             raise ValueError(msg)
 
-        offset = (page - 1) * page_size
-
+        # P0-6 fix: 历史实现 ``count_sql = f"SELECT COUNT(*) AS _cnt FROM ({sql}) AS _t"``
+        # 把外部 sql 字符串裸拼接, 形成 SQL 注入面 (虽然 sql 是开发配置,
+        # 但作为库暴露给上游是隐患). 现改为: count_sql 必传, 隐式拼接彻底移除.
         if count_sql is None:
-            count_sql = f"SELECT COUNT(*) AS _cnt FROM ({sql}) AS _t"
+            msg = (
+                "query_page: count_sql 必须显式传入, 不再自动从 sql 构造. "
+                "理由: 自动拼接形成 SQL 注入面; 调用方负责完整 SQL 语义安全. "
+                "示例: SELECT COUNT(*) AS _cnt FROM (your_sql) AS _t; 但 your_sql "
+                "必须来自受信任代码, 不可来自用户输入."
+            )
+            raise ValueError(msg)
+
+        # P0-6 fix: page_size/offset 是 int 来源 (调用方传入), 但严格 int()
+        # 防止调用方传 float 或可序列化对象.
+        offset = (int(page) - 1) * int(page_size)
 
         count_result = await self.query(count_sql, params, timeout=timeout)
         total = int(count_result.rows[0]["_cnt"]) if count_result.rows else 0
 
-        paged_sql = f"{sql} LIMIT {page_size} OFFSET {offset}"
+        # LIMIT/OFFSET 必须用整型字面量 (PostgreSQL/MySQL 协议), 强转
+        # + clamp 避免调用方传负数/超界.
+        lim = max(0, int(page_size))
+        off = max(0, offset)
+        paged_sql = f"{sql} LIMIT {lim} OFFSET {off}"
         result = await self.query(paged_sql, params, timeout=timeout)
 
         return PaginatedResult(

@@ -99,36 +99,42 @@ class _ErpInstance:
             return True
 
     async def send_image(self, path_or_url: str, *, message_type: str | None = None) -> bool:
-        """发送图片(占位实现:仅发文本,不支持二进制上传).
+        """发送图片.
 
-        Note:
-            当前为占位实现,仅将图片路径/URL 作为文本发送,
-            不支持真实的二进制图片数据上传至 ERP.
+        P0-11 fix: 历史实现把图片路径/URL 作为文本发送 ("[image] xxx"),
+        上游若没有检测就会错误地把文本当成图片处理. 现显式抛出
+        NotImplementedError, 让调用方立刻发现 ERP 通道暂未实现图片上传.
+        业务侧应改用 ``send_text`` + 文本描述, 或扩展 ERP 协议.
 
-        Args:
-            path_or_url: 图片路径或 URL.
-            message_type: 消息类型.
+        Raises:
+            NotImplementedError: 始终. 表明 ERP WS 通道未实现二进制图片上传.
 
         Returns:
-            bool: 发送是否成功.
+            bool: 永不返回 (raise 终止). 类型注解保留为 bool 以满足 Protocol.
         """
-        return await self.send_text(f"[image] {path_or_url}", message_type=message_type)
+        msg = (
+            "ErpWsInstance.send_image 未实现: ERP WebSocket 协议不支持二进制"
+            "图片上传. 请改用 send_text 描述图片, 或在协议层扩展."
+        )
+        raise NotImplementedError(msg)
 
     async def send_file(self, path: str, *, message_type: str | None = None) -> bool:
-        """发送文件(占位实现:仅发文本,不支持二进制上传).
+        """发送文件.
 
-        Note:
-            当前为占位实现,仅将文件路径作为文本发送,
-            不支持真实的二进制文件数据上传至 ERP.
+        P0-11 fix: 历史实现把文件路径作为文本发送 ("[file] xxx"),
+        静默吞掉语义. 现显式抛 NotImplementedError.
 
-        Args:
-            path: 文件路径.
-            message_type: 消息类型.
+        Raises:
+            NotImplementedError: 始终.
 
         Returns:
-            bool: 发送是否成功.
+            bool: 永不返回 (raise 终止). 类型注解保留以满足 Protocol.
         """
-        return await self.send_text(f"[file] {path}", message_type=message_type)
+        msg = (
+            "ErpWsInstance.send_file 未实现: ERP WebSocket 协议不支持二进制"
+            "文件上传. 请改用 send_text 描述文件, 或在协议层扩展."
+        )
+        raise NotImplementedError(msg)
 
     async def stop(self) -> None:
         """停止并关闭 WebSocket 连接.."""

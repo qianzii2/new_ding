@@ -2,7 +2,7 @@
 """``app._container`` 内部辅助函数单元测试.
 
 覆盖以下目前无测试的内部 helper:
-- :func:`_stamp_intent`: CommandBus 派生 Intent 的 env_id/trace_id 回填
+- :func:`stamp_intent`: CommandBus 派生 Intent 的 env_id/trace_id 回填
 - :func:`_dispatch_with_trace` 的 ``_safe_discard`` 异常隔离契约
 """
 
@@ -12,9 +12,14 @@ import asyncio
 import contextlib
 from typing import Any
 
-from app._container import _stamp_intent
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
-from corepkg.contracts.intent import SendTextIntent, audit_log, send_text
+from corepkg.contracts.intent import (
+    SendTextIntent,
+    audit_log,
+    send_text,
+    stamp_intent,  # 历史 ``app._container.stamp_intent`` 已在 v8.1 合并到
+                   # ``corepkg.contracts.intent.stamp_intent``; 测试侧直接 import.
+)
 from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_is,
@@ -22,8 +27,9 @@ from tests.unit.corepkg.asserts import (
     expect_true,
 )
 
+
 # ---------------------------------------------------------------------------
-# _stamp_intent
+# stamp_intent (历史 ``stamp_intent`` 的对外契约已统一到这里)
 # ---------------------------------------------------------------------------
 
 
@@ -37,7 +43,7 @@ class _TestStampIntentEmptyToFilled:
         expect_equal(intent.env_id, "")
         expect_equal(intent.trace_id, "")
 
-        stamped = _stamp_intent(intent, env_id="env_abc", trace_id="trace_xyz")
+        stamped = stamp_intent(intent, env_id="env_abc", trace_id="trace_xyz")
 
         expect_equal(stamped.env_id, "env_abc")
         expect_equal(stamped.trace_id, "trace_xyz")
@@ -48,7 +54,7 @@ class _TestStampIntentEmptyToFilled:
         intent = SendTextIntent(env_id="existing_env")
         expect_equal(intent.env_id, "existing_env")
 
-        stamped = _stamp_intent(intent, env_id="new_env", trace_id="new_trace")
+        stamped = stamp_intent(intent, env_id="new_env", trace_id="new_trace")
 
         expect_equal(stamped.env_id, "existing_env", "已存在的 env_id 不应被覆盖")
         expect_equal(stamped.trace_id, "new_trace")
@@ -57,7 +63,7 @@ class _TestStampIntentEmptyToFilled:
     def test_only_env_id_empty_filled() -> None:
         intent = SendTextIntent(trace_id="existing_trace")
 
-        stamped = _stamp_intent(intent, env_id="new_env", trace_id="new_trace")
+        stamped = stamp_intent(intent, env_id="new_env", trace_id="new_trace")
 
         expect_equal(stamped.env_id, "new_env")
         expect_equal(stamped.trace_id, "existing_trace", "已存在的 trace_id 不应被覆盖")
@@ -70,7 +76,7 @@ class _TestStampIntentPreserveExisting:
     def test_both_existing_preserved() -> None:
         intent = SendTextIntent(env_id="env_keep", trace_id="trace_keep")
 
-        stamped = _stamp_intent(intent, env_id="env_other", trace_id="trace_other")
+        stamped = stamp_intent(intent, env_id="env_other", trace_id="trace_other")
 
         expect_equal(stamped.env_id, "env_keep")
         expect_equal(stamped.trace_id, "trace_keep")
@@ -83,7 +89,7 @@ class _TestStampIntentEmptyUpstream:
     def test_empty_trace_id_does_not_overwrite() -> None:
         intent = SendTextIntent(trace_id="kept")
 
-        stamped = _stamp_intent(intent, env_id="env_x", trace_id="")
+        stamped = stamp_intent(intent, env_id="env_x", trace_id="")
 
         expect_equal(stamped.trace_id, "kept", "空 trace_id 不应清空已存在的 trace_id")
 
@@ -92,7 +98,7 @@ class _TestStampIntentEmptyUpstream:
         """Intent trace_id 为空, 上游 trace_id 也为空 -> 不写入空字符串."""
         intent = SendTextIntent()
 
-        stamped = _stamp_intent(intent, env_id="env_x", trace_id="")
+        stamped = stamp_intent(intent, env_id="env_x", trace_id="")
 
         expect_equal(stamped.trace_id, "")
 
@@ -104,7 +110,7 @@ class _TestStampIntentNoOp:
     def test_no_update_returns_same_instance() -> None:
         intent = SendTextIntent(env_id="env_a", trace_id="trace_a")
 
-        stamped = _stamp_intent(intent, env_id="env_a", trace_id="trace_a")
+        stamped = stamp_intent(intent, env_id="env_a", trace_id="trace_a")
 
         # 语义无变化时, 应返回原对象 (避免无谓的 struct 重建)
         expect_is(stamped, intent)
@@ -124,7 +130,7 @@ class _TestStampIntentPreservesOtherFields:
             env_id="e",
         )
 
-        stamped = _stamp_intent(intent, env_id="different", trace_id="different")
+        stamped = stamp_intent(intent, env_id="different", trace_id="different")
 
         expect_equal(stamped.text, "hello")
         expect_not_none(stamped.target)
@@ -136,7 +142,7 @@ class _TestStampIntentPreservesOtherFields:
         intent = audit_log("order.created", order_id="123")
         # Intent 默认 env_id="", trace_id=""
 
-        stamped = _stamp_intent(intent, env_id="env_audit", trace_id="trace_audit")
+        stamped = stamp_intent(intent, env_id="env_audit", trace_id="trace_audit")
 
         expect_equal(stamped.kind, "audit_log")
         expect_equal(stamped.env_id, "env_audit")
@@ -150,7 +156,7 @@ class _TestStampIntentFrozen:
     def test_original_intent_unchanged() -> None:
         intent = SendTextIntent()
 
-        _stamp_intent(intent, env_id="env_xx", trace_id="trace_xx")
+        stamp_intent(intent, env_id="env_xx", trace_id="trace_xx")
 
         # 原对象必须不受影响 (frozen=True)
         expect_equal(intent.env_id, "")

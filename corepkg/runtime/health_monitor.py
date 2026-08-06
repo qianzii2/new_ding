@@ -166,10 +166,23 @@ class _PhiAccrualMonitor:
 
         interval = now - self._last_heartbeat[node_id]
         self._last_heartbeat[node_id] = now
-        interval = max(interval, self._min_interval)
-        if interval > self._history_size * 60:
-            interval = self._min_interval
 
+        # P0-9 fix:
+        # 历史实现把短 interval 抬高到 ``_min_interval``, 长 interval 钳到
+        # ``_min_interval``. 两次操作都污染历史, 导致 phi 计算的 mean 严重
+        # 偏离真实心跳间隔, 死亡检测行为不可预测.
+        #
+        # 现改为: 真实记录 (clamp 非负 + 异常长 interval 丢弃), 让 mean
+        # 基于真实分布. phi 公式基于指数分布假设, 自然能容忍部分抖动.
+        if interval < 0:
+            # 时钟回退: 不记录 (避免污染).
+            return
+        # 异常长 interval (> history_size * 60s) 视为冷启动/网络断, 丢弃
+        # 而不是钳到下界.
+        if interval > self._history_size * 60:
+            return
+
+        # 短 interval 直接记录; 不再 clamp 到 _min_interval (会污染 mean).
         self._histories[node_id].append(interval)
 
     def calculate_phi(self, node_id: str) -> float:
@@ -594,13 +607,18 @@ class _HealthMonitor:
         if self._phi_monitor.is_dead(peer.name):
             await self._handle_peer_dead(peer)
 
+    # 重试参数
+    _ON_DEAD_RETRIES: int = 3
+    _ON_DEAD_RETRY_BASE_DELAY: float = 1.0
+
     async def _handle_peer_dead(self, peer: PeerHealthConfig) -> None:
         """处理节点死亡事件.
 
-        三步流程:
+        四步流程:
         1. 执行预配置的重启命令
-        2. 调用外部 on_dead 回调
+        2. 调用外部 on_dead 回调 (带重试, 最多 3 次)
         3. 重置该节点 φ 历史, 避免持续触发死亡
+        4. 若回调全部失败, 记录错误但不阻塞流程
         """
         logger.warning(
             "对端已死亡 | name=%s | phi=%.2f | 正在执行重启",
@@ -617,18 +635,47 @@ class _HealthMonitor:
                 peer.name,
             )
 
-        # 2. 调用额外回调 (用于告警)
+        # 2. 调用 on_dead 回调 (带重试)
         if self._on_dead is not None:
-            try:
-                await self._on_dead(peer.name, peer.host)
-            except Exception:
-                logger.exception(
-                    "on_dead 回调异常 | peer=%s",
-                    peer.name,
-                )
+            await self._call_on_dead_with_retry(peer)
 
         # 3. 重置该节点的历史 (避免持续触发死亡)
         self._phi_monitor.reset(peer.name)
+
+    async def _call_on_dead_with_retry(self, peer: PeerHealthConfig) -> None:
+        """带重试地调用 on_dead 回调.
+
+        最多重试 3 次, 指数退避 (1s, 2s, 3s).
+        全部失败时记录 error 级别日志, 提醒运维排查.
+        """
+        last_error: Exception | None = None
+        for attempt in range(self._ON_DEAD_RETRIES):
+            try:
+                await self._on_dead(peer.name, peer.host)  # type: ignore[call-args]
+                return  # 成功, 退出
+            except Exception as exc:
+                last_error = exc
+                if attempt < self._ON_DEAD_RETRIES - 1:
+                    delay = self._ON_DEAD_RETRY_BASE_DELAY * (attempt + 1)
+                    logger.warning(
+                        "on_dead 回调失败,将重试 | peer=%s | attempt=%d/%d | delay=%.1fs | %s: %s",
+                        peer.name,
+                        attempt + 1,
+                        self._ON_DEAD_RETRIES,
+                        delay,
+                        type(exc).__name__,
+                        exc,
+                    )
+                    await asyncio.sleep(delay)
+                else:
+                    # 全部失败
+                    logger.error(
+                        "on_dead 回调重试耗尽, 告警可能未送达 | peer=%s | attempts=%d | last_error=%s: %s",
+                        peer.name,
+                        self._ON_DEAD_RETRIES,
+                        type(exc).__name__,
+                        exc,
+                    )
 
     @staticmethod
     async def _run_restart(peer: PeerHealthConfig) -> None:

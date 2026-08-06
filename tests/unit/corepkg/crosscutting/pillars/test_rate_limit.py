@@ -62,8 +62,12 @@ def _make_bot(name: str) -> Any:
     return _Stub()
 
 
-def _bot(name: str = "bot") -> Any:
-    return _make_bot(name)
+# 历史曾有 ``_make_bot`` + ``_bot`` 两层, 实际只是不同默认值的薄别名.
+# 合并为单一 ``_make_bot``, 同时保留 ``_bot`` 别名指向同一函数, 避免
+# 改动既有测试调用点 (``_bot()``/``_bot(name="...")``).
+# alias 处保留原 ``_bot(name="bot")`` 的默认参数, 避免 ``_bot()`` 调用失败.
+_bot = _make_bot
+_bot.__defaults__ = ("bot",)  # type: ignore[attr-defined] 
 
 
 # ---------------------------------------------------------------------------
@@ -334,9 +338,96 @@ TestSlidingWindowRateLimiter = _TestSlidingWindowRateLimiter
 TestYamlRateLimit = _TestYamlRateLimit
 
 
+# ============================================================
+# P0-2: SlidingWindowRateLimiter.max_per_minute setter 必须同步到 Rust
+# ============================================================
+#
+# 历史 bug: setter 只更新 Python 侧 ``self._max``, 不下发到 Rust; 真实
+# 限流窗口仍是旧值, 上层调用 ``check()`` 后才发现不一致 (且已经过窗口).
+#
+# 修复: setter 优先调用 Rust ``set_max_per_window``; 若不存在, 标记
+# ``_max_per_minute_dirty`` 让下次 ``check()`` 触发重建.
+
+
+class _TestP0SlidingWindowSetter:
+    """P0-2: max_per_minute setter 必须让 Rust 端立即感知."""
+
+    @staticmethod
+    def test_setter_invokes_rust_setter_if_available() -> None:
+        """Rust 端有 ``set_max_per_window`` 时, setter 必须调用它.
+
+        关于 ``type_ = type(limiter._impl)`` 这种 type-level mock:
+        Rust PyObject 默认拒绝 attribute 赋值 (Python 端无法直接 setattr),
+        但 ``type_ = type(obj)`` 拿到的是**类对象**, 类对象的属性赋值是合法的.
+        因此这里改 type 层属性来模拟 "corecore 暴露了 set_max_per_window".
+
+        ``try/finally delattr`` 必须, 否则 type 层属性会污染同一进程内的
+        后续测试用例.
+        """
+        from unittest.mock import MagicMock
+
+        limiter = SlidingWindowRateLimiter(max_per_minute=10)
+        mock_setter = MagicMock()
+        type_ = type(limiter._impl)
+        type_.set_max_per_window = mock_setter  # type: ignore[attr-defined]
+        try:
+            limiter.max_per_minute = 20
+            expect_equal(
+                vars(limiter)["_max"],
+                20,
+                "_max 必须在 setter 同步更新",
+            )
+            mock_setter.assert_called_once_with(20)
+        finally:
+            delattr(type_, "set_max_per_window")
+
+    @staticmethod
+    def test_setter_falls_back_to_dirty_flag_when_no_rust_setter() -> None:
+        """Rust 端无 setter 时, 设置 ``_max_per_minute_dirty`` 让 check 重建."""
+        limiter = SlidingWindowRateLimiter(max_per_minute=10)
+        # 明确移除 Rust 端可能的 setter (旧测试万一残留).
+        if hasattr(limiter._impl, "set_max_per_window"):
+            delattr(limiter._impl, "set_max_per_window")
+
+        limiter.max_per_minute = 25
+        expect_equal(vars(limiter)["_max"], 25, "_max 立刻同步")
+        expect_equal(
+            vars(limiter)["_max_per_minute_dirty"],
+            25,
+            "Rust 端无 setter 时, dirty 标记应被设置",
+        )
+
+    @staticmethod
+    def test_setter_persists_change_via_dirty_rebuild_on_check() -> None:
+        """下次 check() 触发重建后, Rust 端使用新 max 限流."""
+        from unittest.mock import MagicMock
+
+        limiter = SlidingWindowRateLimiter(max_per_minute=10)
+        if hasattr(limiter._impl, "set_max_per_window"):
+            delattr(limiter._impl, "set_max_per_window")
+
+        # 第一次 check: 10 限额
+        # 注意 sender 维度, 用同一个 sender 验证整个窗口。
+        for _ in range(10):
+            ok, _ = limiter.check(_env())
+            expect_true(ok, "限额内应允许")
+        ok, _ = limiter.check(_env())
+        expect_false(ok, "超额应拒绝")
+
+        # 改限额, 旧实现不会重建, 新实现 (dirty 标志) 应重建
+        limiter.max_per_minute = 50
+        # 重建应发生在下次 check
+        ok, _ = limiter.check(_env())
+        expect_true(ok, "限额改 50 后第 11 条应被允许 (dirty 重建生效)")
+
+
+TestP0SlidingWindowSetter = _TestP0SlidingWindowSetter
+
+
 __all__ = [
     "TestAppUseRateLimitFlag",
     "TestDispatchRateLimit",
     "TestSlidingWindowRateLimiter",
     "TestYamlRateLimit",
-]
+    "TestP0SlidingWindowSetter",
+] 

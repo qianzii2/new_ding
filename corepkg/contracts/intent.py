@@ -160,9 +160,8 @@ def stamp_intent(
     ``Intent`` 是 ``frozen=True``, 用 ``msgspec.structs.replace`` 构造新实例; 当三个字段
     都不需要更新时直接返回原对象, 避免无谓拷贝.
 
-    是 :func:`corepkg.runtime.matching.HandlerGroup._stamp` 与
-    :func:`app._container._stamp_intent` 共同依赖的真实实现; 历史上两处各自实现且注释互相
-    引用, 现在合并到 ``corepkg.contracts.intent.stamp_intent`` 一处, 行为对齐 + 减少重复.
+    统一入口: 所有 Intent stamp 逻辑集中于此函数。调用方传入
+    ``env_id`` / ``trace_id`` / ``fallback_target`` 即可完成元信息注入。
 
     Args:
         intent: 待回填的 Intent.
@@ -199,7 +198,7 @@ def send_text(
     Args:
         text: 要发送的文本内容.
         target: 发送目标 (user_id 或 staff_id).
-        at: 需要 @ 的用户列表.
+        at: 需要 @ 的用户列表. None 时转为空列表保持一致性.
         is_at_all: 是否 @所有人.
         trace_id: trace ID.
         env_id: envelope ID.
@@ -210,7 +209,7 @@ def send_text(
     return SendTextIntent(
         target=target,
         text=text,
-        at=at,
+        at=at if at is not None else [],
         is_at_all=is_at_all,
         trace_id=trace_id,
         env_id=env_id,

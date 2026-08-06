@@ -14,10 +14,17 @@ from corepkg.runtime.resilience import (
     CircuitBreaker,
     CircuitBreakerConfig,
     CircuitOpenError,
+    NonRetryableError,
     RetryConfig,
     with_retry,
 )
-from tests.unit.corepkg.asserts import expect_equal, expect_false, expect_true
+from tests.unit.corepkg.asserts import (
+    expect_equal,
+    expect_false,
+    expect_ge,
+    expect_le,
+    expect_true,
+)
 
 # ============================================================
 # CircuitBreaker 测试
@@ -317,3 +324,124 @@ class _TestResilienceIntegration:
 TestCircuitBreaker = _TestCircuitBreaker
 TestWithRetry = _TestWithRetry
 TestResilienceIntegration = _TestResilienceIntegration
+
+
+# ============================================================
+# P0-7: RetryConfig.calculate_delay jitter 永不突破 max_delay
+# ============================================================
+#
+# 历史 bug: ``delay = min(base * backoff**n, max_delay) + jitter_uniform(-r, +r)``
+# 把 jitter 加在 clamp 之后, 几乎必然突破 max_delay.
+# 修复: 先加 jitter 再 clamp 到 max_delay, 同时 clamp 非负.
+#
+# 用法上的取舍: 计算 base = max_delay, jitter=0.5 (即 [-0.5*max, +0.5*max])
+# 配合 200 次随机抽样, P(超界) ~= 50%. 用 mock random 让测试确定性可复现,
+# 避免 flaky.
+
+
+class _TestP0RetryDelayBound:
+    """P0-7: jitter 必须 clamp 到 max_delay."""
+
+    @staticmethod
+    def test_delay_never_exceeds_max_delay_with_deterministic_jitter() -> None:
+        """用 mock 替换模块级 _RANDOM, 让确定性采样到超界值, 证明 clamp 生效.
+
+        历史 bug 链路:
+            delay = min(base * backoff**n, max_delay) + jitter
+            base=10, max=10, attempt=1 -> delay = 10 + uniform(-5, +5) ∈ [5, 15]
+            若修复缺位 (jitter 加在 clamp 之后), delay 可达 15 > max=10.
+
+        修复: clamp 在 jitter 之后, 永远 ∈ [0, max_delay].
+        """
+        from unittest.mock import patch
+
+        from corepkg.runtime import resilience as _resil
+
+        cfg = RetryConfig(
+            base_delay=10.0, max_delay=10.0, backoff_factor=2.0, jitter=0.5
+        )
+
+        # 让 _RANDOM.uniform 总是返回 5.0 (即最大正向 jitter).
+        # delay = base(10) + 5 = 15 → 修复后必须 clamp 到 10.
+        with patch.object(_resil._RANDOM, "uniform", return_value=5.0):
+            delay = cfg.calculate_delay(attempt=1)
+            expect_le(
+                delay,
+                cfg.max_delay,
+                f"delay={delay} 必须 <= max_delay={cfg.max_delay}",
+            )
+
+    @staticmethod
+    def test_delay_non_negative_with_extreme_negative_jitter() -> None:
+        """极端负 jitter 必须 clamp 到 0, 不变负."""
+        from unittest.mock import patch
+
+        from corepkg.runtime import resilience as _resil
+
+        cfg = RetryConfig(
+            base_delay=5.0, max_delay=30.0, backoff_factor=2.0, jitter=0.9
+        )
+        with patch.object(_resil._RANDOM, "uniform", return_value=-100.0):
+            delay = cfg.calculate_delay(attempt=0)
+            expect_ge(
+                delay,
+                0.0,
+                f"delay={delay} 必须 >= 0 (极端负 jitter 应被 clamp 到 0)",
+            )
+
+
+# ============================================================
+# P0-10: NonRetryableError 立即 re-raise, 不重试
+# ============================================================
+#
+# 历史 bug: ``with_retry`` 捕获所有 ``Exception`` (含 ``KeyError``, ``TypeError``,
+# 业务数据完整性错误), 浪费 backoff 延迟. 现业务方可 raise NonRetryableError
+# 显式声明"不应重试", 立即 re-raise 不计入 attempt 计数.
+
+
+class _TestP0NonRetryable:
+    """P0-10: NonRetryableError 必须立即 raise, 不进入重试循环."""
+
+    @pytest.mark.asyncio
+    @staticmethod
+    async def test_non_retryable_error_not_retried() -> None:
+        attempts = 0
+
+        async def coro() -> None:
+            nonlocal attempts
+            attempts += 1
+            raise NonRetryableError("data integrity error")
+
+        with pytest.raises(NonRetryableError):
+            await with_retry(
+                coro, config=RetryConfig(max_attempts=5, base_delay=0.01)
+            )
+
+        expect_equal(
+            attempts,
+            1,
+            "NonRetryableError 必须只尝试 1 次, 不进入 backoff",
+        )
+
+    @pytest.mark.asyncio
+    @staticmethod
+    async def test_normal_exception_still_retried() -> None:
+        """非 NonRetryableError 仍按原有重试逻辑, 验证未误伤."""
+        attempts = 0
+
+        async def coro() -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
+                raise OSError("transient")
+            return "ok"
+
+        result = await with_retry(
+            coro, config=RetryConfig(max_attempts=5, base_delay=0.001)
+        )
+        expect_equal(attempts, 3, "OSError 应被重试至第 3 次成功")
+        expect_equal(result, "ok", "最终结果应正确")
+
+
+TestP0RetryDelayBound = _TestP0RetryDelayBound
+TestP0NonRetryable = _TestP0NonRetryable

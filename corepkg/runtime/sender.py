@@ -30,12 +30,14 @@ from corepkg.contracts.intent import (
     AnyIntent,
     AuditLogIntent,
     Intent,
+    RememberIntent,
     SendFileIntent,
     SendImageIntent,
     SendTextIntent,
     send_file,
     send_image,
     send_text,
+    stamp_intent,
 )
 from corepkg.runtime.events import AuditLogRaised
 from corepkg.runtime.logging import get_logger
@@ -72,13 +74,9 @@ class IntentExecutionError(RuntimeError):
 
 
 # 全局默认重试配置
-DEFAULT_RETRY_CONFIG = RetryConfig(
-    max_attempts=3,
-    base_delay=1.0,
-    max_delay=30.0,
-    backoff_factor=2.0,
-    jitter=0.3,
-)
+# RetryConfig 的默认值与之完全一致，此常量仅作显式命名导出，
+# 兼容公共 API。建议直接用 RetryConfig()。
+DEFAULT_RETRY_CONFIG = RetryConfig()
 
 
 @dataclass(frozen=True)
@@ -159,15 +157,23 @@ class _Sender:
     def _record(self, intent: AnyIntent) -> AnyIntent:
         """把 Intent 注入 env_id + trace_id 并累积.
 
-        使用 msgspec.structs.replace 替换 dataclasses.replace.
+        行为差异备忘: :func:`stamp_intent` 的语义是"上游空才回填, 已存在就保留";
+        :meth:`_record` 历史上是 ``env.id or intent.env_id``, 即"上游优先, 空才回填".
+        二者在 :class:`Sender` 的实际使用场景 (都是 ``send_text/image/file`` 工厂
+        函数生成的全新 Intent, env_id/trace_id 为空字符串) 下完全等价, 因此
+        :meth:`_record` 借用 :func:`stamp_intent` 的实现 + "无变化返回原对象" 优化.
+
+        如果有调用方手动构造 Intent 并传进来 (目前没有), 注意 stamp_intent 会
+        保留 Intent 原值, 与旧 ``or`` 行为不同. 但此类用法历史上不存在, 视为
+        内部契约.
 
         Returns:
             已 stamp 的 Intent.
         """
-        stamped = msgspec.structs.replace(
+        stamped: AnyIntent = stamp_intent(  # type: ignore[assignment]
             intent,
-            env_id=self._env.id or intent.env_id,
-            trace_id=self._env.trace_id or intent.trace_id,
+            env_id=self._env.id,
+            trace_id=self._env.trace_id,
         )
         self._recorded_intents.append(stamped)
         return stamped
@@ -598,9 +604,14 @@ async def apply_intents(
     remember_count = 0
     for idx in plan.skipped:
         intent = intents[idx]
-        if intent.kind == "audit_log":
+        # 用 isinstance 做类型安全检查，不依赖字符串比较
+        # 历史实现用 intent.kind == "audit_log" 字符串比较，
+        # 若有人手动构造 kind 值错误的 Intent 会绕过审计逻辑。
+        # isinstance 检查与 Rust orchestrator.plan() 的 intent_dicts["kind"]
+        # 保持一致，是真正的类型契约。
+        if isinstance(intent, AuditLogIntent):
             audit_count += 1
-            if bus is not None and isinstance(intent, AuditLogIntent):
+            if bus is not None:
                 event = AuditLogRaised(
                     action=str(intent.payload.get("action", "")),
                     payload=dict(intent.payload),
@@ -610,14 +621,14 @@ async def apply_intents(
                 )
                 # dispatch() 返回 Task,Fire-and-forget;失败由 EventBus._safe 隔离.
                 bus.dispatch(event)
-            elif bus is None:
+            else:
                 logger.warning(
                     "audit_log 无 bus 配置,事件被丢弃 | action=%s | env_id=%s",
                     intent.payload.get("action", ""),
                     intent.env_id,
                 )
             merged = merged.merge(SendResult(succeeded=1))
-        elif intent.kind == "remember":
+        elif isinstance(intent, RememberIntent):
             remember_count += 1
             merged = merged.merge(SendResult(succeeded=1))
 

@@ -378,3 +378,72 @@ TestHealthMonitorBasics = _TestHealthMonitorBasics
 TestHealthMonitorPeerStatus = _TestHealthMonitorPeerStatus
 TestHealthStatus = _TestHealthStatus
 TestPhiAccrualEndToEnd = _TestPhiAccrualEndToEnd
+
+
+# ============================================================
+# P0-9: PhiAccrualMonitor.record_heartbeat 不污染 history
+# ============================================================
+#
+# 历史 bug: 短 interval 被 max(_, _min_interval) 抬高; 长 interval 被
+# min(_, _min_interval) 钳短. 两次 clamp 都让 history 偏离真实分布, phi
+# 计算靠不住的 mean. 修复: 短 interval 直接记录, 长 interval (认为冷启动
+# / 网络断) 整体丢弃. 另: 时钟回退 (interval<0) 不记录.
+
+
+class _TestP0PhiHistoryNoPollution:
+    """P0-9: history 必须反映真实 interval, 严禁 clamp 抬高."""
+
+    @staticmethod
+    def test_short_interval_not_clamped_to_min() -> None:
+        """0.05s 的真实短间隔必须被原样记录, 不应被钳到 _min_interval."""
+        monitor = PhiAccrualMonitor(min_interval=1.0)
+        env = "node_a"
+        now = time.time()
+        monitor.record_heartbeat(env, timestamp=now)
+        # 第二次心跳: 间隔 0.05s
+        monitor.record_heartbeat(env, timestamp=now + 0.05)
+        history = monitor._histories[env]
+        expect_equal(
+            len(history),
+            1,
+            "history 应只记录 1 个真实 interval (0.05), 不被钳到 _min_interval=1.0",
+        )
+        expect_true(
+            abs(history[0] - 0.05) < 0.001,
+            f"history[0] 应接近 0.05, 实际 {history[0]}",
+        )
+
+    @staticmethod
+    def test_extreme_long_interval_dropped_not_clamped() -> None:
+        """异常长 interval (> history_size * 60s) 必须被丢弃, 不钳到下界."""
+        monitor = PhiAccrualMonitor(min_interval=1.0, history_size=10)
+        env = "node_a"
+        now = time.time()
+        monitor.record_heartbeat(env, timestamp=now)
+        # 间隔 99999s: 远超 history_size * 60 (= 600s), 视为冷启动直接丢.
+        monitor.record_heartbeat(env, timestamp=now + 99999)
+        history = monitor._histories[env]
+        expect_equal(
+            len(history),
+            0,
+            "异常长 interval 必须被丢弃, history 应为空",
+        )
+
+    @staticmethod
+    def test_clock_backward_skipped() -> None:
+        """interval < 0 (时钟回退) 必须跳过, 不写入 history."""
+        monitor = PhiAccrualMonitor()
+        env = "node_a"
+        now = time.time()
+        monitor.record_heartbeat(env, timestamp=now)
+        # 时钟回退: timestamp 早于上一跳
+        monitor.record_heartbeat(env, timestamp=now - 5.0)
+        history = monitor._histories[env]
+        expect_equal(
+            len(history),
+            0,
+            "时钟回退的 interval 必须跳过, 不污染 history",
+        )
+
+
+TestP0PhiHistoryNoPollution = _TestP0PhiHistoryNoPollution

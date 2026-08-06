@@ -117,14 +117,25 @@ class _ReconnectFSM:
     async def _sleep_backoff(self, base: float) -> None:
         """根据 _use_anyio 切换 sleep 后端, 带 jitter.
 
+        P0-8 fix: 历史实现 ``sleep_for = base + uniform(-jitter, +jitter)``
+        不 clamp 到 ``max_delay``, 当 base 接近 max_delay 时, jitter 可能
+        让 sleep 远超 max_delay (eg. base=30, jitter=±9 -> sleep 可能达 39s).
+
+        现在: 先按 max_delay clamp base, 再加 jitter, 最后再次 clamp 到
+        max_delay 并保证非负.
+
         Args:
             base: 退避基准秒数.
         """
         if self._stopped:
             return
         self.state = self.STATE_BACKOFF
-        jitter = base * self.jitter
-        sleep_for = base + _JITTER_RNG.uniform(-jitter, jitter)
+        # clamp base 防止上游传入超界值
+        safe_base = min(max(0.0, base), self.max_delay)
+        jitter = safe_base * self.jitter
+        sleep_for = safe_base + _JITTER_RNG.uniform(-jitter, jitter)
+        # 再 clamp 一次, 防止 jitter 后超界
+        sleep_for = max(0.0, min(sleep_for, self.max_delay))
         if self._use_anyio:
             await anyio.sleep(sleep_for)
         else:

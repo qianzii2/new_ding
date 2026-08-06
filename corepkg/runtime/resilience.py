@@ -235,10 +235,6 @@ class CircuitBreakerRegistry:
         return name in self._cache
 
 
-# 类型别名
-CircuitState = object  # 未使用,保留兼容
-
-
 class CircuitOpenError(Exception):
     """熔断器打开异常.
 
@@ -261,6 +257,30 @@ class CircuitOpenError(Exception):
 # =============================================================================
 
 
+class NonRetryableError(Exception):
+    """不应被 with_retry 重试的异常标记.
+
+    P0-10 fix: 历史 ``with_retry`` 捕获所有 ``Exception`` 进行重试, 包括
+    ``KeyError`` / ``ValueError`` / ``TypeError`` 等纯业务/数据完整性错误.
+    这些错误重试只会浪费 backoff 延迟. 调用方可在业务异常中继承此类,
+    ``with_retry`` 会立即 re-raise, 不进入下一次重试.
+
+    Example::
+
+        class StaleConfig(NonRetryableError):
+            pass
+
+        async def load_config():
+            data = await fetch()
+            if data["schema"] != EXPECTED:
+                raise StaleConfig("schema mismatch")
+            return data
+
+        await with_retry(load_config, config=RetryConfig(max_attempts=5))
+        # -- 第一次失败立刻 raise, 不再尝试.
+    """
+
+
 @dataclass
 class RetryConfig:
     """重试配置."""
@@ -274,18 +294,21 @@ class RetryConfig:
     def calculate_delay(self, attempt: int) -> float:
         """计算退避延迟.
 
+        P0-7 fix: 历史实现 ``delay = min(...) + jitter_uniform(-range, +range)``
+        把 jitter 加在 clamp 之后, 可能突破 ``max_delay`` (eg. delay=30, jitter=±9
+        -> 实测 39). 现改为: 先加 jitter, 再 clamp 到 ``max_delay``, 永不超界.
+
         Args:
-            attempt: 当前重试次数.
+            attempt: 当前重试次数 (从 0 开始).
 
         Returns:
-            float: 退避延迟秒数.
+            float: 退避延迟秒数, 范围 ``[base_delay*(1-jitter), max_delay]``.
         """
-        delay = min(
-            self.base_delay * (self.backoff_factor**attempt),
-            self.max_delay,
-        )
-        jitter_range = delay * self.jitter
-        return delay + _RANDOM.uniform(-jitter_range, jitter_range)
+        base = self.base_delay * (self.backoff_factor**attempt)
+        jitter_range = base * self.jitter
+        jittered = base + _RANDOM.uniform(-jitter_range, jitter_range)
+        # clamp to max_delay 防止 jitter 突破上限; 同时保证非负 (jitter 可能为负).
+        return max(0.0, min(jittered, self.max_delay))
 
 
 @dataclass
@@ -336,6 +359,10 @@ async def with_retry[T](
         try:
             result = await coro()
         except CircuitOpenError:
+            raise
+        except NonRetryableError:
+            # P0-10 fix: 调用方显式声明"不应重试" (业务异常/认证错误/
+            # 数据完整性错误等). 立即 re-raise, 不计入 attempt 计数, 也不 sleep.
             raise
         except Exception:
             if circuit_breaker:
@@ -417,7 +444,6 @@ __all__ = [
     "CircuitBreakerConfig",
     "CircuitBreakerRegistry",
     "CircuitOpenError",
-    "CircuitState",
     "RetryConfig",
     "create_breaker",
     "create_registry",

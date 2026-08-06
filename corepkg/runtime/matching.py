@@ -496,7 +496,11 @@ class _HandlerGroup:
             )
             return None
         wf_intents = await workflow.dispatch_workflow(env, spec.workflow_name or spec.name)
-        return [self._stamp(i, env, spec) for i in wf_intents]
+        fallback = spec.send_to[0] if spec.send_to else None
+        return [
+            stamp_intent(i, env_id=env.id, trace_id=env.trace_id, fallback_target=fallback)
+            for i in wf_intents
+        ]
 
     async def _handle_regular(
         self,
@@ -551,41 +555,13 @@ class _HandlerGroup:
         sender_intents**; 这是隐藏的数据丢失路径, 现在去掉.
         """
         result_intents: list[Intent] = []
-        if isinstance(result, list):
-            result_intents.extend(
-                self._stamp(i, env, spec) for i in result if isinstance(i, Intent)
-            )
-        elif isinstance(result, Intent):
-            result_intents.append(self._stamp(result, env, spec))
-        return result_intents + list(sender.intents())
-
-    @staticmethod
-    def _stamp(intent: Intent, env: Envelope, spec: HandlerSpec | None = None) -> Intent:
-        """把 envelope.id 注入 Intent.env_id, 并在 target 缺省时按 spec.send_to 兜底.
-
-        仅当 ``env_id`` 为空时才设置 env_id; ``trace_id`` 独立判断,
-        handler 主动设置的值不会被覆盖. 行为与 ``app._container._stamp_intent``
-        对齐 (都是"独立空值判断"), 修复了早期实现里"env_id 空就把 trace_id 也
-        一起盖"的隐藏 bug.
-
-        实际逻辑下沉到 :func:`corepkg.contracts.intent.stamp_intent`,
-        这里仅做 envelope -> 参数翻译, 避免两处并行实现漂移.
-
-        Args:
-            intent: handler / workflow 返回的 Intent.
-            env: 触发的 envelope.
-            spec: 可选, handler spec, 用于 ``send_to`` 兜底.
-
-        Returns:
-            Intent: 已注入元信息的新 Intent (若原本已存在则保留原值).
-        """
         fallback = spec.send_to[0] if spec is not None and spec.send_to else None
-        return stamp_intent(
-            intent,
-            env_id=env.id,
-            trace_id=env.trace_id,
-            fallback_target=fallback,
-        )
+        stamp = lambda i: stamp_intent(i, env_id=env.id, trace_id=env.trace_id, fallback_target=fallback)
+        if isinstance(result, list):
+            result_intents.extend(stamp(i) for i in result if isinstance(i, Intent))
+        elif isinstance(result, Intent):
+            result_intents.append(stamp(result))
+        return result_intents + list(sender.intents())
 
     @staticmethod
     async def _invoke(

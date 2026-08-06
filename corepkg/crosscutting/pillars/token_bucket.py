@@ -51,6 +51,7 @@ class TokenBucketRateLimiter:
             msg = "corecore Rust 扩展未正确编译,TokenBucketRateLimiter 不可用"
             raise ImportError(msg)
         self._impl = _RUST_TOKEN_BUCKET(rate=rate, capacity=capacity)
+        self._rate = float(rate)
         self._capacity = capacity
 
     def check(
@@ -78,11 +79,23 @@ class TokenBucketRateLimiter:
         支持的参数:
             rate (float): 每秒产生 token 数.
             capacity (int): 桶容量.
+
+        WARNING: 历史 bug 修复 -- 早期版本把 ``rate`` 错写到
+        ``self._capacity`` 字段 (rate=浮点 token/s 与 capacity=整型桶大小互窜).
+        现拆分到 ``self._rate`` / ``self._capacity`` 并下发到 Rust 侧.
         """
         if "rate" in kwargs:
-            self._capacity = kwargs["rate"]
+            new_rate = float(kwargs["rate"])
+            self._rate = new_rate
+            setter = getattr(self._impl, "set_rate", None)
+            if callable(setter):
+                setter(new_rate)
         if "capacity" in kwargs:
-            self._capacity = kwargs["capacity"]
+            new_cap = int(kwargs["capacity"])
+            self._capacity = new_cap
+            setter = getattr(self._impl, "set_capacity", None)
+            if callable(setter):
+                setter(new_cap)
 
     def get_usage(self, env: Envelope) -> int:
         """获取当前使用量.

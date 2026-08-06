@@ -68,7 +68,13 @@ class _CommandBus:
         Args:
             cmd_type: 命令类型.
             handler: 处理函数.
+
+        Raises:
+            ValueError: 如果该命令类型已被订阅（防止意外覆盖）。
         """
+        if cmd_type in self._handlers:
+            msg = f"CommandBus 重复订阅 | type={cmd_type.__name__}"
+            raise ValueError(msg)
         self._handlers[cmd_type] = handler
         logger.debug(
             "CommandBus subscribe | type=%s | handler=%s",

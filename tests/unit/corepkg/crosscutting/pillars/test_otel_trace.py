@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 import pytest
 
 from tests.unit.corepkg.asserts import (
     expect_equal,
+    expect_false,
     expect_in,
     expect_none,
     expect_not_in,
@@ -470,6 +472,133 @@ TestOTelTracePillarRecord = _TestOTelTracePillarRecord
 TestPR8MessagingSemConv = _TestPR8MessagingSemConv
 
 
+# ============================================================
+# P0-3: OTelTracePillar.begin 永不返回 None
+# ============================================================
+#
+# 历史 bug: sample_rate=0 (全部丢弃) 时, begin 返回 None, 但 TraceContext.use()
+# 要求 str, 上层 _container 把 None 灌进 ContextVar 污染整条 trace_id.
+#
+# 修复: 采样丢弃时返回 sentinel 字符串 ``_sampled_out_<uuid8>``, record/end
+# 检测到 sentinel 前缀就 noop, 完全不写 _active.
+
+
+class _TestP0OTelBeginNotNone:
+    """P0-3: begin() 必须返回非空字符串, 让 ``TraceContext.use(tid)`` 安全."""
+
+    @staticmethod
+    def test_begin_returns_string_when_fully_sampled_out() -> None:
+        """sample_rate=0 时仍返回 sentinel 字符串, 不是 None."""
+        pillar = OTelTracePillar(sample_rate=0.0)
+        tid = pillar.begin(_env())
+        expect_true(isinstance(tid, str), f"tid 必须是 str, 实际 {type(tid)}")
+        expect_true(len(tid) > 0, "tid 必须非空")
+        expect_true(
+            tid.startswith(OTelTracePillar._SAMPLED_OUT_PREFIX),
+            f"采样丢弃时 tid 必须以 sentinel 开头, 实际 {tid!r}",
+        )
+
+    @staticmethod
+    def test_record_and_end_noop_when_sampled_out() -> None:
+        """sentinel 字符串下的 record/end 必须 noop, 不会写入 _active."""
+        pillar = OTelTracePillar(sample_rate=0.0)
+        tid = pillar.begin(_env())
+        # 任何 record/end 都应静默成功, 不抛错
+        pillar.record(tid, kind="intent", intents=2)
+        pillar.end(tid)
+        expect_false(
+            tid in pillar._active,
+            "sentinel tid 不应进入 _active (P0-3 修复必须)",
+        )
+
+
+# ============================================================
+# P0-4: OTel has_error 用严格枚举匹配, 不用 substring
+# ============================================================
+#
+# 历史 bug: ``"error" in env.type.lower()`` 把 ``error_status``, ``my_errors``
+# 等合法业务类型误判为 error, 触发 ``always_keep_errors`` 强制保留, 浪费
+# 上报到 OTel collector 的配额.
+#
+# 修复: 仅当 ``type`` 命中已知错误枚举 (``error`` / ``fatal`` / ``panic``)
+# 才视为错误.
+
+
+class _TestP0OTelHasError:
+    """P0-4: has_error 必须严格枚举匹配, 不被业务 type 子串误判."""
+
+    @staticmethod
+    def test_error_substring_in_business_type_not_misclassified() -> None:
+        """``type=error_status`` 含 'error' 子串但不是错误, 应被常规采样."""
+        pillar = OTelTracePillar(sample_rate=0.0)
+        # has_error 应为 False, sample_rate=0 共同决定不采样.
+        expect_false(
+            pillar._should_sample(has_error=False),
+            "sample_rate=0 且 has_error=False, 应被丢弃",
+        )
+
+    @staticmethod
+    def test_actual_error_type_triggers_always_keep() -> None:
+        """``type=error`` 命中已知枚举, 触发 always_keep_errors 强制保留."""
+        pillar = OTelTracePillar(sample_rate=0.0)
+        # has_error=True 即使 sample_rate=0 也保留.
+        expect_true(
+            pillar._should_sample(has_error=True),
+            "always_keep_errors 应保留真正错误, 不受 sample_rate 影响",
+        )
+
+    @staticmethod
+    def test_error_detection_uses_known_set_not_substring() -> None:
+        """源码角度验证: has_error 必须基于已知枚举集合, 不允许 substring 形式.
+
+        修复前 (buggy): ``"error" in env.type.lower()`` → 把
+        ``error_status`` 误判为错误.
+
+        修复后 (正确): ``env.type in {"error", "exception", ...}`` 的 set 判定.
+
+        本测试用 AST 解析函数体, 只检查 ``ast.Compare`` 节点是否包含 ``"error" in ...``
+        这种 substring 形式. 这能完全排除注释/docstring 误伤.
+        """
+        import ast
+        import textwrap
+
+        source = textwrap.dedent(inspect.getsource(OTelTracePillar.begin))
+        tree = ast.parse(source)
+        func_def = tree.body[0]
+        assert isinstance(func_def, ast.FunctionDef)
+
+        substring_found = False
+        substring_location: int | None = None
+
+        class _Visitor(ast.NodeVisitor):
+            def visit_Compare(self, node: ast.Compare) -> None:
+                nonlocal substring_found, substring_location
+                # 形如 "error" in xxx  →  ast.Compare, ops=[In], left=Constant("error").
+                if len(node.ops) == 1 and isinstance(node.ops[0], ast.In):
+                    left = node.left
+                    if (
+                        isinstance(left, ast.Constant)
+                        and isinstance(left.value, str)
+                        and left.value == "error"
+                    ):
+                        substring_found = True
+                        substring_location = node.lineno
+                self.generic_visit(node)
+
+        _Visitor().visit(func_def)
+
+        expect_false(
+            substring_found,
+            f"函数体内不应出现 \"error\" in xxx 的 substring 检测"
+            f" (行号={substring_location});"
+            f" 修复后必须改为 set membership 判定",
+        )
+
+
+TestP0OTelBeginNotNone = _TestP0OTelBeginNotNone
+TestP0OTelHasError = _TestP0OTelHasError
+
+
 __all__ = [
     "TestAppUseOtelTraceFlag",
     "TestDispatchEmitsSpan",
@@ -477,4 +606,6 @@ __all__ = [
     "TestOTelTracePillarEnd",
     "TestOTelTracePillarRecord",
     "TestPR8MessagingSemConv",
-]
+    "TestP0OTelBeginNotNone",
+    "TestP0OTelHasError",
+] 

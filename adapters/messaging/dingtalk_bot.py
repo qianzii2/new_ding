@@ -221,13 +221,31 @@ class _BotInstance:
             logger.warning("bot=%s 无法解析 window=%r", self.name, window)
             return False
         open_id = self._windows[resolved]
-        if pathlib.Path(path_or_url).is_absolute():
+
+        # P0-12 fix: 历史实现 ``pathlib.Path(s).is_absolute()`` 用绝对路径判定,
+        # 但相对路径 ``foo.png`` 会被当 URL, DingTalk 服务端拿不到.
+        # 改为: URL scheme 优先 (http/https/oss/...), 本地路径必须存在且 is_absolute.
+        is_url = bool(path_or_url) and (
+            path_or_url.startswith(("http://", "https://", "oss://", "s3://", "ftp://"))
+        )
+        if is_url:
+            photo_url = path_or_url
+        else:
+            p_obj = pathlib.Path(path_or_url)
+            if not p_obj.is_absolute():
+                logger.warning(
+                    "bot=%s 图片路径必须是绝对路径或 http(s) URL, 收到: %s",
+                    self.name,
+                    path_or_url,
+                )
+                return False
+            if not p_obj.exists():
+                logger.warning("bot=%s 图片文件不存在: %s", self.name, path_or_url)
+                return False
             media_id = self._upload_file(path_or_url, _file_kind(path_or_url))
             if not media_id:
                 return False
             photo_url = media_id
-        else:
-            photo_url = path_or_url
         return self._org_group_send(open_id, "sampleImageMsg", json.dumps({"photoURL": photo_url}))
 
     async def send_file(self, path: str, *, window: str | None = None) -> bool:

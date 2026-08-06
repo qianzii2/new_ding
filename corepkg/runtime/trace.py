@@ -87,9 +87,16 @@ def reset_trace_id(token: Token[str]) -> None:
 
     Args:
         token: set_trace_id 返回的 token.
+
+    注意: ContextVar Token 只能使用一次。如果 token 已被使用，忽略错误。
     """
-    with contextlib.suppress(LookupError, ValueError):
+    try:
         _trace_var.reset(token)
+    except (LookupError, ValueError, RuntimeError):
+        # LookupError: ContextVar 不存在
+        # ValueError: token 无效
+        # RuntimeError: Token 已被使用过
+        pass
 
 
 __all__ = ["TraceContext", "current_trace_id", "reset_trace_id", "set_trace_id"]

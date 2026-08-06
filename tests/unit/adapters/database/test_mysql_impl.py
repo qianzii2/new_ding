@@ -160,7 +160,58 @@ class _TestMySqlTransactionManagement:
         mock_pool.wait_closed.assert_called_once()
 
 
+# ---------------------------------------------------------------------------
+# P0-5: DML execute() / executemany() 路径必须调用 _run_hooks_after
+# ---------------------------------------------------------------------------
+#
+# 历史 bug: PG/MySQL 的 execute()/executemany() 路径漏调 after_query 钩子,
+# 让 audit / metrics 等依赖 ``after_query`` 的横切关注点对 DML 不可见.
+#
+# 修复:
+# - 在 execute() 末尾追加 ``await self._run_hooks_after(sql, params, DbResult(...))``
+# - MySQL executemany() 同样处理.
+#
+# 本测试通过 inspect.getsource 静态校验源码, 不依赖真实数据库连接, 避免
+# 测试环境需要 aiomysql + 真实 MySQL 实例.
+
+
+class _TestP0MySqlHooksAfterExecute:
+    """P0-5: MySQL DML 路径必须调用 after_query 钩子."""
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_execute_invokes_after_hook() -> None:
+        import inspect
+
+        from adapters.database.mysql_impl import MySqlClient
+
+        src = inspect.getsource(MySqlClient.execute)
+        assert "_run_hooks_after" in src, (
+            "MySqlClient.execute 必须调用 _run_hooks_after (P0-5 修复)"
+        )
+        # 包成 DbResult 让钩子看到 affected_rows, 与 query() 路径语义一致.
+        assert "DbResult" in src, (
+            "MySqlClient.execute 应包 DbResult 传给 _run_hooks_after"
+        )
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_executemany_invokes_after_hook() -> None:
+        import inspect
+
+        from adapters.database.mysql_impl import MySqlClient
+
+        src = inspect.getsource(MySqlClient.executemany)
+        assert "_run_hooks_after" in src, (
+            "MySqlClient.executemany 必须调用 _run_hooks_after (P0-5 修复)"
+        )
+
+
 # 类别名（pytest 自动发现）
 TestMySqlTransactionManagement = _TestMySqlTransactionManagement
+TestP0MySqlHooksAfterExecute = _TestP0MySqlHooksAfterExecute
 
-__all__ = ["TestMySqlTransactionManagement"]
+__all__ = [
+    "TestMySqlTransactionManagement",
+    "TestP0MySqlHooksAfterExecute",
+]

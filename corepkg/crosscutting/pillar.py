@@ -85,7 +85,15 @@ class AutoInjectable(Protocol):
 
 
 class MatchPillar(Protocol):
-    """根据 envelope 查找候选 handler 列表的钩子."""
+    """根据 envelope 查找候选 handler 列表的钩子.
+
+    .. deprecated::
+        仓库内部已无任何 caller 实现/安装此 Protocol (``Container.match``
+        字段长期为 None). 保留仅为兼容外部读 README/GUIDE 的用户:
+        后续真要扩展 handler 预筛, 推荐改用 ``TopicRouterPillar`` 或自定义
+        ``Container.handlers.add_specs`` 前的筛选函数. 下个主版本 (v9)
+        会移除. 不要在 v8.x 范围里新加调用方.
+    """
 
     def find(self, env: Envelope) -> list[Any]:
         """返回与 envelope 匹配的候选 handler 列表."""
@@ -208,6 +216,10 @@ class Container:
 
     def __post_init__(self) -> None:
         """初始化 handlers; 延迟 import 是为了避免循环依赖."""
+        # dispatch_evt 默认 None: 由 App.after_container() 通过 set_dispatch_evt() 注入.
+        # 历史上 ``App._container`` 走 ``self.container.handlers._dispatch_evt = ...`` 这种
+        # 戳私有属性的写法; 现在通过 :meth:`set_dispatch_evt` 公开 API, 防止后续 refactor
+        # 把 ``_dispatch_evt`` 重命名/移除时把 App 一起拖崩.
         object.__setattr__(self, "handlers", HandlerGroup(bus=self.bus))
 
     match: MatchPillar | None = None
@@ -317,6 +329,20 @@ class Container:
             msg = f"pillar {name!r} 未安装"
             raise RuntimeError(msg)
         return v
+
+    def set_dispatch_evt(self, dispatch_evt: Any) -> None:
+        """把 App 的事件回调注入到 ``self.handlers``, 取代戳私有属性.
+
+        历史: 旧 ``App._container`` 走 ``self.container.handlers._dispatch_evt = ...``
+        这种方式直接戳 ``_HandlerGroup._dispatch_evt``. 现在 App 持有事件回调
+        句柄, 通过公开 API 注入, 内部属性重命名/重构时不再牵连 App.
+
+        Args:
+            dispatch_evt: App._emit 风格的回调, 接收事件对象, 在 App 任务生命周期
+                内被调用.
+        """
+        # Container 已经初始化好 handlers, 直接赋值; 没有任何 dataclass 字段被影响.
+        self.handlers._dispatch_evt = dispatch_evt  # type: ignore[attr-defined]
 
 
 __all__ = [

@@ -138,11 +138,16 @@ class _TopicRegistry:
     def subscribe(self, topic: SemanticTopic, handler: Callable[..., Any]) -> None:
         """注册 handler 到 topic. 同一个 topic 允许多 handler (类似 pubsub).
 
+        重复订阅同一 handler 时会去重，保持幂等性。
+
         Args:
             topic: 订阅 topic.
             handler: 回调函数.
         """
-        self._handlers.setdefault(topic, []).append(handler)
+        bucket = self._handlers.setdefault(topic, [])
+        # 去重: 如果 handler 已存在，不追加
+        if handler not in bucket:
+            bucket.append(handler)
 
     def unsubscribe(self, topic: SemanticTopic, handler: Callable[..., Any]) -> None:
         """取消订阅.
