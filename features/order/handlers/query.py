@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     rules=[RegexRule(r"^/订单\s+(\S+)\s*$")],
     send_to=[Target(kind="bot", name="default", window="default")],
     priority=10,
+    allow_echo=True,
 )
 async def order_query(
     env: Envelope,

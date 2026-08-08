@@ -136,6 +136,61 @@ class _ErpInstance:
         )
         raise NotImplementedError(msg)
 
+    async def send_ding(
+        self,
+        receivers: list[str],
+        content: str,
+        *,
+        remind_type: int = 1,
+        call_voice: bool = False,
+    ) -> str | None:
+        """发送 Ding 强提醒.
+
+        ERP WebSocket 协议不支持 Ding 功能，直接返回 None。
+
+        Returns:
+            str | None: 始终返回 None，表示不支持.
+        """
+        logger.debug("ErpInstance.send_ding 未实现 | erp=%s", self.name)
+        return None
+
+    async def send_card(
+        self,
+        template_id: str,
+        card_data: dict[str, Any],
+        *,
+        callback_type: str = "STREAM",
+        callback_route_key: str = "",
+        at_sender: bool = False,
+        at_all: bool = False,
+        support_forward: bool = True,
+    ) -> str | None:
+        """发送交互卡片.
+
+        ERP WebSocket 协议不支持交互卡片，直接返回 None。
+
+        Returns:
+            str | None: 始终返回 None，表示不支持.
+        """
+        logger.debug("ErpInstance.send_card 未实现 | erp=%s", self.name)
+        return None
+
+    async def query_read_status(
+        self,
+        process_query_key: str,
+        *,
+        window: str | None = None,
+    ) -> Any:
+        """查询消息已读状态.
+
+        ERP WebSocket 协议不支持已读查询，直接返回 None。
+
+        Returns:
+            None: 始终返回 None，表示不支持.
+        """
+        logger.debug("ErpInstance.query_read_status 未实现 | erp=%s", self.name)
+        return None
+
     async def stop(self) -> None:
         """停止并关闭 WebSocket 连接.."""
         if self._ws is not None:

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from corepkg.contracts.envelope import Envelope
+    from corepkg.contracts.intent import ReadStatusResult
 
 
 class MessageChannel(Protocol):
@@ -36,6 +37,71 @@ class MessageChannel(Protocol):
 
     async def send_file(self, path: str, **kw: Any) -> bool:
         """发送文件, 返回是否发送成功."""
+        ...
+
+    async def send_ding(
+        self,
+        receivers: list[str],
+        content: str,
+        *,
+        remind_type: int = 1,
+        call_voice: bool = False,
+    ) -> str | None:
+        """发送 Ding 强提醒.
+
+        Args:
+            receivers: 用户 staff_id 列表.
+            content: 提醒内容.
+            remind_type: 提醒类型 (1=管理员指定, 2=所有人).
+            call_voice: 是否语音提醒.
+
+        Returns:
+            str | None: 成功返回 ding_id，失败返回 None.
+        """
+        ...
+
+    async def send_card(
+        self,
+        template_id: str,
+        card_data: dict[str, Any],
+        *,
+        callback_type: str = "STREAM",
+        callback_route_key: str = "",
+        at_sender: bool = False,
+        at_all: bool = False,
+        support_forward: bool = True,
+    ) -> str | None:
+        """发送交互卡片.
+
+        Args:
+            template_id: 卡片模板 ID.
+            card_data: 卡片数据.
+            callback_type: 回调类型 ("STREAM" | "HTTP").
+            callback_route_key: 回调路由 key.
+            at_sender: 是否 @ 发件人.
+            at_all: 是否 @ 所有人.
+            support_forward: 是否支持转发.
+
+        Returns:
+            str | None: 成功返回 card_instance_id，失败返回 None.
+        """
+        ...
+
+    async def query_read_status(
+        self,
+        process_query_key: str,
+        *,
+        window: str | None = None,
+    ) -> "ReadStatusResult | None":
+        """查询消息已读状态.
+
+        Args:
+            process_query_key: 发送消息时返回的 process_query_key.
+            window: 目标窗口.
+
+        Returns:
+            ReadStatusResult | None: 查询结果.
+        """
         ...
 
     async def stop(self) -> None:

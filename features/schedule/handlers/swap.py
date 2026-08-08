@@ -17,8 +17,9 @@ if TYPE_CHECKING:
 @handler(
     name="swap",
     rules=[RegexRule(r"^/换班\s+(\S+)\s+(\S+)\s*$")],
-    send_to=[Target(kind="bot", name="default", window="default")],
+    send_to=[Target(kind="bot", name="老8", window="老8测试群")],
     priority=50,
+    allow_echo=True,
 )
 async def swap(
     env: Envelope,

@@ -15,6 +15,7 @@ Intent 类型安全设计:
 from __future__ import annotations
 
 from collections import UserDict
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import msgspec
@@ -30,6 +31,9 @@ IntentKind = Literal[
     "audit_log",
     "remember",
     "raise_command",
+    "send_ding",
+    "send_card",
+    "query_read_status",
 ]
 
 
@@ -127,6 +131,46 @@ class RaiseCommandIntent(Intent, frozen=True, kw_only=True):
     payload: dict[str, Any] = msgspec.field(default_factory=dict)
 
 
+class SendDingIntent(Intent, frozen=True, kw_only=True):
+    """发送 Ding 强提醒意图.
+
+    钉钉 Ding 是强提醒，会持续通知直到用户点击查看。
+    用于紧急订单、值班换班等必须送达的场景。
+    """
+
+    kind: Literal["send_ding"] = "send_ding"  # type: ignore[assignment]
+    receivers: list[str] = []  # 用户 staff_id 列表
+    content: str = ""
+    remind_type: int = 1  # 1: 管理员指定, 2: 所有人
+    call_voice: bool = False  # 是否语音提醒
+
+
+class SendCardIntent(Intent, frozen=True, kw_only=True):
+    """发送交互卡片意图.
+
+    钉钉卡片支持按钮点击回调，可用于订单确认、换班审批等场景。
+    """
+
+    kind: Literal["send_card"] = "send_card"  # type: ignore[assignment]
+    template_id: str = ""  # 卡片模板 ID
+    card_data: dict[str, Any] = msgspec.field(default_factory=dict)  # 卡片数据
+    callback_type: str = "STREAM"  # "STREAM" | "HTTP"
+    callback_route_key: str = ""  # 回调路由 key
+    at_sender: bool = False  # 是否 @ 发件人
+    at_all: bool = False  # 是否 @ 所有人
+    support_forward: bool = True  # 是否支持转发
+
+
+class QueryReadStatusIntent(Intent, frozen=True, kw_only=True):
+    """查询消息已读状态意图.
+
+    用于需要确认消息送达的场景，如值班通知、紧急广播等。
+    """
+
+    kind: Literal["query_read_status"] = "query_read_status"  # type: ignore[assignment]
+    process_query_key: str = ""
+
+
 # ---------------------------------------------------------------------------
 # 所有意图的类型别名
 # ---------------------------------------------------------------------------
@@ -139,6 +183,9 @@ AnyIntent = (
     | AuditLogIntent
     | RememberIntent
     | RaiseCommandIntent
+    | SendDingIntent
+    | SendCardIntent
+    | QueryReadStatusIntent
 )
 
 
@@ -350,6 +397,128 @@ def raise_command(
     )
 
 
+def send_ding(
+    receivers: list[str],
+    content: str,
+    *,
+    remind_type: int = 1,
+    call_voice: bool = False,
+    target: Target | None = None,
+    trace_id: str = "",
+    env_id: str = "",
+) -> SendDingIntent:
+    """构造 send_ding 意图.
+
+    钉钉 Ding 是强提醒，会持续通知直到用户点击查看。
+    用于紧急订单、值班换班等必须送达的场景。
+
+    Args:
+        receivers: 接收提醒的用户 staff_id 列表.
+        content: 提醒内容.
+        remind_type: 提醒类型 (1=管理员指定, 2=所有人).
+        call_voice: 是否语音提醒.
+        target: 发送目标 (用于日志和路由).
+        trace_id: 追踪 ID.
+        env_id: 信封 ID.
+
+    Returns:
+        SendDingIntent: Ding 强提醒意图.
+    """
+    return SendDingIntent(
+        target=target,
+        receivers=receivers,
+        content=content,
+        remind_type=remind_type,
+        call_voice=call_voice,
+        trace_id=trace_id,
+        env_id=env_id,
+    )
+
+
+def send_card(
+    template_id: str,
+    card_data: dict[str, Any],
+    *,
+    callback_type: str = "STREAM",
+    callback_route_key: str = "",
+    at_sender: bool = False,
+    at_all: bool = False,
+    support_forward: bool = True,
+    target: Target | None = None,
+    trace_id: str = "",
+    env_id: str = "",
+) -> SendCardIntent:
+    """构造 send_card 意图.
+
+    钉钉卡片支持按钮点击回调，可用于订单确认、换班审批等场景。
+
+    Args:
+        template_id: 卡片模板 ID.
+        card_data: 卡片数据.
+        callback_type: 回调类型 ("STREAM" | "HTTP").
+        callback_route_key: 回调路由 key.
+        at_sender: 是否 @ 发件人.
+        at_all: 是否 @ 所有人.
+        support_forward: 是否支持转发.
+        target: 发送目标 (用于日志和路由).
+        trace_id: 追踪 ID.
+        env_id: 信封 ID.
+
+    Returns:
+        SendCardIntent: 发送交互卡片意图.
+    """
+    return SendCardIntent(
+        target=target,
+        template_id=template_id,
+        card_data=card_data,
+        callback_type=callback_type,
+        callback_route_key=callback_route_key,
+        at_sender=at_sender,
+        at_all=at_all,
+        support_forward=support_forward,
+        trace_id=trace_id,
+        env_id=env_id,
+    )
+
+
+@dataclass(frozen=True)
+class ReadStatusResult:
+    """已读状态查询结果."""
+
+    send_status: str  # "NOT_SEND", "SENDED", "READ"
+    read_count: int  # 已读人数
+    unread_count: int  # 未读人数
+    read_user_ids: list[str]  # 已读用户 ID 列表
+
+
+def query_read_status(
+    process_query_key: str,
+    target: Target | None = None,
+    *,
+    trace_id: str = "",
+    env_id: str = "",
+) -> QueryReadStatusIntent:
+    """构造 query_read_status 意图.
+
+    用于查询消息已读状态，确认消息送达。
+
+    Args:
+        process_query_key: 发送消息时返回的 process_query_key.
+        target: 发送目标 (用于日志和路由).
+        trace_id: 追踪 ID.
+        env_id: 信封 ID.
+
+    Returns:
+        QueryReadStatusIntent: 查询已读状态意图.
+    """
+    return QueryReadStatusIntent(
+        target=target,
+        process_query_key=process_query_key,
+        trace_id=trace_id,
+        env_id=env_id,
+    )
+
+
 __all__ = [
     "AnyIntent",
     "AuditLogIntent",
@@ -360,15 +529,21 @@ __all__ = [
     "IntentKind",
     "RaiseCommandIntent",
     "RaiseCommandPayload",
+    "ReadStatusResult",
     "RememberIntent",
     "RememberPayload",
+    "SendCardIntent",
+    "SendDingIntent",
     "SendFileIntent",
     "SendImageIntent",
     "SendTextIntent",
     # 工厂函数
     "audit_log",
     "raise_command",
+    "query_read_status",
     "remember",
+    "send_card",
+    "send_ding",
     "send_file",
     "send_image",
     "send_text",

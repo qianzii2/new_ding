@@ -199,6 +199,9 @@ def _peer_from_schema(spec: PeerSpec) -> Any:
             conversation_windows=spec.conversation_windows,
             webhooks=spec.webhooks,
             default_window=spec.default_window,
+            card_templates=spec.card_templates,
+            ding_rate_limit=spec.ding_rate_limit,
+            private_chat_enabled=spec.private_chat_enabled,
         )
     if isinstance(spec, ErpPeerSpec):
         return _erp_instance(

@@ -25,6 +25,21 @@ class BotPeerSpec(BaseModel):
     conversation_windows: dict[str, str] = Field(default_factory=dict)
     webhooks: dict[str, str] = Field(default_factory=dict)
     default_window: str | None = None
+    # 新增配置
+    card_templates: dict[str, str] = Field(
+        default_factory=dict,
+        description="卡片模板 ID 映射: {name: template_id}",
+    )
+    ding_rate_limit: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+        description="每分钟 Ding 发送上限",
+    )
+    private_chat_enabled: bool = Field(
+        default=True,
+        description="是否启用私聊回复",
+    )
 
 
 class ErpPeerSpec(BaseModel):

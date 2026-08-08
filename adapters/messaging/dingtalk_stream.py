@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import threading
 import time
 from typing import Any, override
@@ -15,7 +16,7 @@ from typing import Any, override
 import dingtalk_stream
 from dingtalk_stream import CallbackHandler
 
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
 from corepkg.contracts.semantic import topic_from_type
 from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
@@ -55,6 +56,8 @@ class _DingtalkStreamSource(Source):
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._client: Any = None
+        # 卡片回调处理器注册表
+        self._card_callback_registry: dict[str, Any] = {}
 
     @override
     async def start(self, dispatch: DispatchFn) -> None:
@@ -83,11 +86,67 @@ class _DingtalkStreamSource(Source):
                 raw = await asyncio.wait_for(self._queue.get(), timeout=0.1)
             except TimeoutError:
                 continue
+
+            # 检查是否为卡片回调消息
+            callback_route_key = raw.get("callbackRouteKey", "")
+            if callback_route_key:
+                await self._handle_card_callback(raw)
+                continue
+
             env = self._build_envelope(raw)
             try:
                 await dispatch(env)
             except Exception as exc:
                 logger.warning("dispatch 异常, 已隔离 | %s: %s", type(exc).__name__, exc)
+
+    async def _handle_card_callback(self, raw: dict[str, Any]) -> None:
+        """处理卡片回调消息.
+
+        Args:
+            raw: 回调消息原始数据.
+        """
+        route_key = raw.get("callbackRouteKey", "")
+        if not route_key:
+            return
+
+        handler = self._card_callback_registry.get(route_key)
+        if not handler:
+            logger.debug("未找到卡片回调处理器 | route_key=%s", route_key)
+            return
+
+        callback_data = {
+            "card_instance_id": raw.get("outTrackId", ""),
+            "callback_route_key": route_key,
+            "action": (raw.get("action") or {}).get("text", ""),
+            "user_id": raw.get("userId", ""),
+            "user_name": raw.get("userName", ""),
+            "data": raw.get("data", {}),
+            "trace_id": raw.get("traceId", ""),
+        }
+
+        # 调用注册的处理器
+        try:
+            if asyncio.iscoroutinefunction(handler):
+                await handler(callback_data)
+            else:
+                handler(callback_data)
+        except Exception as exc:
+            logger.warning(
+                "卡片回调处理器执行失败 | route_key=%s | %s: %s",
+                route_key,
+                type(exc).__name__,
+                exc,
+            )
+
+    def register_card_callback(self, route_key: str, handler: Any) -> None:
+        """注册卡片回调处理器.
+
+        Args:
+            route_key: 回调路由 key.
+            handler: 回调处理函数 (同步或异步).
+        """
+        self._card_callback_registry[route_key] = handler
+        logger.info("注册卡片回调处理器 | bot=%s | route_key=%s", self.name, route_key)
 
     def _build_envelope(self, raw: dict[str, Any]) -> Envelope:
         # P1-B: 走 Rust parser 路径 (dict 直传, 无需 JSON 化)
@@ -96,7 +155,38 @@ class _DingtalkStreamSource(Source):
         content_obj = raw.get("text") or {}
         if isinstance(content_obj, dict):
             text = (content_obj.get("content") or "").strip()
+        # 群聊 @机器人 会带 "@机器人名 " 前缀，去掉后 handler 正则才能匹配
+        text = re.sub(r"^@\S+\s+", "", text)
         kind = _msg_kind(msgtype)
+
+        # 构造 reply_to: 复合编码会话信息, 让 BotInstance 能正确路由发送通道
+        #   session:url|cid:conv_id  → 群聊 (sessionWebhook 优先, OrgGroupSend 后备)
+        #   session:url|p2p:conv_id  → 私聊 (sessionWebhook 优先, PrivateChatSend 后备)
+        #   cid:conv_id              → 群聊 (仅 OrgGroupSend)
+        #   p2p:conv_id              → 私聊 (仅 PrivateChatSend)
+        conv_id = raw.get("conversationId")
+        conv_type = raw.get("conversationType", "")
+        session_webhook = raw.get("sessionWebhook", "")
+
+        if conv_type == "1" and conv_id:
+            conv_prefix = "p2p"
+        elif conv_type == "2" and conv_id:
+            conv_prefix = "cid"
+        else:
+            conv_prefix = None
+
+        if session_webhook and conv_prefix:
+            window: str | None = f"session:{session_webhook}|{conv_prefix}:{conv_id}"
+        elif conv_prefix and conv_id:
+            window = f"{conv_prefix}:{conv_id}"
+        else:
+            window = conv_id
+        reply_to = Target(
+            kind="bot",
+            name=self.name,
+            window=window,
+        )
+
         return Envelope(
             id=new_envelope_id(),
             type="dingtalk.message",
@@ -107,10 +197,11 @@ class _DingtalkStreamSource(Source):
             raw=raw,
             sender_name=raw.get("senderNick"),
             sender_id=raw.get("senderStaffId"),
-            conversation_id=raw.get("conversationId"),
+            conversation_id=conv_id,
             source_msg_id=raw.get("msgId"),
             trace_id=new_trace_id(),
             topic=topic_from_type("dingtalk.message"),
+            reply_to=reply_to,
         )
 
     def _run_client(self) -> None:
@@ -127,6 +218,19 @@ class _DingtalkStreamSource(Source):
         queue = self._queue
         if loop is None or queue is None:
             return
+
+        # 注入 DingtalkStreamClient 到 BotInstance（在事件循环线程中执行）
+        try:
+            loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(self._inject_client_to_bot(client))
+            )
+        except Exception as exc:
+            logger.warning(
+                "DingtalkStream %s 注入 client 到 BotInstance 失败 | %s",
+                self.name,
+                exc,
+            )
+
         try:
             adapter = CallbackAdapter(self.name, loop, queue, self._stop_event)
             client.register_callback_handler(
@@ -137,6 +241,25 @@ class _DingtalkStreamSource(Source):
         except Exception:
             logger.exception("DingtalkStream %s 线程异常", self.name)
             self._stop_event.set()
+
+    async def _inject_client_to_bot(self, client: Any) -> None:
+        """将 DingtalkStreamClient 注入到对应的 BotInstance.
+
+        Args:
+            client: DingTalkStreamClient 实例.
+        """
+        # 延迟一点等待 BotInstance 完全初始化
+        await asyncio.sleep(0.1)
+
+        # 动态导入避免循环依赖
+        from .dingtalk_bot import _BOT_INSTANCES
+
+        bot = _BOT_INSTANCES.get(self.name)
+        if bot is not None:
+            bot.set_dingtalk_stream_client(client)
+            logger.info("DingtalkStreamClient 已注入到 BotInstance | bot=%s", self.name)
+        else:
+            logger.debug("未找到对应的 BotInstance | bot=%s", self.name)
 
     @override
     async def stop(self) -> None:

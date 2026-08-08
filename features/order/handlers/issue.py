@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     send_to=[Target(kind="bot", name="default", window="default")],
     priority=30,
     block=False,
+    allow_echo=True,
 )
 def order_issue(env: Envelope, send: Sender) -> list[Intent]:
     """处理订单问题关键词.

@@ -26,14 +26,21 @@ import msgspec
 
 from corepkg._accel import get_orchestrator
 from corepkg._utils import maybe_await
+from corepkg.contracts.envelope import Target
 from corepkg.contracts.intent import (
     AnyIntent,
     AuditLogIntent,
     Intent,
+    QueryReadStatusIntent,
     RememberIntent,
+    SendCardIntent,
+    SendDingIntent,
     SendFileIntent,
     SendImageIntent,
     SendTextIntent,
+    query_read_status,
+    send_card,
+    send_ding,
     send_file,
     send_image,
     send_text,
@@ -53,7 +60,7 @@ from corepkg.runtime.resilience import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from corepkg.contracts.envelope import Envelope, Target
+    from corepkg.contracts.envelope import Envelope
     from corepkg.runtime.event import EventBus
     from corepkg.runtime.peer import PeerRegistry
 
@@ -251,19 +258,34 @@ def _resolve_targets(
 ) -> tuple[Target, ...]:
     """合并 handler_targets U env.reply_to,去重(按 kind+name),过滤 echo.
 
+    reply_to 优先: 当 (kind, name) 冲突时, 以 reply_to 的身份为准,
+    但若 reply_to 的 window 为 None 则继承 handler_target 的 window.
+    reply_to 排在前面, 作为 handler 返回值的默认回复目标.
+
     Returns:
         去重并过滤 echo 后的目标元组.
     """
-    merged: list[Target] = list(handler_targets)
+    by_key: dict[tuple[str, str], Target] = {}
     if env.reply_to is not None:
-        merged.append(env.reply_to)
-    seen: set[tuple[str, str]] = set()
-    out: list[Target] = []
-    for t in merged:
+        rt = env.reply_to
+        by_key[(rt.kind, rt.name)] = rt
+    for t in handler_targets:
         key = (t.kind, t.name)
-        if key in seen:
-            continue
-        seen.add(key)
+        if key in by_key:
+            existing = by_key[key]
+            merged_window = (
+                existing.window if existing.window is not None else t.window
+            )
+            by_key[key] = Target(
+                kind=existing.kind,
+                name=existing.name,
+                window=merged_window,
+                message_type=existing.message_type,
+            )
+        else:
+            by_key[key] = t
+    out: list[Target] = []
+    for t in by_key.values():
         if not allow_echo and env.source is not None and t.name == env.source.name:
             # 自发自收保护.
             logger.debug("skip echo target | name=%s | kind=%s", t.name, t.kind)
@@ -303,9 +325,11 @@ async def _dispatch_intent(
 ) -> Any:
     """根据 intent 类型分派到对应的 peer.* 发送方法.
 
-    发送类 Intent (SendTextIntent/SendImageIntent/SendFileIntent) 交给 peer 执行;
+    发送类 Intent (SendTextIntent/SendImageIntent/SendFileIntent/SendDingIntent/SendCardIntent)
+    交给 peer 执行;
     非发送类 Intent (AuditLogIntent/RememberIntent/RaiseCommandIntent) 不走 peer,
-    通过 IntentRaised 事件通知订阅者处理.
+    通过 IntentRaised 事件通知订阅者处理;
+    查询类 Intent (QueryReadStatusIntent) 返回查询结果.
 
     Returns:
         peer 返回值(bool 标志成功),发送类返回 True.
@@ -316,6 +340,12 @@ async def _dispatch_intent(
         return await _do_send_image(peer, intent, target)
     if isinstance(intent, SendFileIntent):
         return await _do_send_file(peer, intent, target)
+    if isinstance(intent, SendDingIntent):
+        return await _do_send_ding(peer, intent)
+    if isinstance(intent, SendCardIntent):
+        return await _do_send_card(peer, intent, target)
+    if isinstance(intent, QueryReadStatusIntent):
+        return await _do_query_read_status(peer, intent, target)
     # AuditLogIntent/RememberIntent/RaiseCommandIntent 不走 peer,
     # 由 IntentRaised 事件订阅者处理.
     logger.debug("非发送类 intent 跳过 peer fan-out | kind=%s", intent.kind)
@@ -403,6 +433,76 @@ async def _do_send_file(peer: Any, intent: SendFileIntent, target: Target | None
     """
     kwargs = _kind_specific_kwargs(target)
     return await maybe_await(peer.send_file(intent.path, **kwargs))
+
+
+async def _do_send_ding(peer: Any, intent: SendDingIntent) -> Any:
+    """调度 send_ding Intent.
+
+    Args:
+        peer: 对端实例.
+        intent: SendDingIntent.
+
+    Returns:
+        Any: 发送结果 (ding_id 或 None).
+    """
+    return await maybe_await(
+        peer.send_ding(
+            intent.receivers,
+            intent.content,
+            remind_type=intent.remind_type,
+            call_voice=intent.call_voice,
+        ),
+    )
+
+
+async def _do_send_card(peer: Any, intent: SendCardIntent, target: Target | None) -> Any:
+    """调度 send_card Intent.
+
+    Args:
+        peer: 对端实例.
+        intent: SendCardIntent.
+        target: 目标.
+
+    Returns:
+        Any: 发送结果 (card_instance_id 或 None).
+    """
+    kwargs = _kind_specific_kwargs(target)
+    return await maybe_await(
+        peer.send_card(
+            intent.template_id,
+            intent.card_data,
+            callback_type=intent.callback_type,
+            callback_route_key=intent.callback_route_key,
+            at_sender=intent.at_sender,
+            at_all=intent.at_all,
+            support_forward=intent.support_forward,
+            **kwargs,
+        ),
+    )
+
+
+async def _do_query_read_status(
+    peer: Any,
+    intent: QueryReadStatusIntent,
+    target: Target | None,
+) -> Any:
+    """调度 query_read_status Intent.
+
+    Args:
+        peer: 对端实例.
+        intent: QueryReadStatusIntent.
+        target: 目标.
+
+    Returns:
+        Any: 查询结果 (ReadStatusResult 或 None).
+    """
+    kwargs = _kind_specific_kwargs(target)
+    return await maybe_await(
+        peer.query_read_status(
+            intent.process_query_key,
+            **kwargs,
+        ),
+    )
 
 
 async def _send_one_with_resilience(

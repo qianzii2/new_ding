@@ -16,8 +16,9 @@ if TYPE_CHECKING:
 @handler(
     name="order_help",
     rules=[RegexRule(r"^/订单\s*$")],
-    send_to=[Target(kind="bot", name="default", window="default")],
+    send_to=[Target(kind="bot", name="老8")],
     priority=20,
+    allow_echo=True,
 )
 def order_help(env: Envelope, send: Sender) -> list[Intent]:
     """显示订单功能的使用帮助.

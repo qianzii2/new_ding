@@ -17,8 +17,9 @@ if TYPE_CHECKING:
 @handler(
     name="oncall_today",
     rules=[RegexRule(r"^/值班\s*$")],
-    send_to=[Target(kind="bot", name="default", window="default")],
+    send_to=[Target(kind="bot", name="老8")],
     priority=40,
+    allow_echo=True,
 )
 async def oncall_today(
     env: Envelope,

@@ -496,7 +496,13 @@ class _HandlerGroup:
             )
             return None
         wf_intents = await workflow.dispatch_workflow(env, spec.workflow_name or spec.name)
-        fallback = spec.send_to[0] if spec.send_to else None
+        # reply_to 优先 (真实会话上下文), 否则退回 spec.send_to[0] (声明式默认)
+        if env.reply_to is not None:
+            fallback = env.reply_to
+        elif spec.send_to:
+            fallback = spec.send_to[0]
+        else:
+            fallback = None
         return [
             stamp_intent(i, env_id=env.id, trace_id=env.trace_id, fallback_target=fallback)
             for i in wf_intents
@@ -555,7 +561,10 @@ class _HandlerGroup:
         sender_intents**; 这是隐藏的数据丢失路径, 现在去掉.
         """
         result_intents: list[Intent] = []
-        fallback = spec.send_to[0] if spec is not None and spec.send_to else None
+        # 用 sender 已解析的目标 (reply_to 优先, 经 _resolve_targets 去重) 而非
+        # spec.send_to[0] (原始声明, window 可能写死). 这样 handler 返回值
+        # 的 None-target Intent 能拿到 reply_to 的真实会话 window.
+        fallback = sender.targets[0] if sender.targets else None
         stamp = lambda i: stamp_intent(i, env_id=env.id, trace_id=env.trace_id, fallback_target=fallback)
         if isinstance(result, list):
             result_intents.extend(stamp(i) for i in result if isinstance(i, Intent))

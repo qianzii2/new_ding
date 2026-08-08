@@ -22,8 +22,9 @@ _SUBMIT_MIN_ARGS = 4
 @handler(
     name="order_submit",
     rules=[KeywordRule("提交订单")],
-    send_to=[Target(kind="bot", name="default", window="default")],
+    send_to=[Target(kind="bot", name="老8", window="老8测试群")],
     priority=15,
+    allow_echo=True,
 )
 async def order_submit_handler(
     env: Envelope,

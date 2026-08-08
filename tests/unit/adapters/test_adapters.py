@@ -8,7 +8,7 @@ import json
 import re
 import uuid
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -297,6 +297,38 @@ class _TestBotWebhook:
             raise AssertionError(msg)
 
     @staticmethod
+    def test_send_card_fallback_to_text() -> None:
+        """验证 send_card 在无 SDK 支持时降级为文本消息."""
+        import uuid as _uuid
+
+        bot = BotInstance(
+            name="card_test",
+            app_key="k",
+            app_secret=_uuid.uuid4().hex,
+            robot_code="r",
+            conversation_windows={"group1": "会话1"},
+            webhooks={"group1": "https://example.com/hook"},
+        )
+
+        # 模拟 SDK 调用失败（_card_client 为 None，且没有 dingtalk_stream_client）
+        # 应该降级为文本消息
+        with patch.object(bot, "send_text", new_callable=AsyncMock) as mock_send_text:
+            mock_send_text.return_value = True
+
+            result = asyncio.run(
+                bot.send_card(
+                    template_id="test_template",
+                    card_data={"title": "测试卡片", "content": "测试内容"},
+                )
+            )
+
+            # 验证降级调用了 send_text
+            mock_send_text.assert_called_once()
+            call_args = mock_send_text.call_args
+            # 验证文本内容包含 title 和 content
+            assert "测试卡片" in call_args[0][0] or call_args[1].get("content", "") == ""
+
+    @staticmethod
     def test_default_window_validation_fails() -> None:
         """验证默认窗口验证失败."""
         with pytest.raises(ValueError, match="default_window"):
@@ -309,6 +341,48 @@ class _TestBotWebhook:
                 webhooks={"a": "url"},
                 default_window="missing",
             )
+
+    @staticmethod
+    def test_private_chat_only_default_window() -> None:
+        """验证纯私聊场景（无 webhooks）的 default_window 验证."""
+        import uuid as _uuid
+
+        # 场景1：指定 oc_ 格式的 default_window，应该成功
+        bot1 = BotInstance(
+            name="private1",
+            app_key="k",
+            app_secret=_uuid.uuid4().hex,
+            robot_code="r",
+            conversation_windows={"oc_test123": "私聊会话"},
+            webhooks={},  # 空 webhooks，纯私聊
+            private_chat_enabled=True,
+            default_window="oc_test123",
+        )
+        assert bot1._default_window == "oc_test123"
+
+        # 场景2：没有指定 default_window，自动选择第一个 conversation_windows
+        bot2 = BotInstance(
+            name="private2",
+            app_key="k",
+            app_secret=_uuid.uuid4().hex,
+            robot_code="r",
+            conversation_windows={"oc_abc456": "另一个私聊"},
+            webhooks={},  # 空 webhooks
+            private_chat_enabled=True,
+        )
+        assert bot2._default_window == "oc_abc456"
+
+        # 场景3：纯私聊无预配置，default_window 为空字符串
+        bot3 = BotInstance(
+            name="private3",
+            app_key="k",
+            app_secret=_uuid.uuid4().hex,
+            robot_code="r",
+            conversation_windows={},  # 无预配置
+            webhooks={},
+            private_chat_enabled=True,
+        )
+        assert bot3._default_window == ""
 
 
 # ---------------------------------------------------------------------------

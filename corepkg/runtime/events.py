@@ -68,6 +68,21 @@ class MessageDelivered(msgspec.Struct, frozen=True, kw_only=True):
     trace_id: str = ""
 
 
+class CardCallbackReceived(msgspec.Struct, frozen=True, kw_only=True):
+    """交互卡片点击回调事件.
+
+    当用户在卡片上点击按钮时触发。
+    """
+
+    card_instance_id: str
+    callback_route_key: str
+    action: str  # 按钮标识
+    user_id: str
+    user_name: str = ""
+    data: dict[str, Any] = msgspec.field(default_factory=dict)
+    trace_id: str = ""
+
+
 # ============================================================
 # 健康检查事件
 # ============================================================
@@ -125,6 +140,7 @@ class PeerRestarted(msgspec.Struct, frozen=True, kw_only=True):
 
 __all__ = [
     "AuditLogRaised",
+    "CardCallbackReceived",
     "HandlerFailed",
     "IntentRaised",
     "MessageDelivered",
