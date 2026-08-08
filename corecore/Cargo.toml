@@ -64,6 +64,9 @@ flatbuffers = { version = "25.12.19", optional = true }
 # 多模式匹配
 aho-corasick = "1.1"
 
+# 读多写少的共享快照（无锁读 + 写时复制）
+arc-swap = "1"
+
 # UUID v4
 uuid = { version = "1", default-features = false, features = ["v4"] }
 

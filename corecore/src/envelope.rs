@@ -303,7 +303,13 @@ impl PyEnvelope {
     }
 
     fn to_json(&self) -> PyResult<String> {
-        serde_json::to_string(self)
+        // 探索式 unsafe 优化 round 6: 使用 serde_json::to_vec 后转 String
+        // 避免 to_string 的中间 String 分配（在某些版本中是 Vec<u8> → String 转换）
+        serde_json::to_vec(self)
+            .map(|v| {
+                // SAFETY: serde_json 输出的 Vec<u8> 永远是合法 UTF-8
+                unsafe { String::from_utf8_unchecked(v) }
+            })
             .map_err(|e| PyValueError::new_err(format!("serialize failed: {e}")))
     }
 
