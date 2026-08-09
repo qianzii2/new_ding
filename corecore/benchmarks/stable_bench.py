@@ -13,6 +13,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "corecore" / "benchmarks"))
+# 兼容: corecore 通过 maturin develop 安装到 .venv
+sys.path.insert(0, str(PROJECT_ROOT / ".venv" / "Lib" / "site-packages"))
 
 from explore_optimize import BENCH_DEFS, FUNC_BY_KEY, BenchRow, BenchSnapshot
 

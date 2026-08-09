@@ -29,10 +29,12 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent
 CORECORE_DIR = PROJECT_ROOT / "corecore"
 SRC_DIR = CORECORE_DIR / "src"
 PYTHON = Path(sys.executable)
+# 兼容: corecore 通过 maturin develop 安装到 .venv
+sys.path.insert(0, str(PROJECT_ROOT / ".venv" / "Lib" / "site-packages"))
 
 # 优化阈值 - 单次跑中至少有 1 项改善 >= 1.5% 视为"有效"
-IMPROVEMENT_THRESHOLD = 0.015
-CONSECUTIVE_FAILURES_LIMIT = 3
+IMPROVEMENT_THRESHOLD = 0.05  # 用户要求: >= 5% 视为"有效"
+CONSECUTIVE_FAILURES_LIMIT = 4  # 用户要求: 连续 4 轮无显著改善则停止
 HISTORY_FILE = CORECORE_DIR / "benchmarks" / "explore_history.json"
 
 
