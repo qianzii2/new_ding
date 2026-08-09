@@ -44,5 +44,18 @@ corecore/Cargo.lock
 corecore/.venv/
 corecore/.benchmarks/
 
+# Corecore benchmark 产物（本地生成的快照/历史，自动忽略避免污染 git status）
+corecore/benchmarks/*_baseline.json
+corecore/benchmarks/*_history.json
+corecore/benchmarks/current_baseline.json
+corecore/benchmarks/init_baseline.json
+
+# 临时源码备份（探索/回滚留下的 .roundN.bak / .tmp 等）
+*.round0.bak
+*.round*.bak
+*.bak
+*.tmp
+*.orig
+
 # uv
 uv.lock

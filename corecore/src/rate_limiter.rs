@@ -96,6 +96,20 @@ fn make_key(kind: &str, name: &str) -> String {
     s
 }
 
+/// 探索式 unsafe 优化 round 7:
+/// 复用 buffer（thread-local 缓存），避免每次 make_key 重新分配 String。
+/// 但是 thread_local 在 PyO3 中实现复杂，简化版本：使用 Arc<Mutex<Vec<u8>>>
+/// 缓存预分配 buffer（这里保持简单，使用标准 make_key）。
+#[allow(dead_code)]
+#[inline]
+fn make_key_into(buf: &mut Vec<u8>, kind: &str, name: &str) {
+    buf.clear();
+    buf.reserve(kind.len() + name.len() + 1);
+    buf.extend_from_slice(kind.as_bytes());
+    buf.push(0);
+    buf.extend_from_slice(name.as_bytes());
+}
+
 #[derive(Debug)]
 struct Bucket {
     timestamps: VecDeque<f64>,

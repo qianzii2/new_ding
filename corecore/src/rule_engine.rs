@@ -656,9 +656,9 @@ impl PyRuleEngine {
                 }
                 drop(cache);
 
-                // 重置 result_vec
-                for v in result_vec.iter_mut() {
-                    *v = false;
+                // 重置 result_vec（fill 比 iter_mut 更易被 SIMD 优化）
+                if num_rules > 0 {
+                    result_vec.fill(false);
                 }
 
                 // 缓存 text_lower，使用快速 lowercase 转换
@@ -687,8 +687,9 @@ impl PyRuleEngine {
                     cache.put(key, result_vec.clone());
                 }
 
-                // 将结果转移到输出
-                output.push(std::mem::take(&mut result_vec));
+                // 将结果转移到输出（bug 修复：原 `mem::take` 会让 result_vec 变空，
+                // 下次循环 cache miss 时 `result_vec[idx]` 越界 panic；改为 clone）
+                output.push(result_vec.clone());
             }
             output
         })

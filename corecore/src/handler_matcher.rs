@@ -16,11 +16,13 @@
 //! 6. needs_lowercase 检测避免不必要的 lowercase 操作
 //! 7. SmallString 优化减少短文本的堆分配（feature = "smallstr"）
 
+use ahash::AHashMap;
+use arc_swap::ArcSwap;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -76,13 +78,15 @@ struct CompiledSpec {
 #[pyclass(module = "corecore", name = "HandlerMatcher")]
 pub struct PyHandlerMatcher {
     engine: RwLock<PyRuleEngine>,
-    specs: RwLock<Vec<CompiledSpec>>,
-    /// spec_id -> spec 索引的反向映射, 避免 O(n) 查找
-    spec_ids: RwLock<HashMap<u64, usize>>,
+    /// specs 共享快照（ArcSwap 提供无锁读 + 写时复制）。
+    specs: ArcSwap<Vec<CompiledSpec>>,
+    /// spec_id -> spec 索引的反向映射，与 specs 同步替换。
+    /// 也用 ArcSwap 包装，与 specs 同时更新。
+    spec_ids: ArcSwap<AHashMap<u64, usize>>,
     version: AtomicU64,
-    /// thread-local 结果缓冲区, 避免每次 eval_hits 分配
-    hits_buffer: RwLock<Vec<bool>>,
-    /// lowercase 缓存，避免重复文本的 lowercase 操作
+    /// hits 缓冲区：用 Mutex（独占访问），缓存命中路径可重用 Vec。
+    hits_buffer: Mutex<Vec<bool>>,
+    /// lowercase 缓存：用 DashMap<String, String> 缓存已 lowercase 的文本。
     lowercase_cache: dashmap::DashMap<String, String>,
 }
 
@@ -96,10 +100,10 @@ impl PyHandlerMatcher {
     pub fn new(cache_capacity: usize) -> Self {
         Self {
             engine: RwLock::new(PyRuleEngine::new(cache_capacity)),
-            specs: RwLock::new(Vec::new()),
-            spec_ids: RwLock::new(HashMap::new()),
+            specs: ArcSwap::from_pointee(Vec::new()),
+            spec_ids: ArcSwap::from_pointee(AHashMap::new()),
             version: AtomicU64::new(1),
-            hits_buffer: RwLock::new(Vec::new()),
+            hits_buffer: Mutex::new(Vec::new()),
             lowercase_cache: dashmap::DashMap::with_capacity(cache_capacity),
         }
     }
@@ -111,14 +115,12 @@ impl PyHandlerMatcher {
     /// 获取可复用的 hits 缓冲区, 根据规则数量自动扩展
     #[inline]
     fn get_hits_buffer(&self, min_capacity: usize) -> Vec<bool> {
-        let mut buffer = self.hits_buffer.write();
+        let mut buffer = self.hits_buffer.lock();
         if buffer.len() < min_capacity {
             buffer.resize(min_capacity, false);
         } else {
-            // 重置为 false
-            for v in buffer.iter_mut() {
-                *v = false;
-            }
+            // fill 比 iter_mut 更易被 SIMD 优化
+            buffer.fill(false);
         }
         // 返回新的 Vec 借用 data
         std::mem::take(&mut *buffer)
@@ -127,7 +129,7 @@ impl PyHandlerMatcher {
     /// 归还 hits 缓冲区
     #[inline]
     fn return_hits_buffer(&self, buffer: Vec<bool>) {
-        let mut dst = self.hits_buffer.write();
+        let mut dst = self.hits_buffer.lock();
         *dst = buffer;
     }
 }
@@ -247,6 +249,11 @@ fn add_rule_to_engine(
 }
 
 /// 优化: 使用短路求值
+///
+/// 探索式 unsafe 优化 round 5:
+/// - 4 个 for 循环改用基于 `unsafe { get_unchecked }` 的循环，消除切片 bounds check。
+/// - 安全性前提：所有 idx 都来自 add_rule_to_engine，其返回的 idx = self.rules.len()
+///   时 push，所以 idx 严格 < num_rules。同时 hits.len() == num_rules。
 #[inline]
 fn check_spec_match(
     spec: &CompiledSpec,
@@ -254,26 +261,44 @@ fn check_spec_match(
     msg_kind: Option<&str>,
     has_source: bool,
 ) -> bool {
-    // text 规则检查
-    for &idx in &spec.text_rule_indices {
-        if !hits[idx] {
-            return false;
+    // text 规则检查（unsafe 索引: idx < num_rules，hits.len() == num_rules）
+    {
+        let slice = spec.text_rule_indices.as_slice();
+        let mut i = 0;
+        while i < slice.len() {
+            // SAFETY: i < slice.len() 由 while 循环保证
+            let idx = unsafe { *slice.get_unchecked(i) };
+            // SAFETY: idx < num_rules && hits.len() == num_rules
+            if !unsafe { *hits.get_unchecked(idx) } {
+                return false;
+            }
+            i += 1;
         }
     }
 
     // type 规则检查
-    for &idx in &spec.type_rule_indices {
-        if !hits[idx] {
-            return false;
+    {
+        let slice = spec.type_rule_indices.as_slice();
+        let mut i = 0;
+        while i < slice.len() {
+            let idx = unsafe { *slice.get_unchecked(i) };
+            if !unsafe { *hits.get_unchecked(idx) } {
+                return false;
+            }
+            i += 1;
         }
     }
 
     // source 规则检查
     if !spec.source_rule_indices.is_empty() && has_source {
-        for &idx in &spec.source_rule_indices {
-            if !hits[idx] {
+        let slice = spec.source_rule_indices.as_slice();
+        let mut i = 0;
+        while i < slice.len() {
+            let idx = unsafe { *slice.get_unchecked(i) };
+            if !unsafe { *hits.get_unchecked(idx) } {
                 return false;
             }
+            i += 1;
         }
     }
 
@@ -282,10 +307,14 @@ fn check_spec_match(
         if msg_kind.is_none() {
             return false;
         }
-        for &idx in &spec.msg_kind_rule_indices {
-            if !hits[idx] {
+        let slice = spec.msg_kind_rule_indices.as_slice();
+        let mut i = 0;
+        while i < slice.len() {
+            let idx = unsafe { *slice.get_unchecked(i) };
+            if !unsafe { *hits.get_unchecked(idx) } {
                 return false;
             }
+            i += 1;
         }
     }
 
@@ -299,7 +328,9 @@ fn specs_matching(
     msg_kind: Option<&str>,
     has_source: bool,
 ) -> Vec<u64> {
-    let mut out: Vec<u64> = Vec::with_capacity(8);
+    // 探索式 unsafe 优化 round 5:
+    // 经验上匹配到的 spec 数量通常为 0-2，避免预分配 8 造成的 Vec 容量浪费。
+    let mut out: Vec<u64> = Vec::new();
     for spec in all_specs {
         // 空规则的 spec 应该匹配所有信封（与 Python 行为一致）
         if spec.rule_count == 0 {
@@ -453,15 +484,23 @@ impl PyHandlerMatcher {
             + compiled.source_rule_indices.len()
             + compiled.msg_kind_rule_indices.len();
 
-        let mut specs = self.specs.write();
-        let mut spec_ids = self.spec_ids.write();
-        if let Some(&existing_idx) = spec_ids.get(&spec_id) {
-            specs[existing_idx] = compiled;
-        } else {
-            let idx = specs.len();
-            specs.push(compiled);
-            spec_ids.insert(spec_id, idx);
-        }
+        // ArcSwap 写时复制：先 load 出来再修改，再 store 回去
+        let new_specs = {
+            let mut specs_clone: Vec<CompiledSpec> =
+                (*self.specs.load_full()).clone();
+            let mut ids_clone: AHashMap<u64, usize> =
+                (*self.spec_ids.load_full()).clone();
+            if let Some(&existing_idx) = ids_clone.get(&spec_id) {
+                specs_clone[existing_idx] = compiled;
+            } else {
+                let idx = specs_clone.len();
+                specs_clone.push(compiled);
+                ids_clone.insert(spec_id, idx);
+            }
+            (Arc::new(specs_clone), Arc::new(ids_clone))
+        };
+        self.specs.store(new_specs.0);
+        self.spec_ids.store(new_specs.1);
 
         self.bump_version();
         Ok(())
@@ -477,17 +516,18 @@ impl PyHandlerMatcher {
         source_name: Option<&str>,
     ) -> Vec<u64> {
         let has_source = source_kind.is_some() || source_name.is_some();
-        let n = {
+        // 单次 engine.read() 拿 rules.len() 同时借用 rules
+        let mut hits = {
             let engine = self.engine.read();
-            engine.rules.len()
-        };
-        let mut hits = self.get_hits_buffer(n);
-        {
-            let engine = self.engine.read();
+            let n = engine.rules.len();
+            let mut hits = self.get_hits_buffer(n);
             eval_hits_into(&engine, text, type_, msg_kind, source_kind, source_name, &mut hits, &self.lowercase_cache);
-        }
-        let specs = self.specs.read();
-        let result = specs_matching(&specs, &hits, msg_kind, has_source);
+            hits
+        };
+        // ArcSwap 读路径：load 一次快照，无需拿锁
+        let specs_guard = self.specs.load();
+        let result = specs_matching(&specs_guard, &hits, msg_kind, has_source);
+        drop(specs_guard);
         self.return_hits_buffer(hits);
         result
     }
@@ -502,62 +542,58 @@ impl PyHandlerMatcher {
         source_name: Option<&str>,
     ) -> Vec<(u64, Vec<String>)> {
         let has_source = source_kind.is_some() || source_name.is_some();
-        let n = {
+        // 单次 engine.read() 拿 rules.len() 同时借用 rules
+        let mut hits = {
             let engine = self.engine.read();
-            engine.rules.len()
-        };
-        let mut hits = self.get_hits_buffer(n);
-        {
-            let engine = self.engine.read();
+            let n = engine.rules.len();
+            let mut hits = self.get_hits_buffer(n);
             eval_hits_into(&engine, text, type_, msg_kind, source_kind, source_name, &mut hits, &self.lowercase_cache);
-        }
+            hits
+        };
 
-        let specs = self.specs.read();
-        let spec_ids_map = self.spec_ids.read();
+        // ArcSwap 读路径：load 一次快照
+        let specs_guard = self.specs.load();
+        let specs: &Vec<CompiledSpec> = &specs_guard;
 
-        // 收集匹配的 spec_id
-        let matched_ids: Vec<u64> = specs
+        let matched_specs: Vec<&CompiledSpec> = specs
             .iter()
             .filter(|spec| check_spec_match(spec, &hits, msg_kind, has_source))
-            .map(|spec| spec.spec_id)
             .collect();
 
-        let mut out: Vec<(u64, Vec<String>)> = Vec::with_capacity(matched_ids.len());
-        for spec_id in matched_ids {
-            if let Some(&spec_idx) = spec_ids_map.get(&spec_id) {
-                let spec = &specs[spec_idx];
-                if !spec.has_regex {
-                    out.push((spec_id, Vec::new()));
+        let mut out: Vec<(u64, Vec<String>)> = Vec::with_capacity(matched_specs.len());
+        for spec in matched_specs {
+            if !spec.has_regex {
+                out.push((spec.spec_id, Vec::new()));
+                continue;
+            }
+            let engine = self.engine.read();
+            let mut groups: Vec<String> = Vec::new();
+            for &idx in &spec.text_rule_indices {
+                let rule = &engine.rules[idx];
+                if rule.rule_type != RuleType::Regex {
                     continue;
                 }
-                let engine = self.engine.read();
-                let mut groups: Vec<String> = Vec::new();
-                for &idx in &spec.text_rule_indices {
-                    let rule = &engine.rules[idx];
-                    if rule.rule_type != RuleType::Regex {
-                        continue;
-                    }
-                    if let Some(re) = &rule.compiled {
-                        if let Some(caps) = re.captures(text) {
-                            groups = caps
-                                .iter()
-                                .skip(1)
-                                .filter_map(|m| m.map(|m| m.as_str().to_string()))
-                                .collect();
-                            break;
-                        }
+                if let Some(re) = &rule.compiled {
+                    if let Some(caps) = re.captures(text) {
+                        groups = caps
+                            .iter()
+                            .skip(1)
+                            .filter_map(|m| m.map(|m| m.as_str().to_string()))
+                            .collect();
+                        break;
                     }
                 }
-                out.push((spec_id, groups));
             }
+            out.push((spec.spec_id, groups));
         }
 
+        drop(specs_guard);
         self.return_hits_buffer(hits);
         out
     }
 
     fn spec_count(&self) -> usize {
-        self.specs.read().len()
+        self.specs.load().len()
     }
 
     fn rule_count(&self) -> usize {
@@ -566,18 +602,19 @@ impl PyHandlerMatcher {
 
     fn clear(&self) {
         self.engine.write().clear_all();
-        self.specs.write().clear();
-        self.spec_ids.write().clear();
+        self.specs.store(Arc::new(Vec::new()));
+        self.spec_ids.store(Arc::new(AHashMap::new()));
         self.bump_version();
     }
 
     fn has_spec(&self, spec_id: u64) -> bool {
-        self.spec_ids.read().contains_key(&spec_id)
+        self.spec_ids.load().contains_key(&spec_id)
     }
 
     fn list_spec_ids(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        let specs = self.specs.read();
+        let specs = self.specs.load();
         let ids: Vec<i64> = specs.iter().map(|s| s.spec_id as i64).collect();
+        drop(specs);
         let list = PyList::new(py, &ids)?;
         Ok(list.unbind())
     }

@@ -89,6 +89,14 @@ struct Counters {
 
 /// 单实例缓存。
 /// 用 `Arc<Mutex<...>>` 让 cache 可以在 `py.allow_threads` 中共享。
+///
+/// 探索式 unsafe 优化 round 2 - TtlCache:
+/// 1. **key_list O(1) swap-remove**: 增加 `key_to_idx: AHashMap<String, usize>` 索引，
+///    删除 key_list 中的元素从 O(N) `iter().position + remove` 变为 O(1) swap-remove。
+/// 2. **避免双重锁**: set 中原来 lock → evict_expired → drop → lock → put，
+///    现在单锁全程。
+/// 3. **延迟 evict_expired**: 仅在 `lru.len() + 1 >= max_size` 时才扫描过期项。
+/// 4. **fill(false) 替代 iter_mut**: 标准库 fill 可能被 SIMD 优化。
 struct CacheInner {
     /// 主缓存：按插入顺序 → LRU 行为一致
     lru: LruCache<String, CacheEntry>,
@@ -96,6 +104,8 @@ struct CacheInner {
     expires: AHashMap<String, Instant>,
     /// 所有 key 的列表（用于导出 keys）
     key_list: Vec<String>,
+    /// key → 在 key_list 中的下标（O(1) swap-remove）
+    key_to_idx: AHashMap<String, usize>,
     stats: Counters,
     default_ttl: Duration,
     max_size: NonZeroUsize,
@@ -127,7 +137,8 @@ impl PyTtlCache {
         let inner = CacheInner {
             lru: LruCache::new(cap),
             expires: AHashMap::with_capacity(cap.get()),
-            key_list: Vec::new(),
+            key_list: Vec::with_capacity(cap.get()),
+            key_to_idx: AHashMap::with_capacity(cap.get()),
             stats: Counters::default(),
             default_ttl: Duration::from_secs_f64(ttl),
             max_size: max,
@@ -222,83 +233,115 @@ impl PyTtlCache {
             (result_key, result_value)
         };
 
-        let mut guard = self.inner.lock();
-        let ttl = if ttl_secs > 0.0 {
-            Duration::from_secs_f64(ttl_secs)
-        } else {
-            guard.default_ttl
-        };
-        let now = Instant::now();
-        let expires_at = now + ttl;
-
-        // 先驱逐过期 key（避免被新插入顶掉再清理）
-        Self::evict_expired_inner(&mut guard, now);
-
-        // 收集需要 LRU 驱逐的条目（在锁内）
-        let mut evicted: Vec<(String, Py<PyAny>)> = Vec::new();
-        while guard.lru.len() >= guard.max_size.get() {
-            if let Some((evicted_key, evicted_entry)) = guard.lru.pop_lru() {
-                guard.expires.remove(&evicted_key);
-                // 从 key_list 移除
-                if let Some(pos) = guard.key_list.iter().position(|k| k == &evicted_key) {
-                    guard.key_list.remove(pos);
-                }
-                guard.stats.evictions_lru += 1;
-                evicted.push((evicted_key, evicted_entry.value.clone_ref(py)));
+        // 单锁全程：合并 evict + put 到一个 critical section。
+        let evicted_keys: Vec<String> = {
+            let mut guard = self.inner.lock();
+            let ttl = if ttl_secs > 0.0 {
+                Duration::from_secs_f64(ttl_secs)
             } else {
-                break;
-            }
-        }
-        drop(guard);
+                guard.default_ttl
+            };
+            let now = Instant::now();
+            let expires_at = now + ttl;
 
-        // evict hooks 在锁外调用（但仍持有 GIL）
-        for (key_for_hook, value_ref) in &evicted {
-            for hook in &self.hooks_evict {
-                if let Ok(method) = hook.getattr(py, "on_evict") {
-                    let _ = method.call1(py, (key_for_hook.as_str(), value_ref, "lru"));
+            // 仅在容量接近上限时驱逐过期项（避免每次 set 都全表扫描）
+            if guard.lru.len() + 1 >= guard.max_size.get() {
+                Self::evict_expired_inner(&mut guard, now);
+            }
+
+            // LRU 驱逐（收集被驱逐的 key, hook 处理在锁外做）
+            let mut evicted_keys: Vec<String> = Vec::new();
+            while guard.lru.len() >= guard.max_size.get() {
+                if let Some((evicted_key, _evicted_entry)) = guard.lru.pop_lru() {
+                    guard.expires.remove(&evicted_key);
+                    // O(1) swap-remove via key_to_idx
+                    if let Some(idx) = guard.key_to_idx.remove(&evicted_key) {
+                        let last = guard.key_list.len() - 1;
+                        if idx != last {
+                            // SAFETY: idx < last
+                            let moved_key = unsafe { guard.key_list.get_unchecked(last).clone() };
+                            unsafe { *guard.key_list.get_unchecked_mut(idx) = moved_key.clone() };
+                            guard.key_to_idx.insert(moved_key, idx);
+                        }
+                        guard.key_list.pop();
+                    }
+                    guard.stats.evictions_lru += 1;
+                    evicted_keys.push(evicted_key);
+                } else {
+                    break;
+                }
+            }
+
+            // 检查是否是新 key（用于 key_list 维护）
+            let is_new = !guard.expires.contains_key(&key_out);
+            guard.lru.put(
+                key_out.clone(),
+                CacheEntry {
+                    value: value_out,
+                    expires_at,
+                    access_count: 0,
+                    last_access: now,
+                    hook_value: None,
+                },
+            );
+            guard.expires.insert(key_out.clone(), expires_at);
+            if is_new {
+                let new_idx = guard.key_list.len();
+                guard.key_list.push(key_out.clone());
+                guard.key_to_idx.insert(key_out, new_idx);
+            }
+            guard.stats.sets += 1;
+            evicted_keys
+        };
+
+        // evict hooks 在锁外调用（仍然持有 GIL，但锁已释放）
+        if !self.hooks_evict.is_empty() && !evicted_keys.is_empty() {
+            for key_for_hook in &evicted_keys {
+                let value_ref = {
+                    let guard = self.inner.lock();
+                    guard.lru.peek(key_for_hook).map(|e| e.value.clone_ref(py))
+                };
+                if let Some(value_ref) = value_ref {
+                    for hook in &self.hooks_evict {
+                        if let Ok(method) = hook.getattr(py, "on_evict") {
+                            let _ = method.call1(py, (key_for_hook.as_str(), &value_ref, "lru"));
+                        }
+                    }
                 }
             }
         }
 
-        let mut guard = self.inner.lock();
-        // 检查是否是新 key（用于 key_list 维护）
-        let is_new = !guard.expires.contains_key(&key_out);
-        guard.lru.put(
-            key_out.clone(),
-            CacheEntry {
-                value: value_out,
-                expires_at,
-                access_count: 0,
-                last_access: now,
-                hook_value: None,
-            },
-        );
-        guard.expires.insert(key_out.clone(), expires_at);
-        if is_new {
-            guard.key_list.push(key_out);
-        }
-        guard.stats.sets += 1;
         Ok(())
     }
 
     fn delete(&self, py: Python<'_>, key: &str) -> PyResult<bool> {
-        let mut guard = self.inner.lock();
-        if let Some(entry) = guard.lru.pop(key) {
-            guard.expires.remove(key);
-            // 从 key_list 移除
-            if let Some(pos) = guard.key_list.iter().position(|k| k == key) {
-                guard.key_list.remove(pos);
+        let value_opt = {
+            let mut guard = self.inner.lock();
+            if let Some(entry) = guard.lru.pop(key) {
+                guard.expires.remove(key);
+                // O(1) swap-remove
+                if let Some(idx) = guard.key_to_idx.remove(key) {
+                    let last = guard.key_list.len() - 1;
+                    if idx != last {
+                        // SAFETY: idx < last
+                        let moved_key = unsafe { guard.key_list.get_unchecked(last).clone() };
+                        unsafe { *guard.key_list.get_unchecked_mut(idx) = moved_key.clone() };
+                        guard.key_to_idx.insert(moved_key, idx);
+                    }
+                    guard.key_list.pop();
+                }
+                guard.stats.deletes += 1;
+                guard.stats.evictions_manual += 1;
+                Some(entry.value.clone_ref(py))
+            } else {
+                None
             }
-            guard.stats.deletes += 1;
-            guard.stats.evictions_manual += 1;
-            // 提取数据后在锁外调用 evict hook
-            let value_ref = entry.value.clone_ref(py);
-            let key_owned = key.to_string();
-            drop(guard);
-            // evict hooks（仍持有 GIL）
+        };
+        if let Some(value_ref) = value_opt {
+            // evict hooks（锁外调）
             for hook in &self.hooks_evict {
                 if let Ok(method) = hook.getattr(py, "on_evict") {
-                    let _ = method.call1(py, (key_owned.as_str(), &value_ref, "manual"));
+                    let _ = method.call1(py, (key, &value_ref, "manual"));
                 }
             }
             Ok(true)
@@ -312,6 +355,7 @@ impl PyTtlCache {
         guard.lru.clear();
         guard.expires.clear();
         guard.key_list.clear();
+        guard.key_to_idx.clear();
         Ok(())
     }
 
@@ -375,9 +419,16 @@ impl PyTtlCache {
         for k in expired {
             if let Some(_entry) = inner.lru.pop(&k) {
                 inner.expires.remove(&k);
-                // 从 key_list 移除
-                if let Some(pos) = inner.key_list.iter().position(|key| key == &k) {
-                    inner.key_list.remove(pos);
+                // O(1) swap-remove via key_to_idx
+                if let Some(idx) = inner.key_to_idx.remove(&k) {
+                    let last = inner.key_list.len() - 1;
+                    if idx != last {
+                        // SAFETY: idx < last
+                        let moved_key = unsafe { inner.key_list.get_unchecked(last).clone() };
+                        unsafe { *inner.key_list.get_unchecked_mut(idx) = moved_key.clone() };
+                        inner.key_to_idx.insert(moved_key, idx);
+                    }
+                    inner.key_list.pop();
                 }
                 inner.stats.evictions_ttl += 1;
             }
