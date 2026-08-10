@@ -18,6 +18,7 @@ from .commands import (
 from .envelope import (
     Envelope,
     MsgKind,
+    SemanticMeta,
     SourceKind,
     SourceRef,
     Target,

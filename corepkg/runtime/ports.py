@@ -2,6 +2,8 @@
 """Ports - 平台无关抽象层接口定义.
 
 注意: Pillar Protocol 定义在 corepkg.crosscutting.pillar, 这里是真正的端口抽象.
+
+B.1 重构: MessageChannel 拆为 CoreChannel + 10 个 Capability Protocol
 """
 
 from __future__ import annotations
@@ -15,8 +17,13 @@ if TYPE_CHECKING:
     from corepkg.contracts.intent import ReadStatusResult
 
 
-class MessageChannel(Protocol):
-    """消息发送抽象. BotInstance / ErpInstance 必须满足此 Protocol."""
+# ============================================================
+# CoreChannel - 所有 Peer 必须实现的核心接口
+# ============================================================
+
+
+class CoreChannel(Protocol):
+    """所有 Peer 必须实现的核心接口 (4 个方法 + stop)."""
 
     name: str
 
@@ -39,6 +46,19 @@ class MessageChannel(Protocol):
         """发送文件, 返回是否发送成功."""
         ...
 
+    async def stop(self) -> None:
+        """关闭/释放资源."""
+        ...
+
+
+# ============================================================
+# Capability Protocols (可选能力, 由 has_capability() 检查)
+# ============================================================
+
+
+class DingCapability(Protocol):
+    """Ding 强提醒能力 (可选)."""
+
     async def send_ding(
         self,
         receivers: list[str],
@@ -47,18 +67,77 @@ class MessageChannel(Protocol):
         remind_type: int = 1,
         call_voice: bool = False,
     ) -> str | None:
-        """发送 Ding 强提醒.
-
-        Args:
-            receivers: 用户 staff_id 列表.
-            content: 提醒内容.
-            remind_type: 提醒类型 (1=管理员指定, 2=所有人).
-            call_voice: 是否语音提醒.
-
-        Returns:
-            str | None: 成功返回 ding_id，失败返回 None.
-        """
         ...
+
+    async def recall_ding(self, ding_id: str) -> bool:
+        ...
+
+
+class QueryCapability(Protocol):
+    """已读状态查询能力 (可选)."""
+
+    async def query_read_status(
+        self,
+        process_query_key: str,
+        *,
+        window: str | None = None,
+    ) -> "ReadStatusResult | None":
+        ...
+
+    async def query_ding_read_status(self, open_ding_id: str) -> dict[str, Any] | None:
+        ...
+
+
+class RecallCapability(Protocol):
+    """消息撤回能力 (可选)."""
+
+    async def recall_message(
+        self,
+        message_id: str,
+        *,
+        msg_type: str = "sampleText",
+        window: str | None = None,
+    ) -> bool:
+        ...
+
+    async def query_private_chat(
+        self,
+        open_conversation_id: str,
+        *,
+        cursor: int = 0,
+        size: int = 20,
+    ) -> dict[str, Any] | None:
+        ...
+
+
+class BatchCapability(Protocol):
+    """批量发送/撤回能力 (可选)."""
+
+    async def batch_send_oto(
+        self,
+        user_ids: list[str],
+        msg_key: str,
+        msg_param: str,
+    ) -> bool:
+        ...
+
+    async def batch_recall_group(
+        self,
+        open_conversation_id: str,
+        process_query_keys: list[str],
+        chatbot_id: str = "",
+    ) -> bool:
+        ...
+
+    async def batch_recall_oto(
+        self,
+        process_query_keys: list[str],
+    ) -> bool:
+        ...
+
+
+class CardCapability(Protocol):
+    """交互卡片能力 (可选, 需 enable_card_update=True)."""
 
     async def send_card(
         self,
@@ -70,43 +149,196 @@ class MessageChannel(Protocol):
         at_sender: bool = False,
         at_all: bool = False,
         support_forward: bool = True,
+        **kw: Any,
     ) -> str | None:
-        """发送交互卡片.
-
-        Args:
-            template_id: 卡片模板 ID.
-            card_data: 卡片数据.
-            callback_type: 回调类型 ("STREAM" | "HTTP").
-            callback_route_key: 回调路由 key.
-            at_sender: 是否 @ 发件人.
-            at_all: 是否 @ 所有人.
-            support_forward: 是否支持转发.
-
-        Returns:
-            str | None: 成功返回 card_instance_id，失败返回 None.
-        """
         ...
 
-    async def query_read_status(
+    async def update_card(
         self,
-        process_query_key: str,
+        card_instance_id: str,
+        card_data: dict[str, Any],
         *,
-        window: str | None = None,
-    ) -> "ReadStatusResult | None":
-        """查询消息已读状态.
-
-        Args:
-            process_query_key: 发送消息时返回的 process_query_key.
-            window: 目标窗口.
-
-        Returns:
-            ReadStatusResult | None: 查询结果.
-        """
+        callback_route_key: str = "",
+    ) -> bool:
         ...
 
-    async def stop(self) -> None:
-        """关闭/释放资源."""
+    async def close_card(
+        self,
+        card_instance_id: str,
+        *,
+        callback_route_key: str = "",
+    ) -> bool:
         ...
+
+    async def streaming_update_card(
+        self,
+        out_track_id: str,
+        content: str = "",
+        *,
+        guid: str = "",
+        key: str = "",
+        is_full: bool = False,
+        is_finalize: bool = False,
+        is_error: bool = False,
+    ) -> bool:
+        ...
+
+    async def register_card_callback(
+        self,
+        callback_url: str,
+        callback_route_key: str,
+        api_secret: str = "",
+        *,
+        force_update: bool = False,
+    ) -> bool:
+        ...
+
+    async def create_and_deliver_card(
+        self,
+        card_template_id: str,
+        card_data: dict[str, Any],
+        *,
+        user_id: str = "",
+        out_track_id: str = "",
+        open_space_id: str = "",
+        callback_route_key: str = "",
+        callback_type: str = "STREAM",
+        im_robot_open_space_model: dict[str, Any] | None = None,
+        im_group_open_space_model: dict[str, Any] | None = None,
+    ) -> str | None:
+        ...
+
+    async def list_card_templates(
+        self,
+        template_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]] | None:
+        ...
+
+    async def get_card_template(
+        self,
+        template_id: str,
+    ) -> dict[str, Any] | None:
+        ...
+
+
+class DownloadCapability(Protocol):
+    """文件下载能力 (可选, 需 enable_file_download=True)."""
+
+    async def download_file(
+        self,
+        message_id: str,
+        *,
+        save_path: str | None = None,
+    ) -> bytes | None:
+        ...
+
+
+class AICapability(Protocol):
+    """AI 技能执行能力 (可选)."""
+
+    async def execute_ai_skill(
+        self,
+        skill_id: str,
+        input_data: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        ...
+
+
+class PluginCapability(Protocol):
+    """机器人插件管理能力 (可选)."""
+
+    async def set_robot_plugin(self, plugin_info_list: list[dict[str, Any]]) -> bool:
+        ...
+
+    async def query_robot_plugin(self) -> list[dict[str, Any]] | None:
+        ...
+
+    async def clear_robot_plugin(self) -> bool:
+        ...
+
+
+class GroupCapability(Protocol):
+    """群机器人管理能力 (可选)."""
+
+    async def add_robot_to_group(self, open_conversation_id: str) -> bool:
+        ...
+
+    async def get_bot_list_in_group(
+        self,
+        open_conversation_id: str,
+    ) -> list[dict[str, Any]] | None:
+        ...
+
+    async def query_bot_instance_in_group(
+        self,
+        *,
+        page_number: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any] | None:
+        ...
+
+    async def manage_single_chat_status(self, status: str) -> bool:
+        ...
+
+    async def send_ding_message(
+        self,
+        ding_template_id: str,
+        receiver_user_id_list: list[str],
+        *,
+        open_conversation_id: str = "",
+        content_params: dict[str, Any] | None = None,
+    ) -> bool:
+        ...
+
+
+class EmotionCapability(Protocol):
+    """表情互动能力 (可选)."""
+
+    async def reply_emotion(
+        self,
+        open_msg_id: str,
+        open_conversation_id: str,
+        emotion_type: str,
+        emotion_name: str = "",
+        text_emotion: dict[str, Any] | None = None,
+    ) -> bool:
+        ...
+
+    async def recall_emotion(
+        self,
+        open_msg_id: str,
+        open_conversation_id: str,
+        emotion_type: str,
+        emotion_name: str = "",
+        text_emotion: dict[str, Any] | None = None,
+    ) -> bool:
+        ...
+
+
+# ============================================================
+# MessageChannel (保留兼容)
+# ============================================================
+
+
+class MessageChannel(
+    CoreChannel,
+    DingCapability,
+    QueryCapability,
+    RecallCapability,
+    BatchCapability,
+    CardCapability,
+    DownloadCapability,
+    AICapability,
+    PluginCapability,
+    GroupCapability,
+    EmotionCapability,
+    Protocol,
+):
+    """所有 Peer 的公共超集 Protocol. 保留以兼容旧 isinstance 检查.
+
+    实际生产代码应针对具体 Capability 做 has_capability() 判断.
+    """
 
 
 class EventStream(Protocol):
@@ -209,9 +441,20 @@ class Cache(Protocol):
 
 
 __all__ = [
+    "AICapability",
+    "BatchCapability",
     "Cache",
+    "CardCapability",
+    "CoreChannel",
     "CrawlerClient",
+    "DingCapability",
+    "DownloadCapability",
+    "EmotionCapability",
     "EventStream",
+    "GroupCapability",
     "MessageChannel",
+    "PluginCapability",
+    "QueryCapability",
+    "RecallCapability",
     "Storage",
 ]

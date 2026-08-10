@@ -11,10 +11,10 @@ from corepkg.contracts.intent import send_image, send_text
 from corepkg.runtime.sender import (
     Sender,
     SendResult,
-    _group_intents,
-    _kind_specific_kwargs,
     _resolve_targets,
 )
+from corepkg.runtime._orchestration import _group_intents
+from corepkg.runtime._intent_handlers import _kind_specific_kwargs
 from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_len,

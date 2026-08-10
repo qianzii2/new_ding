@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -205,16 +205,18 @@ def expect_frozen(target: object, attr: str = "text") -> None:
     raise AssertionError(msg)
 
 
-def expect_topic_field_last(env_cls: type[Envelope]) -> None:
-    """断言 ``Envelope.topic`` 字段在 msgspec.Struct 字段顺序末尾.
+def expect_meta_field_last(env_cls: type[Envelope]) -> None:
+    """断言 ``Envelope.meta`` 字段在 msgspec.Struct 字段顺序末尾.
+
+    PR-3: topic 挪入 meta, 现在是 meta 在末尾.
 
     Raises:
-        AssertionError: 末尾字段名不等于 ``"topic"`` 时.
+        AssertionError: 末尾字段名不等于 ``"meta"`` 时.
     """
     fields = env_cls.__struct_fields__
     last = fields[-1]
-    if last != "topic":
-        msg = f"expected last field 'topic', got {last!r}"
+    if last != "meta":
+        msg = f"expected last field 'meta', got {last!r}"
         raise AssertionError(msg)
 
 
@@ -297,6 +299,6 @@ __all__ = [
     "expect_rule_misses",
     "expect_subscribers",
     "expect_topic_action",
-    "expect_topic_field_last",
+    "expect_meta_field_last",
     "noop_handler",
 ]

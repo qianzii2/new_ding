@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 @handler(
     name="order_issue",
     rules=[RegexRule(r"(?<!\S)订单.{0,30}问题(?!\S)")],
-    send_to=[Target(kind="bot", name="default", window="default")],
+    send_to=[Target(kind="bot", name="老8")],
     priority=30,
     block=False,
     allow_echo=True,

@@ -7,8 +7,8 @@ import pytest
 
 
 def _python_group_intents(intents: list[dict], default_target=None):
-    """Python ground truth: 重现 sender._group_intents 逻辑."""
-    from corepkg.runtime.sender import _group_intents
+    """Python ground truth: 重现 _orchestration._group_intents 逻辑."""
+    from corepkg.runtime._orchestration import _group_intents
     from corepkg.contracts.intent import send_text, send_image, SendTextIntent
     from corepkg.contracts.envelope import Target
 

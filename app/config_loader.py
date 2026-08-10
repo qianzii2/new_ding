@@ -202,6 +202,10 @@ def _peer_from_schema(spec: PeerSpec) -> Any:
             card_templates=spec.card_templates,
             ding_rate_limit=spec.ding_rate_limit,
             private_chat_enabled=spec.private_chat_enabled,
+            enable_recall=spec.enable_recall,
+            enable_card_update=spec.enable_card_update,
+            enable_file_download=spec.enable_file_download,
+            download_dir=spec.download_dir,
         )
     if isinstance(spec, ErpPeerSpec):
         return _erp_instance(
@@ -462,7 +466,10 @@ def _build_app_from_config(cfg: AppYamlConfig, path: str) -> App:
     app = App()
 
     for peer_spec in cfg.peers:
-        app.register_peer(_peer_from_schema(peer_spec))
+        peer = _peer_from_schema(peer_spec)
+        app.register_peer(peer)
+        if isinstance(peer, BotInstance):
+            app.deps.setdefault("bot", peer)
 
     for src_spec in cfg.sources:
         app.register_source(_source_from_schema(src_spec))

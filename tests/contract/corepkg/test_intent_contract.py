@@ -29,10 +29,39 @@ pytestmark = pytest.mark.contract
 
 
 class TestIntentKindLiteralSet:
+    # A.1 重构后 IntentKind 包含全部 33 种 Intent 类型
     EXPECTED = frozenset({
         "send_text",
         "send_image",
         "send_file",
+        "send_card",
+        "send_ding",
+        "send_ding_message",
+        "recall_message",
+        "recall_ding",
+        "update_card",
+        "close_card",
+        "download_file",
+        "query_read_status",
+        "query_ding_read_status",
+        "batch_send_oto",
+        "batch_recall_group",
+        "batch_recall_oto",
+        "reply_emotion",
+        "recall_emotion",
+        "execute_ai_skill",
+        "set_robot_plugin",
+        "query_robot_plugin",
+        "clear_robot_plugin",
+        "add_robot_to_group",
+        "get_bot_list_in_group",
+        "query_bot_instance_in_group",
+        "manage_single_chat_status",
+        "streaming_update_card",
+        "register_card_callback",
+        "create_and_deliver_card",
+        "list_card_templates",
+        "get_card_template",
         "audit_log",
         "remember",
         "raise_command",
@@ -44,13 +73,13 @@ class TestIntentKindLiteralSet:
         expect_equal(
             set(args),
             set(TestIntentKindLiteralSet.EXPECTED),
-            "IntentKind 字面量集合必须与契约 6 种一致",
+            "IntentKind 字面量集合必须与 33 种 Intent 类型一致",
         )
 
     @staticmethod
     def test_factory_kinds_all_in_literal_set() -> None:
         allowed = set(typing.get_args(IntentKind))
-        # 6 个工厂函数全部调用,kind 字段必须落在 allowed 内
+        # 全部工厂函数调用,kind 字段必须落在 allowed 内
         intents = [
             send_text("hi"),
             send_image("url"),

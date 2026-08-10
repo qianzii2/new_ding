@@ -50,12 +50,12 @@ from corepkg.runtime.health_monitor import (
 )
 from corepkg.runtime.idempotency import InMemoryIdempotencyCache
 from corepkg.runtime.logging import get_logger
-from corepkg.runtime.sender import (
+from corepkg.runtime.resilience import (
     CircuitBreakerConfig,
     CircuitBreakerRegistry,
     RetryConfig,
-    apply_intents,
 )
+from corepkg.runtime.sender import apply_intents
 from corepkg.runtime.trace import TraceContext
 
 if TYPE_CHECKING:

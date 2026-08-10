@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 from msgspec import structs
 
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef
 from corepkg.contracts.semantic import (
     EventAction,
     IntentAction,
@@ -376,24 +376,23 @@ class _TestEnvelopeTopic:
     @staticmethod
     def test_topic_can_be_set() -> None:
         t = topic_from_type("order.query")
-        env = Envelope(type="order.query", topic=t)
+        env = Envelope(type="order.query", meta=SemanticMeta(topic=t))
         expect_not_none(env.topic, "Envelope 应保留语义主题")
         expect_equal(env.topic.action, "order.query", 'env.topic.action == "order.query"')
 
     @staticmethod
     def test_topic_survives_replace() -> None:
         t = topic_from_type("urgent")
-        env = Envelope(type="urgent", topic=t)
+        env = Envelope(type="urgent", meta=SemanticMeta(topic=t))
         # frozen dataclass 的 with_match 不改 topic
         env2 = env.with_match(None)
         expect_equal(env2.topic, t, "env2.topic == t")
 
     @staticmethod
-    def test_topic_field_at_end() -> None:
-        # 约束:topic 必须在最后一个字段位置,PR-1 文档约定
-        # PR-11:Envelope 改 msgspec.Struct,改用 msgspec.structs.fields。
+    def test_meta_field_at_end() -> None:
+        # PR-3: topic 已挪入 meta, 新的结构约束是 meta 在末尾字段.
         fs = structs.fields(Envelope)
-        expect_equal(fs[-1].name, "topic", 'fs[-1].name == "topic"')
+        expect_equal(fs[-1].name, "meta", 'fs[-1].name == "meta"')
 
     @staticmethod
     def test_topic_with_source_ref() -> None:
@@ -403,7 +402,7 @@ class _TestEnvelopeTopic:
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot1"),
             msg_kind=MsgKind.TEXT,
             text="hello",
-            topic=t,
+            meta=SemanticMeta(topic=t),
         )
         expect_not_none(env.source, "Envelope 应保留来源信息")
         expect_equal(env.source.name, "bot1", 'env.source.name == "bot1"')

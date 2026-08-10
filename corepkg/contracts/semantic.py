@@ -9,6 +9,8 @@ v6/v8 重构引入, 把 v4 的 `type` 字符串升级为可演化的 SemanticTop
 
 PR-1 范围: 本模块默认激活, 只提供"生产"侧 (把 type 转 topic), 不消费侧 (不引入
 Container.topic, 留给 PR-2). 这保证 PR-1 改动对既有行为零侵入.
+PR-3: Envelope.topic 字段已从 Envelope 顶层挪入 Envelope.meta: SemanticMeta,
+通过 env.topic property 保持 API 兼容; SemanticTopic 本身无改动.
 PR-11: SemanticTopic 由 dataclass(frozen=True) 升级为 msgspec.Struct.
 TopicRegistry 仍保持普通类 (内部字典与 callable, 与 msgspec 无关).
 """

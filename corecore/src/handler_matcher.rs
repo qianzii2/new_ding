@@ -517,7 +517,7 @@ impl PyHandlerMatcher {
     ) -> Vec<u64> {
         let has_source = source_kind.is_some() || source_name.is_some();
         // 单次 engine.read() 拿 rules.len() 同时借用 rules
-        let mut hits = {
+        let hits = {
             let engine = self.engine.read();
             let n = engine.rules.len();
             let mut hits = self.get_hits_buffer(n);
@@ -540,10 +540,10 @@ impl PyHandlerMatcher {
         msg_kind: Option<&str>,
         source_kind: Option<&str>,
         source_name: Option<&str>,
-    ) -> Vec<(u64, Vec<String>)> {
+    ) -> Vec<(u64, Vec<String>, String, Vec<(u32, u32)>)> {
         let has_source = source_kind.is_some() || source_name.is_some();
         // 单次 engine.read() 拿 rules.len() 同时借用 rules
-        let mut hits = {
+        let hits = {
             let engine = self.engine.read();
             let n = engine.rules.len();
             let mut hits = self.get_hits_buffer(n);
@@ -560,14 +560,16 @@ impl PyHandlerMatcher {
             .filter(|spec| check_spec_match(spec, &hits, msg_kind, has_source))
             .collect();
 
-        let mut out: Vec<(u64, Vec<String>)> = Vec::with_capacity(matched_specs.len());
+        let mut out: Vec<(u64, Vec<String>, String, Vec<(u32, u32)>)> = Vec::with_capacity(matched_specs.len());
         for spec in matched_specs {
             if !spec.has_regex {
-                out.push((spec.spec_id, Vec::new()));
+                out.push((spec.spec_id, Vec::new(), String::new(), Vec::new()));
                 continue;
             }
             let engine = self.engine.read();
             let mut groups: Vec<String> = Vec::new();
+            let mut matched_text = String::new();
+            let mut spans: Vec<(u32, u32)> = Vec::new();
             for &idx in &spec.text_rule_indices {
                 let rule = &engine.rules[idx];
                 if rule.rule_type != RuleType::Regex {
@@ -575,6 +577,10 @@ impl PyHandlerMatcher {
                 }
                 if let Some(re) = &rule.compiled {
                     if let Some(caps) = re.captures(text) {
+                        matched_text = caps.get(0).map(|m| m.as_str().to_string()).unwrap_or_default();
+                        spans = caps.iter()
+                            .filter_map(|m| m.map(|m| (m.start() as u32, m.end() as u32)))
+                            .collect();
                         groups = caps
                             .iter()
                             .skip(1)
@@ -584,7 +590,7 @@ impl PyHandlerMatcher {
                     }
                 }
             }
-            out.push((spec.spec_id, groups));
+            out.push((spec.spec_id, groups, matched_text, spans));
         }
 
         drop(specs_guard);

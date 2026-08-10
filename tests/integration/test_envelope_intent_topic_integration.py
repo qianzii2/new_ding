@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, SemanticMeta, SourceKind, SourceRef
 from corepkg.contracts.intent import SendTextIntent
 from corepkg.contracts.semantic import TopicRegistry, topic_from_event, topic_from_type
 from tests.integration.asserts import expect_equal
@@ -34,7 +34,7 @@ class TestEnvelopeIntentTopicIntegration:
         env = Envelope(
             type="dingtalk.message.text",
             text="hello",
-            topic=topic,
+            meta=SemanticMeta(topic=topic),
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
         )
         assert env.topic is not None, "topic 不应为 None"

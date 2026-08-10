@@ -4,10 +4,11 @@
 Envelope / SourceRef / Target 由 @dataclass(frozen=True) 改为
 ``msgspec.Struct(frozen=True, kw_only=True)``.
 - frozen: 继续禁止字段赋值, 语义与旧 dataclass 一致.
-- kw_only: 显式 keyword 构造, 杜绝位置顺序隐式依赖, 也对末尾追加的
-  ``topic`` 字段构造安全 (测试 ``test_topic_field_at_end`` 仍守住).
-- ``with_match`` / ``with_hop`` 改用 ``msgspec.structs.replace``, 行为等价
-  ``dataclasses.replace``, API 名称不变 (INV-5 守护).
+- kw_only: 显式 keyword 构造, 杜绝位置顺序隐式依赖.
+- ``with_match`` / ``with_hop`` / ``with_meta`` 改用 ``msgspec.structs.replace``,
+  行为等价 ``dataclasses.replace``, API 名称不变 (INV-5 守护).
+- PR-3: topic 字段从 Envelope 顶层挪入 meta: SemanticMeta, 通过
+  ``env.topic`` property 保持 API 兼容.
 """
 
 from __future__ import annotations
@@ -88,6 +89,16 @@ else:
     MatchResult = Any  # 运行时使用 Any 避免类型检查器误报
 
 
+class SemanticMeta(msgspec.Struct, frozen=True, kw_only=True):
+    """语义元信息容器.
+
+    PR-3: 把 topic 等语义路由信息统一放入 meta 字段,
+    支持未来扩展更多 meta 字段而不破坏 Envelope 结构.
+    """
+
+    topic: "SemanticTopic | None" = None
+
+
 class Envelope(msgspec.Struct, frozen=True, kw_only=True):
     """统一事件消息体.
 
@@ -109,8 +120,8 @@ class Envelope(msgspec.Struct, frozen=True, kw_only=True):
         upstream_trace_id: 上游追踪 ID.
         hop_count: 跳数 (防环路).
         received_at: 接收时间戳.
-        topic: PR-1 追加; 字段约束: 必须追加在末尾, 不许插入到既有字段中间,
-            以免破坏 kw_only 构造的兼容性.
+        meta: PR-3 语义元信息容器; topic 已挪入 meta.topic.
+            通过 ``env.topic`` property 访问 (API 不变).
     """
 
     id: str = msgspec.field(default_factory=_new_id)
@@ -133,9 +144,9 @@ class Envelope(msgspec.Struct, frozen=True, kw_only=True):
     hop_count: int = 0
     received_at: float = msgspec.field(default_factory=time.time)
 
-    # topic 字段约束: 必须追加在末尾, 不许插入到既有字段中间,
-    # 以免破坏 kw_only 构造的兼容性.
-    topic: SemanticTopic | None = None
+    # meta: PR-3 把语义路由信息统一放入 meta 字段.
+    # SemanticMeta 由 topic 等语义信息组成, 支持未来扩展更多 meta 字段.
+    meta: "SemanticMeta | None" = None
 
     def with_match(self, m: Any) -> Envelope:
         """返回 match 字段被替换为 m 的新 Envelope.
@@ -159,11 +170,32 @@ class Envelope(msgspec.Struct, frozen=True, kw_only=True):
         """
         return msgspec.structs.replace(self, hop_count=n)
 
+    def with_meta(self, meta: "SemanticMeta | None") -> Envelope:
+        """返回 meta 字段被替换为 meta 的新 Envelope.
+
+        Args:
+            meta: 新的语义 meta.
+
+        Returns:
+            Envelope: 新 Envelope 实例.
+        """
+        return msgspec.structs.replace(self, meta=meta)
+
+    @property
+    def topic(self) -> "SemanticTopic | None":
+        """语义主题 (兼容访问). 等价于 self.meta.topic if self.meta else None.
+
+        PR-3: 字段由顶层 ``topic`` 挪入 ``meta.topic``; 通过 property 保持
+        ``env.topic`` 访问方式不变.
+        """
+        return self.meta.topic if self.meta is not None else None
+
 
 __all__ = [
     "Envelope",
     "MatchResult",
     "MsgKind",
+    "SemanticMeta",
     "SourceKind",
     "SourceRef",
     "Target",

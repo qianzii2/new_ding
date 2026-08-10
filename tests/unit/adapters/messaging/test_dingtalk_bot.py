@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from adapters.messaging.dingtalk_bot import _BotInstance
+from adapters.messaging.dingtalk_bot import BotInstance as _BotInstance
 from tests.unit.adapters.asserts import expect_equal, expect_false, expect_true
 
 

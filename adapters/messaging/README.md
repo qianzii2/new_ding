@@ -36,6 +36,23 @@ await bot.send_text("请相关同事关注", at=["user_id_1", "user_id_2"])
 await bot.send_text("紧急通知", is_at_all=True)
 await bot.send_image("/path/to/img.png")
 await bot.send_file("/path/to/file.xlsx")
+
+# 撤回消息
+await bot.recall_message(message_id, window="default")
+
+# 卡片操作
+await bot.update_card(card_instance_id, card_data={"title": "新标题"})
+await bot.close_card(card_instance_id)
+
+# 钉提醒
+await bot.recall_ding(ding_id)
+
+# 文件下载
+content = await bot.download_file(message_id)
+await bot.download_file(message_id, save_path="/path/to/file")
+
+# 私聊消息查询
+result = await bot.query_private_chat(open_conversation_id)
 ```
 
 ## DingtalkToken

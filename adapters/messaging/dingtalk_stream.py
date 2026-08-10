@@ -252,9 +252,9 @@ class _DingtalkStreamSource(Source):
         await asyncio.sleep(0.1)
 
         # 动态导入避免循环依赖
-        from .dingtalk_bot import _BOT_INSTANCES
+        from corepkg.runtime.peer import BotInstanceRegistry
 
-        bot = _BOT_INSTANCES.get(self.name)
+        bot = BotInstanceRegistry.instance().get(self.name)
         if bot is not None:
             bot.set_dingtalk_stream_client(client)
             logger.info("DingtalkStreamClient 已注入到 BotInstance | bot=%s", self.name)

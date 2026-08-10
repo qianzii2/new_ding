@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef, Target
 from corepkg.contracts.intent import Intent, send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_type
@@ -129,7 +129,7 @@ class _TestTopicRouterEdge:
 
         env = _env(text="hi")
         env = env.with_match(None)
-        env = msgspec_replace_topic(env, topic_from_type("order.query"))
+        env = msgspec_replace_meta(env, topic_from_type("order.query"))
         intents = await group.collect_intents(
             env,
             peers=PeerRegistry(),
@@ -155,7 +155,7 @@ class _TestTopicRouterEdge:
                 return None
 
         env = _env(text="hi")
-        env = msgspec_replace_topic(env, topic_from_type("order.query"))
+        env = msgspec_replace_meta(env, topic_from_type("order.query"))
         intents = await group.collect_intents(
             env,
             peers=PeerRegistry(),
@@ -380,11 +380,9 @@ class _TestHopLimitOverride:
         expect_equal(sorted(captured), [1, 1], "每条 handler 调用时 hop_count 应 +1")
 
 
-def msgspec_replace_topic(env: Envelope, topic: Any) -> Envelope:
-    """辅助:给 Envelope 注入 topic 字段(frozen)。"""
-    import msgspec
-
-    return msgspec.structs.replace(env, topic=topic)
+def msgspec_replace_meta(env: Envelope, topic: Any) -> Envelope:
+    """辅助: 给 Envelope 注入 topic 字段 (通过 meta)."""
+    return env.with_meta(SemanticMeta(topic=topic))
 
 
 # pytest.ini 的 python_classes = Test* 要求顶层 Test 前缀。

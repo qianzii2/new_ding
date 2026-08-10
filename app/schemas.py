@@ -40,6 +40,23 @@ class BotPeerSpec(BaseModel):
         default=True,
         description="是否启用私聊回复",
     )
+    # === 深度集成新增配置 ===
+    enable_recall: bool = Field(
+        default=True,
+        description="是否启用消息撤回功能",
+    )
+    enable_card_update: bool = Field(
+        default=True,
+        description="是否启用卡片更新/关闭功能",
+    )
+    enable_file_download: bool = Field(
+        default=True,
+        description="是否启用文件下载功能",
+    )
+    download_dir: str = Field(
+        default="./downloads",
+        description="文件下载默认保存目录",
+    )
 
 
 class ErpPeerSpec(BaseModel):

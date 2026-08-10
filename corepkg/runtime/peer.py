@@ -184,7 +184,41 @@ class _MissingSDK:
         return f"<MissingSDK {self._name}>"
 
 
+class _BotInstanceRegistry:
+    """BotInstance 注册表（单例）.
+
+    替代 dingtalk_bot/_base.py 中旧的模块级全局 dict _BOT_INSTANCES。
+    _BotInstance 在 __init__ 中调用 register() 注册自己，
+    DingtalkStreamSource 通过 get() 查找并注入 DingtalkStreamClient。
+    """
+
+    _instance: "_BotInstanceRegistry | None" = None
+
+    def __init__(self) -> None:
+        self._bots: dict[str, Any] = {}
+
+    @classmethod
+    def instance(cls) -> "_BotInstanceRegistry":
+        if cls._instance is None:
+            cls._instance = cls()
+        return cls._instance
+
+    def register(self, bot: Any) -> None:
+        self._bots[bot.name] = bot
+
+    def get(self, name: str) -> Any | None:
+        return self._bots.get(name)
+
+    def unregister(self, name: str) -> None:
+        self._bots.pop(name, None)
+
+    def all(self) -> dict[str, Any]:
+        return dict(self._bots)
+
+
+BotInstanceRegistry = _BotInstanceRegistry
+
 PeerRegistry = _PeerRegistry
 
 
-__all__ = ["Peer", "PeerRegistry"]
+__all__ = ["BotInstanceRegistry", "Peer", "PeerRegistry"]

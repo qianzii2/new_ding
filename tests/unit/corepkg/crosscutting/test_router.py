@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from app import App
-from corepkg.contracts.envelope import Envelope
+from corepkg.contracts.envelope import Envelope, SemanticMeta
 from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import RegexRule
 from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_type
@@ -163,7 +163,7 @@ class _TestAppIntegration:
         app = App(use_router_hook=True)
         app.register_handler(h)
         existing = topic_from_type("swap")
-        env = Envelope(text="订单查询", topic=existing)
+        env = Envelope(text="订单查询", meta=SemanticMeta(topic=existing))
         await app.dispatch(env)
         expect_is(captured["topic"], existing, "显式语义主题不应被分类器覆盖")
 

@@ -19,6 +19,7 @@ import pytest
 from corepkg.contracts.envelope import (
     Envelope,
     MsgKind,
+    SemanticMeta,
     SourceKind,
     SourceRef,
     Target,
@@ -65,7 +66,7 @@ class _TestEnvelopeRoundtrip:
     @staticmethod
     def test_envelope_with_topic_roundtrip() -> None:
         t = topic_from_type("urgent")
-        env = Envelope(type="urgent", topic=t)
+        env = Envelope(type="urgent", meta=SemanticMeta(topic=t))
         raw = msgspec.json.encode(env)
         env2 = msgspec.json.decode(raw, type=Envelope)
         expect_not_none(env2.topic, "env2.topic is not None")
@@ -248,9 +249,7 @@ class _TestIntentLiteral(PR12):
 
     @staticmethod
     def test_intent_kind_literal_set_complete() -> None:
-        # Literal 集合必须在源码里写齐 6 种;下面是开发期契约。
-        # IntentKind = Literal["send_text", "send_image", "send_file",
-        #                       "audit_log", "remember", "raise_command"]
+        # Literal 集合必须在源码里写齐全部 IntentKind;下面是开发期契约。
         # 用 __annotations__ 间接验证,因为 Literal 在运行时是 typing 中形态。
         args = typing.get_args(IntentKind)
         expect_equal(
@@ -262,6 +261,34 @@ class _TestIntentLiteral(PR12):
                 "audit_log",
                 "remember",
                 "raise_command",
+                "send_ding",
+                "send_card",
+                "query_read_status",
+                "recall_message",
+                "update_card",
+                "close_card",
+                "download_file",
+                "recall_ding",
+                "batch_send_oto",
+                "batch_recall_group",
+                "batch_recall_oto",
+                "reply_emotion",
+                "recall_emotion",
+                "execute_ai_skill",
+                "set_robot_plugin",
+                "query_robot_plugin",
+                "clear_robot_plugin",
+                "add_robot_to_group",
+                "get_bot_list_in_group",
+                "query_bot_instance_in_group",
+                "manage_single_chat_status",
+                "send_ding_message",
+                "query_ding_read_status",
+                "streaming_update_card",
+                "register_card_callback",
+                "create_and_deliver_card",
+                "list_card_templates",
+                "get_card_template",
             },
             "set(args) 包含全部 IntentKind",
         )

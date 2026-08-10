@@ -5,10 +5,14 @@
 
 Container(组合根)与 pillar Protocol 在 ``platform.crosscutting`` 下;
 import 时通过 ``from corepkg.crosscutting import Container`` 显式声明.
+
+B.2 重构: 新增 has_capability (capabilities.py).
+B.4 重构: dingtalk_bot 拆包, 通过 _base.py 引用.
 """
 
 from typing import Any
 
+from corepkg.runtime.capabilities import has_capability
 from corepkg.runtime.event import EventBus, Subscription
 from corepkg.runtime.events import (
     AuditLogRaised,
@@ -47,13 +51,16 @@ from corepkg.runtime.matching import HOP_LIMIT, HandlerGroup
 # ports.py 只导出 MessageChannel, EventStream, Storage, Cache, CrawlerClient
 from corepkg.runtime.ports import Cache, CrawlerClient, EventStream, MessageChannel, Storage
 from corepkg.runtime.reconnect import ReconnectFSM
-from corepkg.runtime.resilience import with_retry
-from corepkg.runtime.sender import (
-    DEFAULT_RETRY_CONFIG,
+from corepkg.runtime.resilience import (
     CircuitBreaker,
     CircuitBreakerConfig,
     CircuitBreakerRegistry,
     CircuitOpenError,
+    RetryConfig,
+    with_retry,
+)
+from corepkg.runtime.sender import (
+    DEFAULT_RETRY_CONFIG,
     NotSupportedForErpError,
     RetryConfig,
     Sender,
@@ -81,7 +88,7 @@ def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载兼容旧�
     Raises:
         AttributeError: 属性不存在.
     """
-    if name in {"Peer", "PeerRegistry", "BotInstance", "ErpInstance", "DingtalkToken"}:
+    if name in {"BotInstanceRegistry", "Peer", "PeerRegistry", "BotInstance", "ErpInstance", "DingtalkToken"}:
         from corepkg.runtime import peer as _peer
 
         return getattr(_peer, name)
@@ -92,7 +99,10 @@ def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载兼容旧�
 __all__ = [
     "DEFAULT_RETRY_CONFIG",
     "HOP_LIMIT",
+    # capabilities (B.2)
+    "has_capability",
     "AuditLogRaised",
+    "BotInstanceRegistry",
     "Cache",
     "CircuitBreaker",
     "CircuitBreakerConfig",

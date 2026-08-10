@@ -56,28 +56,36 @@ class _MatchProxy:
     设计取舍:
     - 不重做 Python re.search (那样要拿 spec.rules 里的 _RegexRule._compiled,
       增加 hot path 工作量), 直接复用 Rust 已匹配好的捕获组列表;
-    - ``.group(0)`` 返回空串 (Rust 不导出整体匹配), 与 re.Match.group(0) 不同;
+    - ``.group(0)`` 返回 matched_text (Rust 导出整体匹配);
     - ``.groups()`` 返回 ``(g1, g2, ...)`` 元组 (Rust 跳过 group(0));
-    - 调用 ``.string`` / ``.span`` 等其他 re.Match 属性会 AttributeError.
+    - ``.string`` 返回原始匹配文本;
+    - ``.span(n)`` 返回第 n 个捕获组的位置 (start, end).
 
     兼容性: dispatch() 路径走 Python _match_spec, 仍然返回真实 ``re.Match``;
     collect_intents() 路径 (App 默认) 走 Rust, 返回本代理.
     """
 
-    __slots__ = ("_groups",)
+    __slots__ = ("_groups", "_string", "_spans")
 
-    def __init__(self, groups: Sequence[str]) -> None:
+    def __init__(
+        self,
+        groups: Sequence[str],
+        matched_text: str,
+        spans: Sequence[tuple[int, int]],
+    ) -> None:
         # 防御性拷贝, 防止外部修改 Rust 返回的 list 影响已发布的 Envelope.
         self._groups: tuple[str, ...] = tuple(groups)
+        self._string: str = matched_text
+        self._spans: tuple[tuple[int, int], ...] = tuple(spans)
 
     def group(self, n: int, default: str | None = None) -> str | None:
         """返回第 n 个捕获组.
 
-        ``n=0`` 返回空串 (Rust 不导出整体匹配); ``n>=1`` 返回对应捕获组,
+        ``n=0`` 返回整体匹配文本 (Rust 导出); ``n>=1`` 返回对应捕获组,
         越界返回 ``default`` (默认 None, 与 re.Match 一致).
         """
         if n == 0:
-            return ""
+            return self._string
         if 1 <= n <= len(self._groups):
             return self._groups[n - 1]
         return default
@@ -86,8 +94,27 @@ class _MatchProxy:
         """返回所有捕获组 (跳过 group(0)), 与 re.Match.groups() 对齐."""
         return tuple(self._groups)
 
+    @property
+    def string(self) -> str:
+        """原始匹配文本, 与 re.Match.string 等价."""
+        return self._string
+
+    def span(self, n: int = 0) -> tuple[int, int]:
+        """返回第 n 个捕获组的位置 (start, end).
+
+        ``n=0`` 返回整体匹配位置; ``n>=1`` 返回对应捕获组位置.
+        越界返回 (-1, -1), 与 re.Match.span() 越界行为一致.
+        """
+        if n == 0:
+            if self._spans:
+                return self._spans[0]
+            return (0, len(self._string))
+        if 1 <= n <= len(self._spans):
+            return self._spans[n - 1]
+        return (-1, -1)
+
     def __repr__(self) -> str:
-        return f"_MatchProxy(groups={self._groups!r})"
+        return f"_MatchProxy(groups={self._groups!r}, string={self._string!r})"
 
 
 # =============================================================================
@@ -432,7 +459,7 @@ class _HandlerGroup:
 
         all_intents: list[Intent] = []
 
-        for spec_id, groups in matched_with_capture:
+        for spec_id, groups, matched_text, spans in matched_with_capture:
             spec = self._spec_index.get(spec_id)
             if spec is None:
                 logger.warning("Rust matcher 返回未知 spec_id=%d, 跳过", spec_id)
@@ -444,13 +471,11 @@ class _HandlerGroup:
             if allowed is not None and spec.fn not in allowed:
                 continue
 
-            # groups 是 regex 捕获组列表 (无 group(0) 整体匹配).
-            # handler 业务约定 ``env.match.group(1)`` 是基于 Python re.Match 写的,
-            # Rust 路径返回 list 直接写入会让 handler 拿到 ``.group`` AttributeError.
-            # 用 _MatchProxy 包装, 提供 .group(n) / .groups() 协议.
+            # groups / matched_text / spans 由 Rust 正则引擎导出.
+            # 用 _MatchProxy 包装, 提供 .group(n) / .groups() / .string / .span() 协议.
             # 无 regex 的 spec (groups=[]) 不写入 match, 保留 env.match 原值.
             if groups:
-                matched: Any = _MatchProxy(groups)
+                matched: Any = _MatchProxy(groups, matched_text, spans)
             else:
                 matched = None
 
@@ -477,7 +502,8 @@ class _HandlerGroup:
             classified_topic, conf = await classifier.classify(env)
             threshold = getattr(classifier, "threshold", 0.7)
             if classified_topic is not None and conf >= threshold:
-                return msgspec.structs.replace(env, topic=classified_topic)
+                from corepkg.contracts.envelope import SemanticMeta
+                return env.with_meta(SemanticMeta(topic=classified_topic))
         except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
             logger.warning("classifier 异常 | %s: %s", type(exc).__name__, exc)
         return env
