@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     rules=[RegexRule(r"^/紧急\s+(.+)$")],
     # PR-18:必须显式声明 send_to,否则 matching._stamp 在 target=None 时会
     # 拿不到兜底 target,导致 urgent 消息错发到其他 handler 的 peer.
-    send_to=[Target(kind="bot", name="老8", window="老8测试群")],
+    send_to=[Target(kind="bot", name="老8")],
     priority=5,
     allow_echo=True,
 )

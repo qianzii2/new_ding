@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 @handler(
     name="order_query",
     rules=[RegexRule(r"^/订单\s+(\S+)\s*$")],
-    send_to=[Target(kind="bot", name="default", window="default")],
+    send_to=[Target(kind="bot", name="老8")],
     priority=10,
     allow_echo=True,
 )
