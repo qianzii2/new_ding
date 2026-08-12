@@ -1,12 +1,22 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""数据采集器 - 从 App HTTP 端点和日志文件采集数据."""
+"""数据采集器 - 从 App HTTP 端点和 SSE 事件流采集数据.
 
+PR #2 monitoring SSE 迁移:
+- ``consume_sse_events`` 是主路径 (从 ``app.event_stream_url`` 长连接读取事件)
+
+
+- ``parse_events_from_logs`` 保留为 ``legacy=True`` fallback (下个 release 删除)
+- ``collect_once`` 默认尝试 SSE, 失败回退到日志 parse
+"""
+
+import asyncio
+import json
 import logging
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 import aiofiles
 import aiohttp
@@ -281,7 +291,23 @@ class DataCollector:
         }
 
     def parse_events_from_logs(self, logs: list[dict[str, Any]]) -> None:
-        """从日志中解析事件并更新状态."""
+        """从日志中解析事件并更新状态 (legacy 路径).
+
+        .. deprecated::
+            PR #2 后 ``collect_once`` 默认使用 SSE, 此方法仅在 SSE 连接失败时
+            作为 fallback 使用. 预计下个 release (v2.x) 删除.
+
+        Args:
+            logs: 解析后的日志条目列表.
+        """
+        import warnings
+
+        warnings.warn(
+            "parse_events_from_logs 是 legacy fallback, 下个 release 删除. "
+            "请确保 SSE 连接正常 (app.event_stream_url).",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
         for log in logs:
             message = log.get("message", "")
@@ -332,15 +358,139 @@ class DataCollector:
                 return match.group(1)
         return "unknown"
 
-    async def collect_once(self) -> HealthResponse:
-        """执行一次完整的数据采集."""
+    async def consume_sse_events(
+        self,
+        stop_event: asyncio.Event,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """从 SSE 事件流消费结构化事件 (主路径).
+
+        调用方示例::
+
+            stop = asyncio.Event()
+            async for event in collector.consume_sse_events(stop):
+                print(event["type"], event)
+
+        Args:
+            stop_event: 当此事件被 set 时, 协程正常退出并 return.
+
+        Yields:
+            dict[str, Any]: 每条 SSE data 行 JSON 解析后的字典.
+            字典必含 ``type`` 字段 (事件类型名, 如 ``PeerDied``).
+
+        Notes:
+            - SSE 端点由 App.event_stream_url 提供, monitoring 客户端无需知道 host:port.
+            - 每 30s 无事件则收到心跳 ``type='ping'`` (可忽略或用于 keep-alive).
+            - 连接失败时抛出 ``aiohttp.ClientError``, 调用方应回退到日志 parse.
+        """
+        client = await self._get_client()
+        url = self.config.sse_endpoint or (
+            self.config.health_endpoint.rsplit("/", 1)[0] + "/_monitoring/events"
+        )
+        timeout = aiohttp.ClientTimeout(total=0)  # 无超时: SSE 是长连接
+
+        async with client.get(url, timeout=timeout) as resp:
+            if resp.status != 200:
+                raise aiohttp.ClientError(f"SSE 连接失败 HTTP {resp.status}")
+            async for line in resp.content:
+                if stop_event.is_set():
+                    break
+                decoded = line.decode("utf-8", errors="replace")
+                if decoded.startswith(": "):
+                    # SSE comment 帧 (如 ": connected" 或 ": ping"): 忽略
+                    continue
+                if decoded.startswith("data: "):
+                    payload = decoded[6:].strip()
+                    if not payload:
+                        continue
+                    try:
+                        event_dict = json.loads(payload)
+                    except (json.JSONDecodeError, ValueError):
+                        logger.debug("SSE 事件 JSON 解析失败 | raw=%r", payload)
+                        continue
+                    yield event_dict
+
+    async def collect_once(self, legacy: bool = False) -> HealthResponse:
+        """执行一次完整的数据采集.
+
+        Args:
+            legacy: True 时跳过 SSE 尝试, 直接走日志 parse (保留用于测试和回退).
+
+        Returns:
+            HealthResponse: 健康端点响应.
+        """
         health = await self.fetch_health()
         self.update_state_from_health(health)
 
-        logs = await self.read_recent_logs(100)
-        self.parse_events_from_logs(logs)
+        if legacy:
+            # 强制走日志路径 (测试 / fallback)
+            logs = await self.read_recent_logs(100)
+            self.parse_events_from_logs(logs)
+            return health
+
+        # PR #2: 主路径 = 尝试 SSE 消费一次事件 (短连接: 拉取 N 条后返回)
+        # 真实 monitoring 页面使用 asyncio.create_task 维持长连接 (见 main.py).
+        # 这里用短 timeout 做一次采样, 避免 collect_once 被 SSE 长连接卡住.
+        try:
+            stop_event = asyncio.Event()
+            count = 0
+            max_events = 50
+            timeout_s = 2.0
+            async with asyncio.timeout(timeout_s):
+                async for event_dict in self.consume_sse_events(stop_event):
+                    self._apply_sse_event(event_dict)
+                    count += 1
+                    if count >= max_events:
+                        stop_event.set()
+                        break
+            if count > 0:
+                logger.debug("SSE 事件采样 | count=%d", count)
+        except asyncio.TimeoutError:
+            logger.debug("SSE 采样超时 (正常行为: 期间无新事件) | timeout=%.1fs", timeout_s)
+        except (aiohttp.ClientError, OSError) as exc:
+            logger.warning(
+                "SSE 连接失败, 退化为日志 parse | %s: %s",
+                type(exc).__name__,
+                exc,
+            )
+            logs = await self.read_recent_logs(100)
+            self.parse_events_from_logs(logs)
 
         return health
+
+    def _apply_sse_event(self, event_dict: dict[str, Any]) -> None:
+        """把 SSE 事件字典映射到 StateManager.add_event 调用.
+
+        Args:
+            event_dict: ``consume_sse_events`` yields 的字典,
+                形如 ``{"type": "PeerDied", "peer_name": "bot1", "phi": 12.3, ...}``.
+        """
+        event_type = event_dict.get("type", "")
+        # SSE ping 心跳: 忽略
+        if event_type == "ping":
+            return
+
+        # 映射 EventBus 事件类型 → StateManager 事件类型
+        mapping: dict[str, str] = {
+            "PeerDied": "PeerDied",
+            "PeerHealthChanged": "PeerHealthChanged",
+            "HandlerFailed": "HandlerFailed",
+        }
+        state_event_type = mapping.get(event_type)
+        if state_event_type is None:
+            logger.debug("未知 SSE 事件类型, 忽略 | type=%s", event_type)
+            return
+
+        # 提取 level
+        if state_event_type == "HandlerFailed":
+            level = "error"
+        elif state_event_type == "PeerDied":
+            level = "error"
+        else:
+            level = "warning"
+
+        # 构造 data payload (去掉 type 字段, 其余透传)
+        data = {k: v for k, v in event_dict.items() if k != "type"}
+        StateManager.add_event(state_event_type, data, level=level)
 
 
 def create_collector(config: MonitorConfig | None = None) -> DataCollector:

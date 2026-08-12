@@ -37,11 +37,17 @@ from corecore import (
 # 在 corecore 未编译时把 Envelope 设成 None, 任何 ``isinstance(env, Envelope)`` 都会
 # TypeError 而不是更直观的 ImportError. 现在导入期就失败, 行为更可预测.
 Envelope = _RustEnvelope
-# 历史包袱: 早期实现硬编码 True, 但 Rust 端 feature flag 未启用时 ``envelope_to_bytes``
-# 仍抛 ``RuntimeError``. 不要直接读这个变量; 用 :meth:`FlatBuffersSerializer.available()`
-# 做真实探测 (``envelope_corecore.py`` 内部 ``FlatBuffersSerializer.available()``
-# 已改为 try/except 探测).
-FB_AVAILABLE = True
+
+# 历史: 早期实现有一个 ``FB_AVAILABLE = True`` 硬编码变量, 被多处
+# ``if FB_AVAILABLE`` 误用; 但 Rust 端 FlatBuffers feature 未启用时
+# ``envelope_to_bytes`` 仍抛 RuntimeError, 硬编码 True 造成"看着可用
+# 实际不可用" 的隐性分裂. 修复后:
+# 1. 删除此变量 (无任何生产代码再读它, serialization.py 改走
+#    ``FlatBuffersSerializer.available()`` 真实探测);
+# 2. 删 ``__all__`` 中的 "FB_AVAILABLE" 条目, 防止后续误 re-export.
+# 注: 曾经 ``from corepkg.contracts.envelope_corecore import FB_AVAILABLE``
+# 路径被删, 任何还想用这个变量的代码应改走 ``FlatBuffersSerializer.available()``,
+# 行为在 feature 未启用时返回 False, 不会被硬编码 True 误导.
 
 
 def from_dict(data: dict[str, Any]) -> Envelope:
@@ -65,12 +71,22 @@ def from_dict(data: dict[str, Any]) -> Envelope:
 
 
 __all__ = [
-    "FB_AVAILABLE",
     "Envelope",
     "FlatBuffersSerializer",
     "from_dict",
     "flatbuffers_serializer",
 ]
+
+# 注意: ``flatbuffers_serializer`` 是模块底部 ``FlatBuffersSerializer`` 的 alias
+# (第 181 行 ``flatbuffers_serializer = FlatBuffersSerializer``), 加载时 ``__all__``
+# 字符串列表本身不强制顺序. 但 ``from X import flatbuffers_serializer`` 会触发
+# ``getattr``, 所以 *模块顶层作用域内 ``flatbuffers_serializer`` 必须存在* —— 这是
+# 文件底部别名生效的条件. 不要在文件中间再 import 一个同名 ``flatbuffers_serializer``
+# (e.g. ``from .foo import flatbuffers_serializer``) 覆盖底部别名, 会让:
+#   1. ``__all__`` 顶部声明看似 OK, 实际 import 时拿到的是另一个对象;
+#   2. ``corepkg.serialization`` 的 ``FlatBuffersSerializer`` 引用全链路污染.
+# 历史包袱: 早期实现曾有模块中部 ``flatbuffers_serializer = ...`` 一行被删, 留下
+# 底部 alias. 不要"再合并到顶部"—— 与现有 from-attribute 行为偏离, 是 *有意* 的.
 
 
 class FlatBuffersSerializer:

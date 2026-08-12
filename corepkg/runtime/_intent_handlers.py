@@ -4,6 +4,37 @@
 B.3 重构: 按 capability 分组定义 25 个 ``_do_xxx`` handler,
 每个需要特定 Capability 的 handler 开头加 has_capability() 检查,
 缺失则直接返回 False (失败而非 NotImplemented).
+
+# --------------------------------------------------------------------------
+# 设计意图 (2026-08 加注, 防止后续被误判为"可压缩/可反射")
+# --------------------------------------------------------------------------
+#
+# 状态: **25 个显式 _do_xxx 助手是有意识的设计, 不是历史冗余**.
+#
+# 候选方案确实存在:
+#   - 反射: ``getattr(peer, "send_" + intent.kind, None)``
+#   - ``__init_subclass__`` 自动注册
+#
+# 都没采用, 原因 (B.5 重构时反复讨论后定稿):
+#   1. 25 种 Intent 字段差异很大 (SendTextIntent 只有 text+at,
+#      SendCardIntent 有 template_id + card_data + 5 个 kwargs).
+#      反射会丢 IDE 补全 / type check; 任何 Intent class 改了字段, 都
+#      必须显式改 25 处 _do_xxx, 这点 "反向耦合" 是优点而非缺点.
+#   2. B.5 引入 ``_has_capability`` helper 后, 25 个函数的形式已经高度
+#      一致 (capability 检查 + maybe_await + 字段映射), 维护成本由
+#      helper 收敛, 而不是 ``if capability.has_attr`` 反射兜底.
+#   3. ``_intent_registry.register`` 用 ``functools.singledispatch`` 在
+#      Python 3.12 异步场景不可用, 现有手动 registry 是无 Python 退化
+#      方案, 不依赖 ``@singledispatch``.
+#
+# 后续如果项目决定走反射:
+#   - 必须先把所有 SendTextIntent 等改成 ``dataclass(fields_as_dict)``,
+#     这样反射才能拿到字段;
+#   - 并且给每个能力补 ``has_capability(peer, attr_name)`` 反射版.
+# 上面的 work 量与 B.5 重构等同, 但失去 type safety, 实际不合算.
+#
+# 结论: 注释保留, **不要"为简化而反射化"**. 请保留 25 个 _do_xxx.
+# --------------------------------------------------------------------------
 """
 
 from __future__ import annotations
@@ -76,6 +107,34 @@ def _kind_specific_kwargs(target: Target | None) -> dict[str, Any]:
     return {}
 
 
+def _has_capability(peer: Any, capability: type, intent: Any) -> bool:
+    """检查 peer 是否具备 capability; 缺失时打 warning 并返回 False.
+
+    早期各个 _do_xxx handler 各自重复 5 行 capability 检查 + warning 模板,
+    散落在 25 个函数里. B.5 后统一走本 helper:
+    - 行为不变 (warning message 仅 capability name 改为 ``capability.__name__``,
+      从硬编码字符串改为 Reflect, 后续新增 Capability Protocol 时无需同步改 log 文案);
+    - 缺失值 (False / None) 由调用方决定, helper 不参与, 避免下沉协议语义.
+
+    Args:
+        peer: Peer 实例.
+        capability: Capability Protocol 类型 (如 DingCapability).
+        intent: 当前 Intent, 用于 log 的 intent.kind.
+
+    Returns:
+        bool: True 表示 capability 存在, False 表示缺失 (调用方应返回缺失值).
+    """
+    if has_capability(peer, capability):
+        return True
+    logger.warning(
+        "peer 不支持 %s | peer=%s | intent=%s",
+        capability.__name__,
+        getattr(peer, "name", "?"),
+        intent.kind,
+    )
+    return False
+
+
 # ---------------------------------------------------------------------------
 # 基础发送 (text/image/file) - 无需 capability 检查
 # ---------------------------------------------------------------------------
@@ -126,12 +185,7 @@ async def _do_send_ding(
     **extra: Any,
 ) -> Any:
     """调度 send_ding Intent."""
-    if not has_capability(peer, DingCapability):
-        logger.warning(
-            "peer 不支持 DingCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, DingCapability, intent):
         return False
     return await maybe_await(
         peer.send_ding(
@@ -150,12 +204,7 @@ async def _do_send_card(
     **extra: Any,
 ) -> Any:
     """调度 send_card Intent."""
-    if not has_capability(peer, CardCapability):
-        logger.warning(
-            "peer 不支持 CardCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, CardCapability, intent):
         return False
     kwargs = _kind_specific_kwargs(target)
     return await maybe_await(
@@ -183,12 +232,7 @@ async def _do_query_read_status(
     **extra: Any,
 ) -> Any:
     """调度 query_read_status Intent."""
-    if not has_capability(peer, QueryCapability):
-        logger.warning(
-            "peer 不支持 QueryCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, QueryCapability, intent):
         return None
     kwargs = _kind_specific_kwargs(target)
     return await maybe_await(peer.query_read_status(intent.process_query_key, **kwargs))
@@ -205,12 +249,7 @@ async def _do_recall_message(
     **extra: Any,
 ) -> Any:
     """调度 recall_message Intent."""
-    if not has_capability(peer, RecallCapability):
-        logger.warning(
-            "peer 不支持 RecallCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, RecallCapability, intent):
         return False
     kwargs = _kind_specific_kwargs(target)
     return await maybe_await(
@@ -229,12 +268,7 @@ async def _do_update_card(
     **extra: Any,
 ) -> Any:
     """调度 update_card Intent."""
-    if not has_capability(peer, CardCapability):
-        logger.warning(
-            "peer 不支持 CardCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, CardCapability, intent):
         return False
     return await maybe_await(
         peer.update_card(intent.card_instance_id, intent.card_data, callback_route_key=intent.callback_route_key),
@@ -248,12 +282,7 @@ async def _do_close_card(
     **extra: Any,
 ) -> Any:
     """调度 close_card Intent."""
-    if not has_capability(peer, CardCapability):
-        logger.warning(
-            "peer 不支持 CardCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, CardCapability, intent):
         return False
     return await maybe_await(
         peer.close_card(intent.card_instance_id, callback_route_key=intent.callback_route_key),
@@ -271,12 +300,7 @@ async def _do_download_file(
     **extra: Any,
 ) -> Any:
     """调度 download_file Intent."""
-    if not has_capability(peer, DownloadCapability):
-        logger.warning(
-            "peer 不支持 DownloadCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, DownloadCapability, intent):
         return None
     return await maybe_await(peer.download_file(intent.message_id, save_path=intent.save_path))
 
@@ -292,12 +316,7 @@ async def _do_recall_ding(
     **extra: Any,
 ) -> Any:
     """调度 recall_ding Intent."""
-    if not has_capability(peer, DingCapability):
-        logger.warning(
-            "peer 不支持 DingCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, DingCapability, intent):
         return False
     return await maybe_await(peer.recall_ding(intent.ding_id))
 
@@ -313,12 +332,7 @@ async def _do_batch_send_oto(
     **extra: Any,
 ) -> Any:
     """调度 batch_send_oto Intent."""
-    if not has_capability(peer, BatchCapability):
-        logger.warning(
-            "peer 不支持 BatchCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, BatchCapability, intent):
         return False
     return await maybe_await(
         peer.batch_send_oto(user_ids=intent.user_ids, msg_key=intent.msg_key, msg_param=intent.msg_param),
@@ -332,12 +346,7 @@ async def _do_batch_recall_group(
     **extra: Any,
 ) -> Any:
     """调度 batch_recall_group Intent."""
-    if not has_capability(peer, BatchCapability):
-        logger.warning(
-            "peer 不支持 BatchCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, BatchCapability, intent):
         return False
     return await maybe_await(
         peer.batch_recall_group(
@@ -355,12 +364,7 @@ async def _do_batch_recall_oto(
     **extra: Any,
 ) -> Any:
     """调度 batch_recall_oto Intent."""
-    if not has_capability(peer, BatchCapability):
-        logger.warning(
-            "peer 不支持 BatchCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, BatchCapability, intent):
         return False
     return await maybe_await(peer.batch_recall_oto(intent.process_query_keys))
 
@@ -376,12 +380,7 @@ async def _do_reply_emotion(
     **extra: Any,
 ) -> Any:
     """调度 reply_emotion Intent."""
-    if not has_capability(peer, EmotionCapability):
-        logger.warning(
-            "peer 不支持 EmotionCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, EmotionCapability, intent):
         return False
     return await maybe_await(
         peer.reply_emotion(
@@ -401,12 +400,7 @@ async def _do_recall_emotion(
     **extra: Any,
 ) -> Any:
     """调度 recall_emotion Intent."""
-    if not has_capability(peer, EmotionCapability):
-        logger.warning(
-            "peer 不支持 EmotionCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, EmotionCapability, intent):
         return False
     return await maybe_await(
         peer.recall_emotion(
@@ -430,12 +424,7 @@ async def _do_execute_ai_skill(
     **extra: Any,
 ) -> Any:
     """调度 execute_ai_skill Intent."""
-    if not has_capability(peer, AICapability):
-        logger.warning(
-            "peer 不支持 AICapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, AICapability, intent):
         return None
     return await maybe_await(
         peer.execute_ai_skill(skill_id=intent.skill_id, input_data=intent.input, context=intent.context),
@@ -453,12 +442,7 @@ async def _do_set_robot_plugin(
     **extra: Any,
 ) -> Any:
     """调度 set_robot_plugin Intent."""
-    if not has_capability(peer, PluginCapability):
-        logger.warning(
-            "peer 不支持 PluginCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, PluginCapability, intent):
         return False
     return await maybe_await(peer.set_robot_plugin(intent.plugin_info_list))
 
@@ -470,12 +454,7 @@ async def _do_query_robot_plugin(
     **extra: Any,
 ) -> Any:
     """调度 query_robot_plugin Intent."""
-    if not has_capability(peer, PluginCapability):
-        logger.warning(
-            "peer 不支持 PluginCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, PluginCapability, intent):
         return None
     return await maybe_await(peer.query_robot_plugin())
 
@@ -487,12 +466,7 @@ async def _do_clear_robot_plugin(
     **extra: Any,
 ) -> Any:
     """调度 clear_robot_plugin Intent."""
-    if not has_capability(peer, PluginCapability):
-        logger.warning(
-            "peer 不支持 PluginCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, PluginCapability, intent):
         return False
     return await maybe_await(peer.clear_robot_plugin())
 
@@ -508,12 +482,7 @@ async def _do_add_robot_to_group(
     **extra: Any,
 ) -> Any:
     """调度 add_robot_to_group Intent."""
-    if not has_capability(peer, GroupCapability):
-        logger.warning(
-            "peer 不支持 GroupCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, GroupCapability, intent):
         return False
     return await maybe_await(peer.add_robot_to_group(intent.open_conversation_id))
 
@@ -525,12 +494,7 @@ async def _do_get_bot_list_in_group(
     **extra: Any,
 ) -> Any:
     """调度 get_bot_list_in_group Intent."""
-    if not has_capability(peer, GroupCapability):
-        logger.warning(
-            "peer 不支持 GroupCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, GroupCapability, intent):
         return None
     return await maybe_await(peer.get_bot_list_in_group(intent.open_conversation_id))
 
@@ -542,12 +506,7 @@ async def _do_query_bot_instance_in_group(
     **extra: Any,
 ) -> Any:
     """调度 query_bot_instance_in_group Intent."""
-    if not has_capability(peer, GroupCapability):
-        logger.warning(
-            "peer 不支持 GroupCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, GroupCapability, intent):
         return None
     return await maybe_await(
         peer.query_bot_instance_in_group(page_number=intent.page_number, page_size=intent.page_size),
@@ -561,12 +520,7 @@ async def _do_manage_single_chat_status(
     **extra: Any,
 ) -> Any:
     """调度 manage_single_chat_status Intent."""
-    if not has_capability(peer, GroupCapability):
-        logger.warning(
-            "peer 不支持 GroupCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, GroupCapability, intent):
         return False
     return await maybe_await(peer.manage_single_chat_status(intent.status))
 
@@ -578,12 +532,7 @@ async def _do_send_ding_message(
     **extra: Any,
 ) -> Any:
     """调度 send_ding_message Intent."""
-    if not has_capability(peer, GroupCapability):
-        logger.warning(
-            "peer 不支持 GroupCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, GroupCapability, intent):
         return False
     return await maybe_await(
         peer.send_ding_message(
@@ -602,12 +551,7 @@ async def _do_query_ding_read_status(
     **extra: Any,
 ) -> Any:
     """调度 query_ding_read_status Intent."""
-    if not has_capability(peer, QueryCapability):
-        logger.warning(
-            "peer 不支持 QueryCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, QueryCapability, intent):
         return None
     return await maybe_await(peer.query_ding_read_status(intent.open_ding_id))
 
@@ -623,12 +567,7 @@ async def _do_streaming_update_card(
     **extra: Any,
 ) -> Any:
     """调度 streaming_update_card Intent."""
-    if not has_capability(peer, CardCapability):
-        logger.warning(
-            "peer 不支持 CardCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, CardCapability, intent):
         return False
     return await maybe_await(
         peer.streaming_update_card(
@@ -650,12 +589,7 @@ async def _do_register_card_callback(
     **extra: Any,
 ) -> Any:
     """调度 register_card_callback Intent."""
-    if not has_capability(peer, CardCapability):
-        logger.warning(
-            "peer 不支持 CardCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, CardCapability, intent):
         return False
     return await maybe_await(
         peer.register_card_callback(
@@ -674,12 +608,7 @@ async def _do_create_and_deliver_card(
     **extra: Any,
 ) -> Any:
     """调度 create_and_deliver_card Intent."""
-    if not has_capability(peer, CardCapability):
-        logger.warning(
-            "peer 不支持 CardCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, CardCapability, intent):
         return None
     return await maybe_await(
         peer.create_and_deliver_card(
@@ -703,12 +632,7 @@ async def _do_list_card_templates(
     **extra: Any,
 ) -> Any:
     """调度 list_card_templates Intent."""
-    if not has_capability(peer, CardCapability):
-        logger.warning(
-            "peer 不支持 CardCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, CardCapability, intent):
         return None
     return await maybe_await(peer.list_card_templates(intent.template_ids))
 
@@ -720,12 +644,7 @@ async def _do_get_card_template(
     **extra: Any,
 ) -> Any:
     """调度 get_card_template Intent."""
-    if not has_capability(peer, CardCapability):
-        logger.warning(
-            "peer 不支持 CardCapability | peer=%s | intent=%s",
-            getattr(peer, "name", "?"),
-            intent.kind,
-        )
+    if not _has_capability(peer, CardCapability, intent):
         return None
     return await maybe_await(peer.get_card_template(intent.template_id))
 

@@ -137,6 +137,29 @@ class StateManager:
         这是历史包袱的清理: 之前实现是直接 ``update_health`` 一个 dict,
         然后用 ``hasattr`` 检查 host/port, 类型边界模糊. 现在只 mutate
         snapshot.status, 不再重建 dict.
+
+# --------------------------------------------------------------------------
+# 设计取舍 (2026-08 加注, 防止后续被误判为"phi=0.0 表达恢复"误改)
+# --------------------------------------------------------------------------
+#
+# 状态: ``snapshot.phi = 0.0`` 在这里是有意的 sentinel, **不是** 把 peer
+#       标记为"已恢复".
+#
+# 正确解读: 当 ``/health`` 接口不再返回某 peer 时, 调用本函数把它的状态
+# 撤回到 UNKNOWN (前端展示灰底), phi 字段写 0.0 而不是保留旧值:
+#   - 保留旧 phi 会在趋势图里"看起来该 peer 仍在低 phi", 但 status 已经
+#     UNKNOWN, 矛盾;
+#   - 写 None 会破坏趋势图 line_chart 的连续性 (pandas 会跳值);
+#   - 写 0.0 + status=UNKNOWN 的组合, 前端 _health.py:24-31 通过 status
+#     而非 phi 判定 alive/suspicious/dead, 因此 0.0 不影响计数.
+#
+# phi=0.0 + status=UNKNOWN 是 "无信号但保留节点身份" 的组合, 不要试图
+# 改成 None 或 status 重置:
+#   - 改 None: pandas plot 会出现 gap, 历史曲线分段, ops 抱怨;
+#   - 改 phi=None + status=None: 与 HealthStatus enum 类型不兼容, 报错.
+#
+# 注释保留, **不要"语义上更纯粹"重构**. 这是展示层与监控层的权衡结果.
+# --------------------------------------------------------------------------
         """
         snapshot = st.session_state[StateManager._KEY]["health_data"].get(peer_name)
         if snapshot is None:

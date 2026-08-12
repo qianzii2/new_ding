@@ -1,5 +1,9 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Streamlit 监控主入口 - 简洁版."""
+"""Streamlit 监控主入口 - 简洁版.
+
+PR #2 monitoring SSE: ``fetch_and_update`` 主路径改为 SSE 事件流消费,
+日志 parse 降为 legacy fallback (collect_once 内部自动处理).
+"""
 
 import asyncio
 from datetime import datetime
@@ -39,21 +43,18 @@ def init_session_state():
 async def fetch_and_update():
     """异步获取并更新数据.
 
-    ``fetch_health`` / ``read_recent_logs`` 内部已吃掉异常并返回空结果,
-    本函数正常路径几乎不会抛. 这里的兜底 ``except Exception`` 是为了:
-    1) Streamlit polling 循环不会因偶发渲染错误直接退出 (raise 会终止整页);
-    2) 不让任何单次拉取失败把 ``_last_update`` 时间戳打断, 监控面板仍能看到
-       "最后一次成功拉取" 的时间, 而非变成 "-".
-    错误摘要写到 ``_last_error`` 给 sidebar 显示 (见 main() 下方).
+    PR #2 SSE: 主路径使用 ``collect_once()`` (内部先尝试 SSE 采样,
+    SSE 失败自动回退日志 parse). 这样 monitoring 页面无需感知 SSE 细节,
+    保持原有用法不变.
     """
     try:
         health = await st.session_state._collector.fetch_health()
         st.session_state._collector.update_state_from_health(health)
-        logs = await st.session_state._collector.read_recent_logs(100)
-        st.session_state._collector.parse_events_from_logs(logs)
+        # PR #2: collect_once 内部处理 SSE vs 日志 parse 的双轨 fallback
+        await st.session_state._collector.collect_once()
         st.session_state._last_update = datetime.now()
         st.session_state._last_error = ""
-    except Exception as exc:  # noqa: BLE001 - 见函数 docstring
+    except Exception as exc:  # noqa: BLE001
         st.session_state._last_error = f"{type(exc).__name__}: {exc}"
 
 

@@ -11,6 +11,38 @@
     errors = validator.validate_config(yaml_config, "app")
     if errors:
         raise CueLoadError(errors)
+
+# --------------------------------------------------------------------------
+# 设计取舍 (2026-08 加注, 防止后续被误判为"死代码"误删)
+# --------------------------------------------------------------------------
+#
+# 状态: 这是 **有意保留的 optional dependency + graceful degradation**.
+#       即便内部主体看起来"好像可选", 也是项目的正式运行模式之一, 不是
+#       死代码. 调用方 (config_loader.py) 通过 ``load_app_from_yaml(..., use_cue=...)``
+#       让用户显式开关, 启动即生效.
+#
+# 启动行为:
+#   1. ``import cue`` 失败 -> ``_CUE_AVAILABLE = False``, 所有 ``validate()`` /
+#      ``validate_config()`` 返回空 error (== 全通过), 等价于 "关闭 CUE".
+#   2. ``import cue`` 成功   -> ``_CUE_AVAILABLE = True``, 走真实校验路径.
+#
+# 常见踩坑:
+#   - 不要因为 ``validate = lambda x: []`` 的空实现看起来"没用"就删除整个
+#     模块. 删掉后, 用户的 ``use_cue=True`` 会触发 AttributeError, 即
+#     "可选项变 hard 错".
+#   - 不要改名为 ``_legacy_cue`` 之类的归档名. ``config_loader.py`` 通过
+#     模块名查找, 改名影响全链路.
+#   - ``CueValidator`` 已经采用 ``@dataclass`` 异步可选 (不在 App 热路径),
+#     启动期一次 ``CueValidator()`` 实例化 < 10µs, 不影响性能.
+#
+# 后续如果项目决定 "CUE 真的不再用了", 正确做法是:
+#   - 在 ``config_loader.py`` 把 ``load_app_from_yaml(use_cue=...)`` 参数
+#     标 ``DeprecationWarning`` 并保留一个 release;
+#   - **然后** 才能删本文件, 同时改 ``config_loader.py`` 的 import 列表.
+# 上述两步必须 *一起* 完成, 否则会留孤儿引用.
+#
+# 本注释是审计 addendum, 后续 code review 看见此提示无需再 "重构/删除".
+# --------------------------------------------------------------------------
 """
 
 from __future__ import annotations

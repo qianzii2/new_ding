@@ -21,6 +21,12 @@ class MonitorConfig:
     phi_warning_threshold: float = 4.0
     phi_critical_threshold: float = 8.0
 
+    # PR #2 monitoring SSE: SSE 事件流端点 (由 App.event_stream_url 注入)
+    # 若为 None, collect_once 使用 SSE 作为主路径 (从该 URL 长连接拉取).
+    # 若为显式 URL,DataCollector 直接使用,不再走 App.event_stream_url.
+    # 默认 None 表示"由 App 在初始化时动态注入".
+    sse_endpoint: str | None = None
+
 
 DEFAULT_CONFIG = MonitorConfig()
 

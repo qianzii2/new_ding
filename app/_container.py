@@ -279,6 +279,7 @@ class _App:
                 peers=peer_configs,
                 on_dead=self._on_peer_dead,
                 lifecycle_getter=lambda: self._lifecycle,
+                bus=self.bus,  # 桥接 EventBus → SSE 端点
             )
             # 订阅健康检查事件 (EventBus.subscribe 不去重;
             # config_loader 不再重复订阅, 见 _install_health_monitor 的
@@ -544,10 +545,31 @@ class _App:
             peers=peers,
             on_dead=self._on_peer_dead,
             lifecycle_getter=lifecycle_getter or (lambda: self._lifecycle),
+            bus=self.bus,  # 桥接 EventBus → SSE 端点 (PR #2 monitoring SSE)
         )
         self._health_monitor = monitor
         if self.bus.subscriber_count(PeerDied) == 0:
             self.bus.subscribe(PeerDied, self._handle_peer_died_event)
+
+    @property
+    def event_stream_url(self) -> str | None:
+        """SSE 事件流 URL, monitoring 客户端连接此端点消费结构化事件.
+
+        Returns:
+            str | None: 形如 ``http://0.0.0.0:8080/_monitoring/events``;
+                健康监控未启用 (use_health_monitor=False) 时返回 ``None``.
+
+        Notes:
+            - URL 的 host 部分由 health_config.health_port 决定 (与 /health 同端口),
+              实际部署时通过反向代理 (nginx/traefik) 暴露给 monitoring.
+            - 默认端口是 8080, 与旧 /health 行为一致, 部署迁移零成本.
+            - 历史日志 parse 路径仍可作为 fallback, 见
+              :class:`monitoring.data_collector.DataCollector.consume_sse_events`.
+        """
+        if self._health_monitor is None:
+            return None
+        port = self._health_monitor.config.health_port
+        return f"http://0.0.0.0:{port}{self._health_monitor.sse_endpoint}"
 
     # ---- 生命周期 ------------------------------------------------------
 

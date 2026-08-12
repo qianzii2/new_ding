@@ -30,12 +30,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import math
 import time
 from collections import deque
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
+
+import msgspec
 
 from corepkg.runtime.logging import get_logger
 
@@ -339,6 +342,7 @@ class _HealthMonitor:
         *,
         on_dead: Callable[[str, str], Awaitable[None]] | None = None,
         lifecycle_getter: LifecycleGetter = None,
+        bus: Any = None,
     ) -> None:
         self._config = config
         self._peers = {p.name: p for p in peers}
@@ -349,14 +353,148 @@ class _HealthMonitor:
         )
         self._on_dead = on_dead  # 额外的死亡回调 (用于告警)
         self._lifecycle_getter = lifecycle_getter
+        # 可选 EventBus: 用于把健康事件 (PeerDied / HandlerFailed / ...) 桥接到 SSE 流.
+        # 不强制依赖,保持向后兼容; 调用方通过 bus= 注入即可开启 SSE 推送.
+        self._bus = bus
 
         self._running = False
         self._check_task: asyncio.Task[None] | None = None
         self._server_task: asyncio.Task[None] | None = None
         self._server_shutdown: asyncio.Event | None = None
+        # SSE 订阅者: 列表里的每个 subscriber 是一个 asyncio.Queue, 在事件来时入队.
+        # 使用 list + lock 而不是 set, 因为 list.append 是 O(1) 且 lock 范围内操作简单.
+        self._sse_subscribers: list[asyncio.Queue[dict[str, Any]]] = []
+        self._sse_subs_lock = asyncio.Lock()
 
         # 对端健康状态快照,供外部观察者使用
         self._peer_status: dict[str, PeerHealthStatus] = {}
+
+    @property
+    def sse_endpoint(self) -> str:
+        """SSE 端点路径, 与 /health 共用同一端口.
+
+        始终返回 ``/_monitoring/events``, 该路径在 ``_run_server`` 中注册,
+        与 ``/health`` 共享 HealthMonitor 的 aiohttp Application. 客户端
+        通过 ``GET {base_url}/_monitoring/events`` 建立长连接.
+        """
+        return "/_monitoring/events"
+
+    async def _publish_to_sse(self, event_dict: dict[str, Any]) -> None:
+        """把事件字典广播到所有 SSE 订阅者.
+
+        Args:
+            event_dict: 可 JSON 序列化的字典; 通常是 EventBus 事件的 msgspec
+                decode 结果, 例如::
+
+                    {"type": "PeerDied", "peer_name": "...", "phi": 12.3}
+
+                客户端约定 ``type`` 字段是事件类型名, 其余字段是 payload.
+        """
+        if not self._sse_subscribers:
+            return
+        async with self._sse_subs_lock:
+            # snapshot 列表避免长锁; 没有新订阅者期间无影响
+            subs = list(self._sse_subscribers)
+        for q in subs:
+            # put_nowait 不阻塞事件循环; 若某 consumer 慢, 队列满则丢弃.
+            # 用 None 作为哨兵关闭流: 客户端拿到 None 应关闭连接.
+            try:
+                q.put_nowait(event_dict)
+            except asyncio.QueueFull:
+                logger.debug("SSE 订阅者队列满, 丢弃事件 | type=%s", event_dict.get("type"))
+
+    async def sse_subscribe(self, max_queue: int = 1000) -> asyncio.Queue[dict[str, Any]]:
+        """注册一个 SSE 订阅者, 返回其事件队列.
+
+        客户端协程 ``async for event in iter_queue(queue)`` 直到收到 ``None``
+        表示订阅结束. 调用方应在结束时调用 :meth:`sse_unsubscribe` 清理.
+
+        Args:
+            max_queue: 队列容量; 防止单个慢 consumer 导致内存增长.
+
+        Returns:
+            asyncio.Queue[dict]: 事件队列; 元素 ``None`` 表示流关闭.
+        """
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=max_queue)
+        async with self._sse_subs_lock:
+            self._sse_subscribers.append(q)
+        return q
+
+    async def sse_unsubscribe(self, q: asyncio.Queue[dict[str, Any]]) -> None:
+        """从订阅者列表中移除队列, 然后关闭它.
+
+        Args:
+            q: 由 :meth:`sse_subscribe` 返回的队列.
+        """
+        async with self._sse_subs_lock:
+            if q in self._sse_subscribers:
+                self._sse_subscribers.remove(q)
+        # 放一个 None 让 consumer 退出; 若队列已满则先丢一个占位再放 None,
+        # 避免 consumer 阻塞在 get() 上.
+        try:
+            q.put_nowait(None)  # type: ignore[arg-type]
+        except asyncio.QueueFull:
+            pass
+
+    async def _emit_event_to_sse(self, event: Any) -> None:
+        """把 EventBus 事件 (msgspec Struct) 序列化并推送到 SSE 订阅者.
+
+        如果 bus 未注入, 则是 no-op (向后兼容旧调用方, 仍可单独使用 HealthMonitor).
+
+        Args:
+            event: msgspec.Struct 子类实例, 例如 ``PeerDied`` / ``PeerHealthChanged``.
+        """
+        if self._bus is None:
+            return
+        try:
+            # msgspec.to_builtins 递归把 Struct 转 dict, enum 转 value (string),
+            # 与 dataclass.asdict 等价但 msgspec 原生更快.
+            payload = msgspec.to_builtins(event)
+            payload.setdefault("type", type(event).__name__)
+            await self._publish_to_sse(payload)
+        except Exception as exc:
+            logger.debug(
+                "SSE 事件序列化失败 | type=%s | %s: %s",
+                type(event).__name__,
+                type(exc).__name__,
+                exc,
+            )
+
+    def _install_event_bus_hooks(self) -> list[Any]:
+        """订阅 EventBus 上的健康相关事件, 桥接到 SSE 队列.
+
+        Returns:
+            list[Subscription]: 已注册的 Subscription 句柄, 调用方在 stop 时可 unsubscribe.
+        """
+        if self._bus is None:
+            return []
+        # 延迟导入避免循环 (events.py 已 import health_monitor.HealthStatus).
+        from corepkg.runtime.events import (
+            HandlerFailed,
+            PeerDied,
+            PeerHealthChanged,
+        )
+
+        subscriptions: list[Any] = []
+        # 同一事件类型多次 subscribe 在 EventBus.subscribe 内部去重 (按 handler 身份),
+        # 但本 helper 在 start() 中只调一次, 不会重复.
+        subscriptions.append(self._bus.subscribe(PeerDied, self._on_peer_died_for_sse))
+        subscriptions.append(
+            self._bus.subscribe(PeerHealthChanged, self._on_peer_health_changed_for_sse),
+        )
+        subscriptions.append(
+            self._bus.subscribe(HandlerFailed, self._on_handler_failed_for_sse),
+        )
+        return subscriptions
+
+    async def _on_peer_died_for_sse(self, event: Any) -> None:
+        await self._emit_event_to_sse(event)
+
+    async def _on_peer_health_changed_for_sse(self, event: Any) -> None:
+        await self._emit_event_to_sse(event)
+
+    async def _on_handler_failed_for_sse(self, event: Any) -> None:
+        await self._emit_event_to_sse(event)
 
     @property
     def config(self) -> HealthMonitorConfig:
@@ -422,6 +560,9 @@ class _HealthMonitor:
         # 启动检查循环
         self._check_task = asyncio.create_task(self._check_loop())
 
+        # 桥接 EventBus → SSE (若调用方注入了 bus)
+        self._event_bus_subs = self._install_event_bus_hooks()
+
         logger.info("健康监控已启动 | 监控 %d 个对端", len(self._peers))
 
     async def stop(self) -> None:
@@ -441,6 +582,23 @@ class _HealthMonitor:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._server_task
             self._server_task = None
+
+        # 关闭所有 SSE 订阅者 (推 None 让 consumer 退出)
+        async with self._sse_subs_lock:
+            subs = list(self._sse_subscribers)
+            self._sse_subscribers.clear()
+        for q in subs:
+            try:
+                q.put_nowait(None)  # type: ignore[arg-type]
+            except asyncio.QueueFull:
+                pass
+
+        # 取消 EventBus 订阅
+        subs = getattr(self, "_event_bus_subs", None) or []
+        for sub in subs:
+            with contextlib.suppress(Exception):
+                sub.unsubscribe()
+        self._event_bus_subs = []
 
         logger.info("健康监控已停止")
 
@@ -469,7 +627,7 @@ class _HealthMonitor:
             lc = self._lifecycle_getter()
             return getattr(lc, "name", None) == "READY"
 
-        async def handler(request: web.Request) -> web.Response:
+        async def handler(request: web.Request) -> web.StreamResponse:
             """处理 health/live/ready 探针请求.
 
             探针语义(对齐 K8s 三层探针):
@@ -477,9 +635,10 @@ class _HealthMonitor:
             - /health/ready: 仅当 App 处于 READY 状态时 200;其余状态(STARTING /
               STOPPING / STOPPED)均 503,watchdog 据此判断是否应该重启.
             - /health: JSON 摘要,含 lifecycle,uptime,phi 等字段.
+            - /_monitoring/events: SSE 端点,持续推送健康事件流.
 
             Returns:
-                200/503/404 + JSON body.
+                200/503/404 + JSON body, 或 SSE 流.
             """
             await asyncio.sleep(0)
             path = str(request.path)
@@ -509,12 +668,16 @@ class _HealthMonitor:
                 }
                 return web.json_response(body, status=200)
 
+            if path == "/_monitoring/events":
+                return await self._sse_handler(request)
+
             return web.Response(text="未找到", status=404)
 
         app = web.Application()
         app.router.add_get("/health", handler)
         app.router.add_get("/health/live", handler)
         app.router.add_get("/health/ready", handler)
+        app.router.add_get("/_monitoring/events", handler)
 
         runner = web.AppRunner(app)
         await runner.setup()
@@ -536,6 +699,82 @@ class _HealthMonitor:
             await self._server_shutdown.wait()
 
         await runner.cleanup()
+
+    async def _sse_handler(self, request: web.Request) -> web.StreamResponse:
+        """SSE 端点处理器: 长连接流式推送健康事件.
+
+        协议:
+        - 响应头 ``Content-Type: text/event-stream``, ``Cache-Control: no-cache``,
+          ``X-Accel-Buffering: no`` (避免 nginx 缓冲导致事件延迟).
+        - 每条事件是 ``data: <json>\\n\\n`` (SSE 标准).
+        - 初次连接发一行 ``: connected\\n\\n`` 作为 keep-alive.
+        - 客户端断开 (peer 连接关闭) 时, 自动从订阅列表移除.
+
+        Args:
+            request: aiohttp Request 对象.
+
+        Returns:
+            web.StreamResponse: SSE 响应.
+        """
+        response = web.StreamResponse(
+            status=200,
+            reason="OK",
+            headers={
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+        await response.prepare(request)
+
+        queue = await self.sse_subscribe(max_queue=1000)
+        logger.info("SSE 客户端连接 | peer=%s", request.remote)
+
+        # 初次连接确认
+        try:
+            await response.write(b": connected\n\n")
+        except (ConnectionResetError, RuntimeError) as exc:
+            logger.debug("SSE 初始帧写入失败 | %s: %s", type(exc).__name__, exc)
+            await self.sse_unsubscribe(queue)
+            return response
+
+        try:
+            while True:
+                # 等待事件; 同时用 wait_for + 超时实现 keep-alive 心跳
+                try:
+                    event_dict = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except TimeoutError:
+                    # 心跳: 15s 无事件则发 SSE comment 帧 (``: ping``) 保活
+                    try:
+                        await response.write(b": ping\n\n")
+                    except (ConnectionResetError, RuntimeError) as exc:
+                        logger.debug("SSE 心跳写入失败 | %s: %s", type(exc).__name__, exc)
+                        break
+                    continue
+                if event_dict is None:
+                    # 服务器停止: 正常关闭
+                    break
+                # SSE 编码: 每行 data: 加前缀, 末尾双换行
+                try:
+                    encoded = json.dumps(event_dict, ensure_ascii=False, default=str)
+                except (TypeError, ValueError):
+                    encoded = repr(event_dict)
+                chunk = f"data: {encoded}\n\n".encode("utf-8")
+                try:
+                    await response.write(chunk)
+                except (ConnectionResetError, RuntimeError) as exc:
+                    logger.debug(
+                        "SSE 事件写入失败 | %s: %s",
+                        type(exc).__name__,
+                        exc,
+                    )
+                    break
+        finally:
+            await self.sse_unsubscribe(queue)
+            logger.debug("SSE 客户端断开 | 已清理订阅")
+
+        return response
 
     # ---- 对端检查循环 ----
 

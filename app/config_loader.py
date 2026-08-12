@@ -384,11 +384,14 @@ def _handlers_from_reference(reference: str) -> tuple[Any, ...]:
         try:
             return (getattr(module, object_name),)
         except AttributeError as exc:
-            msg = f"handler 引用不存在: {reference}"
+            msg = f"handler 引用不存在: {reference!r}; 模块 {module_name!r} 中没有 {object_name!r}"
             raise ValueError(msg) from exc
     exported = getattr(module, "HANDLERS", None)
     if not isinstance(exported, (list, tuple)) or not exported:
-        msg = f"handler 模块 {reference!r} 必须显式导出非空 HANDLERS, 或使用 module:object"
+        msg = (
+            f"handler 模块 {module_name!r} 必须显式导出非空 HANDLERS (list/tuple), "
+            f"或使用 module:object 形式 (实际引用: {reference!r})"
+        )
         raise ValueError(msg)
     return tuple(exported)
 

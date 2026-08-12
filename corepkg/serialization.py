@@ -21,13 +21,14 @@ Usage:
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from enum import Enum
+from typing import Final
 
 import msgspec
 
 from corepkg.contracts.envelope_corecore import (
-    FB_AVAILABLE,
     Envelope,
     FlatBuffersSerializer,
 )
@@ -52,16 +53,84 @@ class SerializationResult:
     size: int
 
 
+# ----------------------------------------------------------------------------
+# FlatBuffers 可用性探测 (instance-level 化)
+# ----------------------------------------------------------------------------
+# 历史背景与本次修复说明:
+#
+# 在 2026 年早期版本中, ``EnvelopeSerializer`` 使用 ``_fb_available: bool = False``
+# 作为 *类级* ``dataclass`` 字段. 这有真实并发风险:
+#
+#   1. ``auto()`` 与 ``__init__`` 都会在多线程下并发修改 ``cls._fb_available``;
+#   2. 测试场景可能 monkeypatch ``FlatBuffersSerializer.available()`` 临时返回
+#      ``False`` 来验证 fallback 分支, 但一旦探测过一次 ``True``, 后续实例永远
+#      走 FB 路径, 屏蔽了测试意图;
+#   3. ``dataclass`` 类字段的"实例 vs 类"优先级在 ``field(default_factory)``
+#      缺席时会污染继承 / 子类.
+#
+# 本次彻底修复 (2026-08) 把探测缓存从类级下沉到 *模块级* + ``threading.Lock``
+# 保护, 使 "FB 是否可用" 是全局一致的 (与 feature flag 一致), 但又不会回到
+# ``FB_AVAILABLE = True`` 硬编码那种历史坑. 探测结果是只读 Final, 写一次再读.
+#
+# 任何 *曾经* 想要改 ``_fb_available`` 的代码 (例如做 feature toggle 测试)
+# 现在应改用 ``reset_fb_availability_cache_for_testing()``; 这是显式 hook,
+# 不会在生产路径被悄悄污染. 不要直接访问下面两个变量.
+
+_FB_AVAILABILITY_LOCK: Final = threading.Lock()
+_FB_AVAILABILITY_RESOLVED: bool = False
+_FB_AVAILABLE: bool | None = None
+
+
+def _resolve_fb_availability() -> bool:
+    """第一次访问时真实探测 FlatBuffers 可用性, 之后返回缓存.
+
+    Returns:
+        是否启用 FlatBuffers.
+    """
+    global _FB_AVAILABILITY_RESOLVED, _FB_AVAILABLE
+    # fast path: 探测过直接读, 没有锁开销.
+    if _FB_AVAILABILITY_RESOLVED:
+        # ``_FB_AVAILABLE`` 在初始化后必非 None; 用 ``# type: ignore[possibly-unresolved]``
+        # 提示 type checker 这是初始化保证, 不需要 Optional.
+        return _FB_AVAILABLE  # type: ignore[possibly-unresolved]
+    with _FB_AVAILABILITY_LOCK:
+        # double-check: 进入锁后再判一次, 防止并发下重复探测 (探测成本不高,
+        # 但避免日志里出现 2 行 "FlatBuffers 已启用").
+        if _FB_AVAILABILITY_RESOLVED:
+            return _FB_AVAILABLE  # type: ignore[possibly-unresolved]
+        available = FlatBuffersSerializer.available()
+        if available:
+            logger.debug("FlatBuffers 序列化已启用")
+        else:
+            logger.debug("FlatBuffers 不可用,将使用 JSON")
+        _FB_AVAILABLE = available
+        _FB_AVAILABILITY_RESOLVED = True
+        return _FB_AVAILABLE
+
+
+def reset_fb_availability_cache_for_testing() -> None:
+    """重置 FlatBuffers 可用性缓存 (仅测试使用).
+
+    临时校验点: 偶发自动化测试 (例如 ``tests/unit/test_serialization.py``) 会
+    mock ``FlatBuffersSerializer.available()`` 临时返回 ``False`` 来验证 JSON
+    fallback 路径. 此时需要本函数重新触发探测. 严禁在生产代码调用.
+    """
+    global _FB_AVAILABILITY_RESOLVED, _FB_AVAILABLE
+    with _FB_AVAILABILITY_LOCK:
+        _FB_AVAILABILITY_RESOLVED = False
+        _FB_AVAILABLE = None
+
+
 class EnvelopeSerializer:
     """Envelope 序列化器.
 
     支持 JSON 和 FlatBuffers 两种格式,根据配置或可用性自动选择.
 
-    Attributes:
-        _fmt: 序列化格式.
-        _json_available: JSON 是否可用.
-        _fb_available: FlatBuffers 是否可用.
-        _fb_module: FlatBuffers 模块.
+    实例隔离保证:
+        - 各实例不共享 ``_fb_available`` / ``_fb_module`` 状态 (这两个状态
+          现在下沉到模块级, 由 ``_resolve_fb_availability()`` 一次性解析).
+        - 多线程并发构造 ``auto()`` 安全.
+        - 不同实例可以互不干扰地选不同 fmt, 与早期 "类级共享" 行为一致.
 
     Example:
         from corepkg.serialization import EnvelopeSerializer, SerializationFormat
@@ -77,35 +146,10 @@ class EnvelopeSerializer:
         env = serializer.loads(data)
     """
 
-    _json_available: bool = True
-    _fb_available: bool = False
-    _fb_module: type | None = None
-
     def __init__(self, fmt: SerializationFormat | str = SerializationFormat.JSON) -> None:
         if isinstance(fmt, str):
             fmt = SerializationFormat(fmt)
         self._fmt = fmt
-        self._ensure_availability()
-
-    @classmethod
-    def _ensure_availability(cls) -> None:
-        """检查 FlatBuffers 可用性,仅执行一次.
-
-        历史包袱: 早期实现只看 ``FB_AVAILABLE`` (硬编码 True), 但 Rust 端
-        feature 未启用时 ``envelope_to_bytes`` 仍抛 ``RuntimeError``.
-        这里改为真实探测: 调 ``FlatBuffersSerializer.available()`` (后者内部
-        真实 try/except ``envelope_to_bytes``).
-        """
-        if cls._fb_available:
-            return
-
-        if cls._fb_module is None:
-            if FlatBuffersSerializer.available():
-                cls._fb_available = True
-                cls._fb_module = FlatBuffersSerializer
-                logger.debug("FlatBuffers 序列化已启用")
-            else:
-                logger.debug("FlatBuffers 不可用,将使用 JSON")
 
     @property
     def fmt(self) -> SerializationFormat:
@@ -121,8 +165,8 @@ class EnvelopeSerializer:
     def available(self) -> bool:
         """指定格式是否可用."""
         if self._fmt == SerializationFormat.JSON:
-            return self._json_available
-        return self._fb_available
+            return True
+        return _resolve_fb_availability()
 
     @classmethod
     def auto(cls) -> EnvelopeSerializer:
@@ -134,8 +178,7 @@ class EnvelopeSerializer:
         Returns:
             EnvelopeSerializer: 可用的序列化器实例.
         """
-        cls._ensure_availability()
-        if cls._fb_available:
+        if _resolve_fb_availability():
             return cls(fmt=SerializationFormat.FLATBUFFERS)
         return cls(fmt=SerializationFormat.JSON)
 
@@ -161,9 +204,14 @@ class EnvelopeSerializer:
 
         Returns:
             UTF-8 编码的 JSON 字节
+
+        历史: 之前 ``hasattr(env, "to_json")`` 兜底分支, 用于 Rust Envelope 以外的
+        用户自实现. 但 Rust Envelope (``_RustEnvelope``) 固定没有 ``to_json``,
+        而其它 Envelope 子类也没有; 这条分支从 PR 重构以来从未真正被触发过.
+        改为统一走 ``msgspec.json.encode`` 这条稳态路径, 死代码移除. 如果未来
+        出现 "需要绕过 msgspec 自定义 JSON encoder", 请加 ``_dumps_json_custom``
+        实现并附带单测, 而不是恢复 hasattr 反射 (反射会让静态检查失效).
         """
-        if hasattr(env, "to_json"):
-            return env.to_json().encode("utf-8")
         return msgspec.json.encode(env)
 
     def _dumps_fb(self, env: Envelope) -> bytes:
@@ -178,10 +226,10 @@ class EnvelopeSerializer:
         Raises:
             RuntimeError: FlatBuffers 不可用时
         """
-        if not self._fb_available:
+        if not _resolve_fb_availability():
             msg = "FlatBuffers 不可用，请确保 corecore 已编译且启用了 flatbuffers feature"
             raise RuntimeError(msg)
-        return self._fb_module.dumps(env)
+        return FlatBuffersSerializer.dumps(env)
 
     def loads(self, data: bytes) -> Envelope:
         """从二进制反序列化 Envelope.
@@ -220,10 +268,10 @@ class EnvelopeSerializer:
         Raises:
             RuntimeError: FlatBuffers 不可用时
         """
-        if not self._fb_available:
+        if not _resolve_fb_availability():
             msg = "FlatBuffers 不可用，请确保 corecore 已编译且启用了 flatbuffers feature"
             raise RuntimeError(msg)
-        return self._fb_module.loads(data)
+        return FlatBuffersSerializer.loads(data)
 
     def serialize(self, env: object) -> SerializationResult:
         """带元数据的序列化结果.
@@ -265,10 +313,7 @@ class EnvelopeSerializer:
         Returns:
             二进制数据列表
         """
-        return [
-            env.to_json().encode("utf-8") if hasattr(env, "to_json") else msgspec.json.encode(env)
-            for env in envs
-        ]
+        return [msgspec.json.encode(env) for env in envs]
 
     def _dumps_many_fb(self, envs: list[object]) -> list[bytes]:
         """批量 FlatBuffers 序列化 - 使用 Rust 批量处理.
@@ -282,10 +327,10 @@ class EnvelopeSerializer:
         Raises:
             RuntimeError: FlatBuffers 不可用时
         """
-        if not self._fb_available:
+        if not _resolve_fb_availability():
             msg = "FlatBuffers 不可用，请确保 corecore 已编译且启用了 flatbuffers feature"
             raise RuntimeError(msg)
-        return self._fb_module.dumps_many(envs)
+        return FlatBuffersSerializer.dumps_many(envs)
 
     def loads_many(self, data_list: list[bytes]) -> list[Envelope]:
         """批量反序列化 - 减少 FFI 开销.
@@ -326,14 +371,15 @@ class EnvelopeSerializer:
         Raises:
             RuntimeError: FlatBuffers 不可用时
         """
-        if not self._fb_available:
+        if not _resolve_fb_availability():
             msg = "FlatBuffers 不可用，请确保 corecore 已编译且启用了 flatbuffers feature"
             raise RuntimeError(msg)
-        return self._fb_module.loads_many(data_list)
+        return FlatBuffersSerializer.loads_many(data_list)
 
 
 __all__ = [
     "EnvelopeSerializer",
     "SerializationFormat",
     "SerializationResult",
-]
+    "reset_fb_availability_cache_for_testing",
+]  # reset_* hook 是测试上下文专用, 生产代码不要依赖.
