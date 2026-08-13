@@ -316,14 +316,14 @@ class Container:
 
         历史: 旧 ``App._container`` 走 ``self.container.handlers._dispatch_evt = ...``
         这种方式直接戳 ``_HandlerGroup._dispatch_evt``. 现在 App 持有事件回调
-        句柄, 通过公开 API 注入, 内部属性重命名/重构时不再牵连 App.
+        句柄, 通过 ``HandlerGroup.set_dispatch_evt`` 公开方法注入,
+        内部属性重命名/重构时不再牵连 App.
 
         Args:
             dispatch_evt: App._emit 风格的回调, 接收事件对象, 在 App 任务生命周期
                 内被调用.
         """
-        # Container 已经初始化好 handlers, 直接赋值; 没有任何 dataclass 字段被影响.
-        self.handlers._dispatch_evt = dispatch_evt  # type: ignore[attr-defined]
+        self.handlers.set_dispatch_evt(dispatch_evt)
 
 
 __all__ = [

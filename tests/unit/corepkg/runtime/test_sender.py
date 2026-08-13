@@ -13,7 +13,6 @@ from corepkg.runtime.sender import (
     SendResult,
     _resolve_targets,
 )
-from corepkg.runtime._orchestration import _group_intents
 from corepkg.runtime._intent_handlers import _kind_specific_kwargs
 from tests.unit.corepkg.asserts import (
     expect_equal,
@@ -141,31 +140,6 @@ class _TestSendResult:
         expect_equal(merged.succeeded, 1, "succeeded preserved")
 
 
-class _TestGroupIntents:
-    @staticmethod
-    def test_empty_intents_returns_empty() -> None:
-        result = _group_intents([], default_targets=[])
-        expect_equal(result, {}, "empty intents returns empty dict")
-
-    @staticmethod
-    def test_groups_by_kind_and_target() -> None:
-        t1 = Target(kind="bot", name="bot1")
-        i1 = send_text("hello", target=t1)
-        i2 = send_text("world", target=t1)
-        i3 = send_image("img.jpg", target=t1)
-        result = _group_intents([i1, i2, i3], default_targets=[])
-        expect_len(result, 2, "2 groups (send_text, send_image)")
-        expect_len(result["send_text", ("bot", "bot1")], 2, "send_text has 2 intents")
-
-    @staticmethod
-    def test_uses_default_target_when_none() -> None:
-        default = Target(kind="bot", name="default_bot")
-        intent = send_text("hello")
-        result = _group_intents([intent], default_targets=[default])
-        expect_len(result, 1, "one group created")
-        expect_equal(next(iter(result.keys()))[1], ("bot", "default_bot"), "uses default target")
-
-
 class _TestSenderBasics:
     @staticmethod
     def test_sender_records_intent() -> None:
@@ -189,5 +163,4 @@ TestResolveTargets = _TestResolveTargets
 TestKindSpecificKwargs = _TestKindSpecificKwargs
 TestMaybeAwait = _TestMaybeAwait
 TestSendResult = _TestSendResult
-TestGroupIntents = _TestGroupIntents
 TestSenderBasics = _TestSenderBasics

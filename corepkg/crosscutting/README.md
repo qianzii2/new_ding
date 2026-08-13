@@ -14,7 +14,6 @@ crosscutting/
     ├── rate_limit.py      SlidingWindowRateLimiter（基于 corecore）
     ├── token_bucket.py    TokenBucketRateLimiter（基于 corecore）
     ├── otel_trace.py      OTelTracePillar（OpenTelemetry）
-    ├── json_trace.py      JSONL 结构化日志处理器
     └── topic_router.py    TopicRouterPillar（语义话题预筛）
 ```
 

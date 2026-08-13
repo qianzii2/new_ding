@@ -16,7 +16,7 @@ from app.schemas import (
     ErpServerSourceSpec,
     HealthMonitorConfigSpec,
     PeerHealthSpec,
-    PillarsConfig,
+    PillarsConfigSpec,
     RateLimitPillarConfig,
     RootConfig,
     RuleSpec,
@@ -195,24 +195,25 @@ class _TestDependencySpec:
 # ---------------------------------------------------------------------------
 
 
-class _TestPillarsConfig:
+class _TestPillarsConfigSpec:
     @staticmethod
     def test_default_values() -> None:
-        config = PillarsConfig()
+        config = PillarsConfigSpec()
         expect_equal(config.topic_router.enabled, True)
         expect_equal(config.rate_limit.max_per_minute, 30)
         expect_equal(config.serialization.storage_format, "json")
 
     @staticmethod
     def test_custom_values() -> None:
-        config = PillarsConfig(
+        config = PillarsConfigSpec(
             topic_router=TopicRouterPillarConfig(enabled=False),
             rate_limit=RateLimitPillarConfig(max_per_minute=100),
-            serialization=SerializationConfig(storage_format="flatbuffers"),
+            serialization=SerializationConfig(storage_format="json", log_format=True),
         )
         expect_equal(config.topic_router.enabled, False)
         expect_equal(config.rate_limit.max_per_minute, 100)
-        expect_equal(config.serialization.storage_format, "flatbuffers")
+        expect_equal(config.serialization.storage_format, "json")
+        expect_equal(config.serialization.log_format, True)
 
 
 class _TestTopicRouterPillarConfig:
@@ -236,9 +237,9 @@ class _TestSerializationConfig:
         expect_equal(config.storage_format, "json")
 
     @staticmethod
-    def test_flatbuffers_format() -> None:
-        config = SerializationConfig(storage_format="flatbuffers")
-        expect_equal(config.storage_format, "flatbuffers")
+    def test_json_format() -> None:
+        config = SerializationConfig(storage_format="json")
+        expect_equal(config.storage_format, "json")
 
 
 # ---------------------------------------------------------------------------
@@ -366,14 +367,6 @@ class _TestRuleSpec:
         )
         expect_equal(len(spec.rules), 2)
 
-    @staticmethod
-    def test_prolog_rule() -> None:
-        spec = _RULE_SPEC_ADAPTER.validate_python(
-            {"kind": "prolog", "file": "business.pl", "query": "matches(X)"},
-        )
-        expect_equal(spec.file, "business.pl")
-        expect_equal(spec.query, "matches(X)")
-
 
 # ---------------------------------------------------------------------------
 # AppConfig 和 RootConfig 测试
@@ -482,7 +475,7 @@ TestErpServerSourceSpec = _TestErpServerSourceSpec
 TestErpClientSourceSpec = _TestErpClientSourceSpec
 TestTickSourceSpec = _TestTickSourceSpec
 TestDependencySpec = _TestDependencySpec
-TestPillarsConfig = _TestPillarsConfig
+TestPillarsConfigSpec = _TestPillarsConfigSpec
 TestTopicRouterPillarConfig = _TestTopicRouterPillarConfig
 TestRateLimitPillarConfig = _TestRateLimitPillarConfig
 TestSerializationConfig = _TestSerializationConfig

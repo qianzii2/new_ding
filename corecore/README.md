@@ -16,7 +16,6 @@ Corecore 以 Rust 实现了 `corepkg` 中若干性能关键模块。**没有 Pyt
 | `circuit_breaker.rs` | 基于 tokio 的异步状态机 |
 | `envelope.rs` | serde_json 序列化 |
 | `envelope_builder.rs` | Envelope 构建器 |
-| `flatbuffers_serde.rs` | FlatBuffers 可选序列化 |
 | `intent_orchestrator.rs` | Intent 编排 |
 | `trace_serde.rs` | Trace 序列化 |
 | `ttl_cache.rs` | O(1) LRU + 懒过期 |
@@ -36,7 +35,6 @@ corecore/
 │   ├── circuit_breaker.rs    # tokio 异步状态机
 │   ├── envelope.rs           # serde_json 序列化
 │   ├── envelope_builder.rs   # Envelope 构建器
-│   ├── flatbuffers_serde.rs  # FlatBuffers（可选）
 │   ├── intent_orchestrator.rs # Intent 编排
 │   ├── trace_serde.rs        # Trace 序列化
 │   ├── ttl_cache.rs          # LRU + TTL
@@ -63,10 +61,6 @@ maturin build --release
 
 # Rust 测试
 cargo test --release
-
-# 启用 FlatBuffers
-cargo build --features flatbuffers
-maturin develop --features flatbuffers
 ```
 
 ## 使用

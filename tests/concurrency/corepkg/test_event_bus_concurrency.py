@@ -155,11 +155,14 @@ class TestConcurrentDispatch:
     async def test_concurrent_dispatch_all_tasks_complete() -> None:
         """多个 dispatch fire-and-forget 任务均应完成."""
         bus = EventBus()
+        await bus.start()
         handler = _CountingHandler()
         bus.subscribe(HandlerFailed, handler)
 
-        tasks = [bus.dispatch(HandlerFailed(handler_name=f"h{i}", error="x")) for i in range(20)]
-        await asyncio.gather(*tasks)
+        for i in range(20):
+            bus.dispatch(HandlerFailed(handler_name=f"h{i}", error="x"))
+        await asyncio.sleep(0.05)
+        await bus.stop()
 
         expect_equal(len(handler.calls), 20, "所有 20 个 dispatch 均应完成")
 
@@ -167,12 +170,15 @@ class TestConcurrentDispatch:
     async def test_dispatch_vs_publish_consistency() -> None:
         """Dispatch fire-and-forget 与 publish 最终一致性."""
         bus = EventBus()
+        await bus.start()
         counter = _CountingHandler()
         bus.subscribe(IntentRaised, counter)
 
         events = [IntentRaised(intent=object()) for _ in range(5)]
-        await asyncio.gather(*(bus.dispatch(e) for e in events))
+        for e in events:
+            bus.dispatch(e)
         await asyncio.sleep(0.05)
+        await bus.stop()
 
         expect_equal(len(counter.calls), 5, "dispatch 后 handler 应收到 5 次")
 

@@ -39,7 +39,7 @@ class _TestHandlerFailedDispatch:
         """验证 EventBus 发布的 HandlerFailed 能被同类型订阅者接收."""
         seen: list[HandlerFailed] = []
 
-        app = App(use_anyio=False)
+        app = App()
         app.bus.subscribe(HandlerFailed, seen.append)
         await app.bus.publish(HandlerFailed(handler_name="x", error="x"))
         expect_equal(len(seen), 1, "len(seen) == 1")
@@ -58,7 +58,8 @@ class _TestHandlerFailedDispatch:
             msg = "boom"
             raise RuntimeError(msg)
 
-        app = App(use_anyio=False)
+        app = App()
+        await app.bus.start()
         app.bus.subscribe(HandlerFailed, seen.append)
         app.register_handler(failing_handler)
         env = Envelope(text="boom", source=SourceRef(kind=SourceKind.DINGTALK, name="x"))
@@ -67,8 +68,9 @@ class _TestHandlerFailedDispatch:
             peers=app.peers,
             deps=app.deps,
         )
-        # dispatch 是 fire-and-forget(Task),给 event loop tick 让其跑完
+        # dispatch 是 fire-and-forget,给 event loop tick 让其跑完
         await asyncio.sleep(0.05)
+        await app.bus.stop()
         # 守护核心 invariant:HandlerFailed 必须送达订阅者
         expect_equal(len(seen), 1, f"HandlerFailed 未送达订阅者,seen={seen}")
         expect_equal(
@@ -108,6 +110,7 @@ class _TestHandlerFailedDispatch:
             captured["intents"] = list(intents)
             return SendResult(succeeded=len(intents), failed=0, errors={})
 
+        await app.start()
         # 替换运行时模块中的 apply_intents
         original_apply = sender_module.apply_intents
         sender_module.apply_intents = fake_apply
@@ -123,6 +126,7 @@ class _TestHandlerFailedDispatch:
                 app_module.apply_intents = original_app_apply
             elif hasattr(app_module, "apply_intents"):
                 del app_module.apply_intents
+        await app.stop()
 
         kinds = [i.kind for i in captured.get("intents", [])]
         expect_in("audit_log", kinds, f"audit_log 未汇入 apply_intents,kinds={kinds}")

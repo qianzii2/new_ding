@@ -1,9 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""测试 apply_intents 的 use_anyio 路径(TaskGroup).
-
-注:本文件原位于 tests/unit/core/test_anyio_concurrency.py,迁移至 tests/concurrency/
-以体现"竞态/高并发"与普通单元测试的关注点分离。导入路径与覆盖范围保持不变。
-"""
+"""测试 apply_intents 的并发 fan-out (统一 anyio task group)."""
 
 from __future__ import annotations
 
@@ -54,9 +50,9 @@ def _intent(env_id: str = "e1") -> SendTextIntent:
     )
 
 
-class TestApplyIntentsAsyncio:
+class TestApplyIntents:
     @staticmethod
-    async def test_default_uses_asyncio_gather() -> None:
+    async def test_apply_intents_success() -> None:
         peer = MockPeer("bot")
         registry = MockRegistry(peer)
         intents = [_intent("e1"), _intent("e2"), _intent("e3")]
@@ -65,8 +61,8 @@ class TestApplyIntentsAsyncio:
         expect_equal(peer.send_count, 3, "peer.send_count == 3")
 
     @staticmethod
-    async def test_asyncio_path_concurrent() -> None:
-        """asyncio.gather 路径:3 个 0.05s 并发执行 → 总耗时 ~0.05s 而非 0.15s。."""
+    async def test_fanout_concurrent() -> None:
+        """3 个 0.05s 并发执行 → 总耗时 ~0.05s 而非 0.15s."""
         peer = MockPeer("bot", delay=0.05)
         registry = MockRegistry(peer)
         intents = [_intent(f"e{i}") for i in range(3)]
@@ -80,44 +76,41 @@ class TestApplyIntentsAsyncio:
             f"应并发但耗时 {elapsed:.3f}s",
         )
 
-
-class TestApplyIntentsTaskGroup:
     @staticmethod
-    async def test_use_anyio_true_uses_task_group() -> None:
-        peer = MockPeer("bot", delay=0.05)
-        registry = MockRegistry(peer)
-        intents = [_intent(f"e{i}") for i in range(3)]
+    async def test_fanout_preserves_input_order() -> None:
+        """_fanout_group 结果按输入顺序返回 (守护保序语义).
 
-        start = asyncio.get_event_loop().time()
-        result = await apply_intents(
+        并发 fan-out 若用 append 而非 index 写回, "谁先完成谁先进"会打乱顺序.
+        这里用自定义 dispatch_fn 给不同 intent 注入不同延迟, 让完成顺序必然
+        反序, 若实现不保序测试会失败.
+        """
+        from corepkg.runtime._orchestration import _fanout_group
+        from corepkg.runtime.sender import RetryConfig
+
+        # e4 最快, e0 最慢: 完成顺序是 e4,e3,e2,e1,e0 (与输入顺序相反).
+        async def dispatch_fn(peer: Any, intent: Any, target: Any) -> bool:
+            del peer, target
+            idx = int(intent.env_id[1:])
+            await asyncio.sleep(0.05 - idx * 0.01)
+            return True
+
+        intents = [_intent(f"e{i}") for i in range(5)]
+        results = await _fanout_group(
             intents,
-            peers=registry,
-            use_anyio=True,
+            target_name="bot",
+            peer=None,
+            breaker=None,
+            cfg=RetryConfig(max_attempts=1),
+            dispatch_fn=dispatch_fn,
         )
-        elapsed = asyncio.get_event_loop().time() - start
-        expect_equal(result.succeeded, 3, "result.succeeded == 3")
-        # TaskGroup 也应并发
-        expect_true(
-            elapsed < _MAX_CONCURRENT_ELAPSED,
-            f"TaskGroup 应并发但耗时 {elapsed:.3f}s",
+        order = [r.intent.env_id for r in results]
+        expect_equal(
+            order,
+            ["e0", "e1", "e2", "e3", "e4"],
+            "fan-out 结果顺序应等于输入顺序",
         )
-
-    @staticmethod
-    async def test_use_anyio_true_matches_asyncio_path_result() -> None:
-        peer_a = MockPeer("bot")
-        peer_b = MockPeer("bot")
-        intents = [_intent("e1")]
-
-        r1 = await apply_intents(intents, peers=MockRegistry(peer_a))
-        r2 = await apply_intents(
-            intents,
-            peers=MockRegistry(peer_b),
-            use_anyio=True,
-        )
-        expect_true(r1.succeeded == r2.succeeded == 1, "r1.succeeded == r2.succeeded == 1")
 
 
 __all__ = [
-    "TestApplyIntentsAsyncio",
-    "TestApplyIntentsTaskGroup",
+    "TestApplyIntents",
 ]

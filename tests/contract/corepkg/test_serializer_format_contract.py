@@ -26,12 +26,10 @@ class TestEnvelopeSerializerFormat:
         expect_equal(serializer.format, SerializationFormat.JSON)
 
     @staticmethod
-    def test_auto_returns_available() -> None:
-        """auto() 返回可用格式."""
+    def test_auto_returns_json() -> None:
+        """auto() 返回可用格式 (JSON, FlatBuffers 已删除)."""
         serializer = EnvelopeSerializer.auto()
-        assert serializer.format in {SerializationFormat.JSON, SerializationFormat.FLATBUFFERS}, (
-            "auto() 应返回 JSON 或 FlatBuffers"
-        )
+        assert serializer.format is SerializationFormat.JSON
 
     @staticmethod
     def test_available_json_always_true() -> None:

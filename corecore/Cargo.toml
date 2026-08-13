@@ -7,12 +7,6 @@ license = "Apache-2.0"
 description = "为 new_ding 提供的高性能 Rust 扩展"
 
 [features]
-# flatbuffers: 启用高性能二进制序列化（需要安装 flatc 编译器）
-#   macOS: brew install flatbuffers
-#   Linux: apt install flatbuffers
-#   Windows: https://github.com/google/flatbuffers/releases
-# 构建命令: cargo build --features flatbuffers
-#
 # polars: 启用 Polars / Arrow 桥接（utils::utils::arrow_bridge）
 #   启用后 utils/arrow_bridge.rs 会被编译入 crate
 #   构建命令: cargo build --features polars
@@ -21,11 +15,8 @@ description = "为 new_ding 提供的高性能 Rust 扩展"
 #   启用后规则引擎会使用栈上缓冲区存储短文本的 lowercase
 #   构建命令: cargo build --features smallstr
 default = []
-flatbuffers = ["dep:flatbuffers"]
 polars = ["dep:polars", "dep:arrow", "dep:arrow-array"]
 smallstr = ["dep:smallstr"]
-
-[build-dependencies]
 
 [lib]
 name = "corecore"
@@ -57,9 +48,6 @@ regex = "1"
 # 序列化
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-# FlatBuffers (CalVer: 25.12.19)
-flatbuffers = { version = "25.12.19", optional = true }
 
 # 多模式匹配
 aho-corasick = "1.1"

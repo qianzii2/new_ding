@@ -58,10 +58,12 @@ class _TestAppAuditSinkEndToEnd:
             source=SourceRef(kind=SourceKind.DINGTALK, name="test"),
         )
 
+        await app.start()
         await app.dispatch(env)
 
         # 等待 fire-and-forget task 落到磁盘
         await asyncio.sleep(0.2)
+        await app.stop()
 
         # 检查 sink 文件存在
         log_files = list(Path(audit_dir).glob("audit-*.jsonl"))

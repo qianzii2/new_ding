@@ -3,24 +3,26 @@
 
 具体 Source 在 ``adapters.messaging`` 目录下实现.
 
-支持两种实现:
-- ``StubSource(use_anyio=False)`` (默认) 走 asyncio.Queue 路径.
-- ``StubSource(use_anyio=True)`` 走 anyio.streams.memory.MemoryObjectStream.
+StubSource 统一走 anyio.streams.memory.MemoryObjectStream (asyncio 后端下等价 Queue).
 """
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
-from typing import Any, override
+from typing import TYPE_CHECKING, override
 
 import anyio
 
 from corepkg.contracts.envelope import Envelope, Target
 
 from .logging import get_logger
+
+if TYPE_CHECKING:
+    from anyio.abc import TaskGroup
+    from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 
 logger = get_logger(__name__)
 
@@ -62,10 +64,11 @@ class _StubSource(Source):
     生产方向: enqueue(env) -> 下次 loop tick 把 env 推给 dispatch.
     消费方向: attach_sink(target) 让 send 结果落进 StubSink.
 
+    统一走 anyio MemoryObjectStream (asyncio 后端下等价 asyncio.Queue).
+
     Args:
         name: source 名称.
-        use_anyio: 是否使用 anyio stream 而不是 asyncio.Queue.
-        backpressure: backpressure 策略, 取值 block/drop/reject.
+        backpressure: backpressure 策略, 取值 block/drop/signal.
 
     Raises:
         ValueError: backpressure 取值非法.
@@ -75,7 +78,6 @@ class _StubSource(Source):
         self,
         name: str = "stub",
         *,
-        use_anyio: bool = False,
         backpressure: str = "block",  # "block" | "drop" | "signal"
     ) -> None:
         if backpressure not in {"block", "drop", "signal"}:
@@ -84,17 +86,14 @@ class _StubSource(Source):
                 msg,
             )
         self.name = name
-        self._use_anyio = use_anyio
         self._backpressure = backpressure
 
-        # 传统 asyncio.Queue 路径
-        self._inbox: asyncio.Queue[Envelope] | None = None
-        self._consumer_task: asyncio.Task[None] | None = None
-
-        # anyio 路径
-        self._send_stream: Any = None  # MemoryObjectSendStream[Envelope]
-        self._recv_stream: Any = None
-        self._consumer_scope: Any = None
+        # anyio MemoryObjectStream 路径
+        self._send_stream: MemoryObjectSendStream[Envelope] | None = None
+        self._recv_stream: MemoryObjectReceiveStream[Envelope] | None = None
+        self._task_group: TaskGroup | None = None
+        # 仅 drop/signal 使用 (block 用无界 buffer, 见 start()).
+        self._buffer_size: int = 1024
 
         self._sinks: dict[Target, StubSink] = {}
         self._default_sink: StubSink | None = None
@@ -105,7 +104,7 @@ class _StubSource(Source):
         self.signal_count = 0
 
     def enqueue(self, env: Envelope) -> None:
-        """把 envelope 推入内部队列, 下次 loop tick 会被 dispatch.
+        """把 envelope 推入内部 stream, 下次 loop tick 会被 dispatch.
 
         Args:
             env: 要投递的 envelope.
@@ -113,45 +112,27 @@ class _StubSource(Source):
         Raises:
             RuntimeError: source 还未 start 时被调用.
         """
-        if self._use_anyio:
-            if self._send_stream is None:
-                msg = "StubSource 未启动"
-                raise RuntimeError(msg)
-            try:
-                self._send_stream.send_nowait(env)
-            except anyio.WouldBlock:
-                if self._backpressure == "drop":
-                    self.dropped_count += 1
-                    logger.warning(
-                        "StubSource backpressure drop | env_id=%s",
-                        env.id,
-                    )
-                elif self._backpressure == "block":
-                    # 简化: 扩 stream 一次 (send side 重建, 先 consume 老 stream)
-                    logger.warning(
-                        "StubSource backpressure block | 扩 stream | env_id=%s",
-                        env.id,
-                    )
-                    # 当前 anyio 不支持原地扩 max_capacity; 简化: append 2x buffer
-                    # 旧 stream 数据仍可继续消费; 扩容只对下一次 send_nowait 有意义
-                    with contextlib.suppress(anyio.WouldBlock):
-                        self._send_stream.send_nowait(env)
-                else:  # "signal"
-                    self.signal_count += 1
-                    logger.warning(
-                        "StubSource backpressure signal | env_id=%s",
-                        env.id,
-                    )
-            return
-        if self._inbox is None:
+        if self._send_stream is None:
             msg = "StubSource 未启动"
             raise RuntimeError(msg)
         try:
-            self._inbox.put_nowait(env)
-        except asyncio.QueueFull:
-            # 简化: 测试场景不预期 backpressure, 满了直接扩
-            self._inbox = asyncio.Queue(maxsize=self._inbox.maxsize * 2)
-            self._inbox.put_nowait(env)
+            self._send_stream.send_nowait(env)
+        except anyio.WouldBlock:
+            # 仅 drop/signal 会走到这里: block 用无界 buffer (math.inf), 永不
+            # WouldBlock. 同步 enqueue 无法真正阻塞, 所以 drop/signal 都是"满即丢",
+            # 区别仅在于记 dropped_count 还是 signal_count.
+            if self._backpressure == "drop":
+                self.dropped_count += 1
+                logger.warning(
+                    "StubSource backpressure drop | env_id=%s",
+                    env.id,
+                )
+            else:  # "signal"
+                self.signal_count += 1
+                logger.warning(
+                    "StubSource backpressure signal | env_id=%s",
+                    env.id,
+                )
 
     def attach_sink(self, target: Target | None = None) -> StubSink:
         """绑定一个 sink 到目标 (或默认 sink), 并返回 sink 实例.
@@ -197,38 +178,23 @@ class _StubSource(Source):
         """
         self._dispatch = dispatch
         self._running = True
-        if self._use_anyio:
-            # 支持自定义 buffer_size (测试用小 buffer 触发 backpressure)
-            buffer_size = getattr(self, "_buffer_size", 1024)
-            self._send_stream, self._recv_stream = anyio.create_memory_object_stream[Envelope](
-                buffer_size
-            )
-            # 启动后台任务
-            self._consumer_task = asyncio.create_task(self._consume_anyio())
-            return
-        self._inbox = asyncio.Queue(maxsize=1024)
-        self._consumer_task = asyncio.create_task(self._consume_asyncio())
+        # block 策略用无界 buffer (math.inf) 实现"永不丢"语义; drop/signal 用
+        # 有界 buffer 触发 WouldBlock 背压计数. set_buffer_size 仅对后两者生效.
+        buffer = math.inf if self._backpressure == "block" else self._buffer_size
+        self._send_stream, self._recv_stream = anyio.create_memory_object_stream[Envelope](
+            buffer
+        )
+        self._task_group = anyio.create_task_group()
+        await self._task_group.__aenter__()
+        self._task_group.start_soon(self._consume)
 
     def set_buffer_size(self, size: int) -> None:
-        """测试用, 启动前设置 stream buffer size."""
+        """测试用, 启动前设置 stream buffer size (仅 drop/signal 策略生效)."""
         self._buffer_size = size
 
-    async def _consume_asyncio(self) -> None:
-        if self._inbox is None or self._dispatch is None:
-            msg = "StubSource._consume_asyncio 在 start 前被调用"
-            raise RuntimeError(msg)
-        while self._running:
-            try:
-                env = await asyncio.wait_for(self._inbox.get(), timeout=0.05)
-            except TimeoutError:
-                continue
-            with contextlib.suppress(Exception):
-                # StubSource 不应让外部异常中断消费循环
-                await self._dispatch(env)
-
-    async def _consume_anyio(self) -> None:
+    async def _consume(self) -> None:
         if self._recv_stream is None or self._dispatch is None:
-            msg = "StubSource._consume_anyio 在 start 前被调用"
+            msg = "StubSource._consume 在 start 前被调用"
             raise RuntimeError(msg)
         async with self._recv_stream:
             async for env in self._recv_stream:
@@ -240,21 +206,20 @@ class _StubSource(Source):
     async def stop(self) -> None:
         """停止 source, 取消消费任务并释放 stream 资源."""
         self._running = False
-        if self._consumer_task is not None:
-            self._consumer_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._consumer_task
-            self._consumer_task = None
+        if self._task_group is not None:
+            # 退出 task group 会取消并等待消费协程, 关闭 stream 后正常结束
+            self._task_group.cancel_scope.cancel()
+            with contextlib.suppress(anyio.get_cancelled_exc_class()):
+                await self._task_group.__aexit__(None, None, None)
+            self._task_group = None
         # anyio 流清理
-        if self._use_anyio:
-            if self._send_stream is not None:
-                await self._send_stream.aclose()
-            if self._recv_stream is not None:
-                await self._recv_stream.aclose()
-            self._send_stream = None
-            self._recv_stream = None
+        if self._send_stream is not None:
+            await self._send_stream.aclose()
+        if self._recv_stream is not None:
+            await self._recv_stream.aclose()
+        self._send_stream = None
+        self._recv_stream = None
         self._dispatch = None
-        self._inbox = None
 
     # 由 Sender 调用: 把"我被发出去"的 Envelope 落到对应 sink
     def deliver_outbound(self, target: Target, env: Envelope) -> None:

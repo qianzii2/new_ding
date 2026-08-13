@@ -48,8 +48,8 @@ from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.matching import HOP_LIMIT, HandlerGroup
 
-# ports.py 只导出 MessageChannel, EventStream, Storage, Cache, CrawlerClient
-from corepkg.runtime.ports import Cache, CrawlerClient, EventStream, MessageChannel, Storage
+# ports.py 只导出 CoreChannel, EventStream, Storage, Cache, CrawlerClient
+from corepkg.runtime.ports import Cache, CoreChannel, CrawlerClient, EventStream, Storage
 from corepkg.runtime.reconnect import ReconnectFSM
 from corepkg.runtime.resilience import (
     CircuitBreaker,
@@ -62,7 +62,6 @@ from corepkg.runtime.resilience import (
 from corepkg.runtime.sender import (
     DEFAULT_RETRY_CONFIG,
     NotSupportedForErpError,
-    RetryConfig,
     Sender,
     SendResult,
     apply_intents,
@@ -88,7 +87,7 @@ def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载兼容旧�
     Raises:
         AttributeError: 属性不存在.
     """
-    if name in {"BotInstanceRegistry", "Peer", "PeerRegistry", "BotInstance", "ErpInstance", "DingtalkToken"}:
+    if name in {"BotInstanceRegistry", "PeerRegistry", "BotInstance", "ErpInstance", "DingtalkToken"}:
         from corepkg.runtime import peer as _peer
 
         return getattr(_peer, name)
@@ -102,13 +101,14 @@ __all__ = [
     # capabilities (B.2)
     "has_capability",
     "AuditLogRaised",
-    "BotInstanceRegistry",
+    "BotInstanceRegistry",  # noqa: F822  (经模块级 __getattr__ 延迟导出, ruff 静态检测不到)
     "Cache",
     "CircuitBreaker",
     "CircuitBreakerConfig",
     "CircuitBreakerRegistry",
     # 健康监控
     "CircuitOpenError",
+    "CoreChannel",
     "CrawlerClient",
     "DispatchFn",
     "EventBus",
@@ -123,7 +123,6 @@ __all__ = [
     "IdempotencyCache",
     "InMemoryIdempotencyCache",
     "IntentRaised",
-    "MessageChannel",
     "MessageDelivered",
     "NotSupportedForErpError",
     "PeerDied",

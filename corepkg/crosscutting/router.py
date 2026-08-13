@@ -62,14 +62,19 @@ class _RegexClassifier:
         keywords: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.threshold = threshold
-        # 默认 keyword -> action 映射; 业务可覆盖
-        self._keywords: dict[str, tuple[str, ...]] = keywords or {
+        # 默认 keyword -> action 映射; 业务可覆盖. 预 lower 一次, 避免 classify
+        # 热路径对每个关键词重复调用 kw.lower() (与 env.text 已 lower 对齐).
+        raw_keywords = keywords or {
             IntentAction.ORDER_QUERY: ("订单", "order"),
             IntentAction.ORDER_HELP: ("帮助", "help"),
             IntentAction.ORDER_ISSUE: ("问题", "issue"),
             IntentAction.URGENT: ("紧急", "urgent"),
             IntentAction.SWAP: ("换班", "swap"),
             IntentAction.ONCALL_TODAY: ("今天谁值班", "oncall"),
+        }
+        self._keywords: dict[str, tuple[str, ...]] = {
+            action: tuple(kw.lower() for kw in kws)
+            for action, kws in raw_keywords.items()
         }
 
     async def classify(self, env: Envelope) -> tuple[SemanticTopic | None, float]:
@@ -85,7 +90,7 @@ class _RegexClassifier:
         text = (env.text or "").lower()
         for action, kws in self._keywords.items():
             for kw in kws:
-                if kw.lower() in text:
+                if kw in text:
                     topic = SemanticTopic(kind="intent", version=1, action=action)
                     return topic, 1.0
         return None, 0.0

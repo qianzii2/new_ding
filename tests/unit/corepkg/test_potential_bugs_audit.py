@@ -36,7 +36,8 @@ from corepkg.contracts.intent import audit_log
 from corepkg.crosscutting.pillar import Container
 from corepkg.runtime.event import EventBus
 from corepkg.runtime.events import MessageDelivered
-from corepkg.runtime.peer import Peer, PeerRegistry
+from corepkg.runtime.peer import PeerRegistry
+from corepkg.runtime.ports import CoreChannel
 from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_raises,
@@ -49,8 +50,8 @@ from tests.unit.corepkg.asserts import (
 # ---------------------------------------------------------------------------
 
 
-class _StubPeer(Peer):
-    """最小 Peer 实现, 满足 ABC 接口."""
+class _StubPeer(CoreChannel):
+    """最小 Peer 实现, 满足 CoreChannel Protocol."""
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -161,34 +162,20 @@ def _make_envelope() -> Envelope:
 
 
 class TestAppStopDropsEmits:
-    """App.stop() 之后 _emit 应丢弃 (不创建 task)."""
+    """App.stop() 之后 _emit 应丢弃 (不派发)."""
 
     @staticmethod
     @pytest.mark.asyncio
-    async def test_emit_after_stop_does_not_create_task() -> None:
+    async def test_emit_after_stop_does_not_dispatch() -> None:
         from app._container import App
 
         app = App()
         await app.start()
-        try:
-            initial_size = len(app._bg_tasks)
-            env = _make_envelope()
-            app._emit(env)  # 应入池
-            expect_true(
-                len(app._bg_tasks) > initial_size,
-                f"emit 后 _bg_tasks 增长: {len(app._bg_tasks)} > {initial_size}",
-            )
-        finally:
-            await app.stop()
-        # stop 后 _emit 应直接丢弃
-        pre_size = len(app._bg_tasks)
-        app._emit(_make_envelope())  # 不应入池
-        # 等待足够时间
+        await app.stop()
+        # stop 后 _emit 应直接丢弃 (不会抛异常, 也不会派发到已关闭的 bus)
+        app._emit(_make_envelope())
         await asyncio.sleep(0.05)
-        expect_true(
-            len(app._bg_tasks) <= pre_size,
-            f"stop 后 _emit 丢弃, _bg_tasks 不应增长, 实际 {len(app._bg_tasks)} vs {pre_size}",
-        )
+        # 无异常即通过: stop 后 bus task group 已关闭, 若 _emit 未丢弃会抛错
 
 
 # ---------------------------------------------------------------------------

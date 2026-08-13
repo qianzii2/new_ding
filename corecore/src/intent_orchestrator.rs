@@ -237,6 +237,17 @@ impl PyIntentOrchestrator {
         })
     }
 
+    // 以下熔断状态机 (check_breaker / record_success / record_failure / reset_all /
+    // tracked_count / has_target) **当前不参与生产熔断判定**: Python 侧
+    // corepkg/runtime/sender.py 的 apply_intents 只用本类的 plan() 做 Intent 分组,
+    // 熔断完全由 Python CircuitBreakerRegistry (包装 corecore.CircuitBreaker,
+    // 带 recovery_timeout_secs) 在 _fanout_group 内完成.
+    //
+    // 原因: 本 TrackedBreaker 没有 recovery_timeout (时间恢复), Open 后唯一转回
+    // HalfOpen 的路径是 record_success, 但生产预检一旦拒绝就跳过整组, record_success
+    // 永不触发 -> 永久卡死. 因此这些方法保留仅供 contract 测试
+    // (tests/contract/corepkg/test_orchestrator_compat.py) 验证行为, 未在生产启用.
+    // 若未来要让本类接管熔断, 必须先给 TrackedBreaker 增加 recovery_timeout 支持.
     fn check_breaker(&self, target: &str) -> (bool, &'static str) {
         let breakers = self.breakers.read();
         if let Some(b) = breakers.get(target) {

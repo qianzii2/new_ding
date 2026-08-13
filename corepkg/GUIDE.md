@@ -38,7 +38,7 @@ flowchart LR
 | 概念               | 文件位置                        | 作用                                   |
 | ---------------- | --------------------------- | ------------------------------------ |
 | **Envelope**     | `contracts/envelope.py` | 统一消息包装（type/text/source/sender_id） |
-| **Envelope (Rust)** | `corecore/src/envelope.rs` | FlatBuffers schema（与 corecore 对齐） |
+| **Envelope (Rust)** | `corecore/src/envelope.rs` | 存储/序列化模型（serde_json，与 corecore 对齐） |
 | **Rule**         | `contracts/rule.py`         | 匹配规则（6种基础 + 2种组合）                    |
 | **Intent**       | `contracts/intent.py`       | 意图声明（SendText/SendImage/调用 Workflow） |
 | **Handler**      | `runtime/handler.py`        | `@handler` 装饰的业务处理函数                 |
@@ -72,7 +72,7 @@ corepkg/
 │   ├── handler.py      # @handler 装饰器
 │   ├── matching.py     # HandlerGroup（规则匹配调度）
 │   ├── sender.py       # Intent → Peer 执行器
-│   ├── ports.py        # 抽象接口（MessageChannel/Storage/Cache）
+│   ├── ports.py        # 抽象接口（CoreChannel + Capability / Storage / Cache）
 │   ├── source.py       # Source 基类（接收外部消息）
 │   ├── event.py        # EventBus（进程内事件发布/订阅）
 │   ├── events.py       # 系统事件定义（HandlerFailed/IntentRaised）
@@ -208,7 +208,7 @@ async def order_handler(env, send): ...
                            ▼
 ┌──────────────────────────────────────────────────────────────────┐
 │                     Sender 执行 Intent                            │
-│              PeerRegistry 找到目标 → MessageChannel 发送          │
+│              PeerRegistry 找到目标 → CoreChannel 发送          │
 └──────────────────────────┬───────────────────────────────────────┘
                            ▼
 ┌──────────────────────────────────────────────────────────────────┐
@@ -251,16 +251,20 @@ await app.add_source(YourSource())
 
 ### 6.2 新增发送目标（Peer）
 
-实现 `MessageChannel` Protocol 即可：
+实现 `CoreChannel` Protocol 即可（可选能力再实现对应的 Capability Protocol）：
 
 ```python
 # adapters/crawlers/your_bot.py
-class YourBot(MessageChannel):
+from corepkg.runtime.ports import CoreChannel
+
+class YourBot(CoreChannel):
     name = "your_bot"
 
     async def send_text(self, content, *, at=None, is_at_all=False, **kw): ...
 
     async def send_image(self, path_or_url, **kw): ...
+
+    async def send_file(self, path, **kw): ...
 
     async def stop(self): ...
 ```
@@ -746,7 +750,7 @@ Week 4+: 生产
 | 目标           | 参考文件                                                        |
 | ------------ | ----------------------------------------------------------- |
 | 添加新消息来源      | `runtime/ports.py` EventStream Protocol、`runtime/source.py` |
-| 添加新发送目标      | `runtime/ports.py` MessageChannel Protocol                  |
+| 添加新发送目标      | `runtime/ports.py` CoreChannel + Capability Protocol                  |
 | 添加新持久化方式     | `runtime/ports.py` Storage Protocol                         |
 | 添加限流/鉴权      | `crosscutting/pillars/rate_limit.py`                        |
 | 添加全链路追踪      | `crosscutting/trace_store.py`、`pillars/otel_trace.py`       |

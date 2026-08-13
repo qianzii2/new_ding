@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from typing import Any
 
@@ -14,7 +13,6 @@ from corepkg.runtime.event import EventBus
 from corepkg.runtime.events import HandlerFailed, IntentRaised, MessageDelivered
 from tests.unit.corepkg.asserts import (
     expect_equal,
-    expect_not_none,
     expect_true,
 )
 
@@ -129,21 +127,24 @@ class _TestEventBusPublish:
 
 class _TestEventBusDispatch:
     @staticmethod
-    async def test_dispatch_returns_awaitable_task() -> None:
+    async def test_dispatch_fire_and_forget() -> None:
         bus = EventBus()
+        await bus.start()
         handler = _CountingHandler()
         bus.subscribe(HandlerFailed, handler)
-        task = bus.dispatch(HandlerFailed(handler_name="h", error="x"))
-        expect_not_none(task, "dispatch 应返回 Task")
-        await task
-        expect_equal(len(handler.calls), 1, "await task 后 handler 应被调用")
+        bus.dispatch(HandlerFailed(handler_name="h", error="x"))
+        # 等待后台 task group 执行
+        await asyncio.sleep(0.05)
+        expect_equal(len(handler.calls), 1, "dispatch 后 handler 应被调用")
+        await bus.stop()
 
     @staticmethod
     async def test_dispatch_handles_no_subscribers() -> None:
         bus = EventBus()
-        task = bus.dispatch(HandlerFailed(handler_name="h", error="x"))
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        await bus.start()
+        bus.dispatch(HandlerFailed(handler_name="h", error="x"))
+        await asyncio.sleep(0.01)
+        await bus.stop()  # 不应抛
 
 
 class _TestEventBusTypeIsolation:

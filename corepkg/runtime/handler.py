@@ -10,10 +10,11 @@ handler 支持两种签名形式:
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
+
+import anyio
 
 from corepkg.runtime.logging import get_logger
 
@@ -251,7 +252,7 @@ def _build_function_handler(
     """
 
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
-        await asyncio.sleep(0)
+        await anyio.sleep(0)
         return target(*args, **kwargs)
 
     wrapped.__handler_owner__ = target  # type: ignore[attr-defined]
@@ -288,7 +289,7 @@ def _build_class_handler(
                 send: Sender,
                 **kwargs: Any,
             ) -> Any:
-                await asyncio.sleep(0)
+                await anyio.sleep(0)
                 return underlying(env, send, **kwargs)
 
             bound: Callable[..., Awaitable[Any]] = bound_static_sync
@@ -311,7 +312,7 @@ def _build_class_handler(
             send: Sender,
             **kwargs: Any,
         ) -> Any:
-            await asyncio.sleep(0)
+            await anyio.sleep(0)
             return underlying(self, env, send, **kwargs)
 
         bound = bound_inst_sync

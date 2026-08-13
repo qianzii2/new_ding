@@ -38,6 +38,10 @@ htmlcov/
 .vscode/
 *.swp
 
+# Reasonix 工具状态/配置（本地会话产物，不入库）
+.reasonix/
+reasonix.toml
+
 # Corecore (Rust + Python hybrid)
 corecore/target/
 corecore/Cargo.lock

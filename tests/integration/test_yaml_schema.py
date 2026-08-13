@@ -297,7 +297,7 @@ class TestSchemaEdgeCases:
         """测试 serialization.storage_format 的有效值."""
         from app.schemas import RootConfig
 
-        for fmt in ["json", "flatbuffers"]:
+        for fmt in ["json"]:
             config = {
                 "app": {
                     "pillars": {"serialization": {"storage_format": fmt}},
@@ -312,14 +312,17 @@ class TestSchemaEdgeCases:
 
     @staticmethod
     def test_invalid_serialization_format() -> None:
-        """无效的 serialization.storage_format 应该被拒绝."""
+        """无效的 serialization.storage_format 应该被拒绝.
+
+        ``flatbuffers`` 在 FlatBuffers 删除后已不是合法值, 这里顺带锁定该行为.
+        """
         from pydantic import ValidationError
 
         from app.schemas import RootConfig
 
         config = {
             "app": {
-                "pillars": {"serialization": {"storage_format": "invalid_format"}},
+                "pillars": {"serialization": {"storage_format": "flatbuffers"}},
                 "deps": [],
             }
         }

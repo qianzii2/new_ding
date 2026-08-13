@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+import anyio
+
 from app._msgspec_serializer import _dump
 from corepkg.contracts.commands import (
     CommandBus,
@@ -103,13 +105,16 @@ class ResilienceConfig:
 
 @dataclass
 class LoggingConfig:
-    """日志相关配置分组."""
+    """日志采样相关配置分组.
 
-    console_level: str = "INFO"
-    file_level: str = "DEBUG"
+    注: 日志级别 (console/file) 由 ``corepkg.runtime.logging`` 从环境变量
+    ``APP_LOG_CONSOLE_LEVEL`` / ``APP_LOG_FILE_LEVEL`` / ``APP_LOG_LEVEL`` 读取,
+    不在 App 配置里重复维护. 历史字段 ``console_level`` / ``file_level`` /
+    ``use_json_logging`` 从未被消费, 已删除.
+    """
+
     sample_rate: float = 1.0
     always_keep_errors: bool = True
-    use_json_logging: bool = False
 
 
 @dataclass
@@ -143,7 +148,6 @@ class AppConfig:
         config = AppConfig(
             pillars=PillarsConfig(use_otel_trace=True, otlp_endpoint="http://otel:4317"),
             resilience=ResilienceConfig(retry_max_attempts=5),
-            logging=LoggingConfig(console_level="DEBUG"),
             audit=AuditConfig(sink_dir="/var/log/new_ding/audit"),
         )
         app = App.from_config(config)
@@ -157,7 +161,6 @@ class AppConfig:
     health: HealthConfig = field(default_factory=HealthConfig)
     audit: AuditConfig = field(default_factory=AuditConfig)
 
-    use_anyio: bool = False
     hop_limit: int = 5
 
 
@@ -185,7 +188,6 @@ class _App:
         otel_service_name: str = "new_ding",
         otlp_endpoint: str | None = None,
         use_idempotency: bool = True,
-        use_anyio: bool = False,
         use_router_hook: bool = False,  # 默认关闭, 显式开启以启用 LLM 意图分类
         router_threshold: float = 0.7,
         # resilience 配置
@@ -200,37 +202,25 @@ class _App:
         health_peers: list[PeerHealthConfig] | None = None,
         # hop_limit: 控制消息递归深度, 防止循环路由
         hop_limit: int = 5,
-        # 日志配置
-        log_console_level: str = "INFO",
-        log_file_level: str = "DEBUG",
+        # 日志采样配置 (级别控制由 logging 模块从环境变量读取)
         log_sample_rate: float = 1.0,
         log_always_keep_errors: bool = True,
-        use_json_logging: bool = False,
         # 审计配置 (默认开启,JSONL 文件 sink 到 ./logs/audit)
         use_audit_sink: bool = True,
         audit_sink_dir: str = "./logs/audit",
     ) -> None:
-        self.use_anyio = use_anyio
         self.hop_limit = hop_limit
         self.bus = EventBus()
-        # 日志配置
-        self._log_config = {
-            "console_level": log_console_level,
-            "file_level": log_file_level,
-            "sample_rate": log_sample_rate,
-            "always_keep_errors": log_always_keep_errors,
-            "use_json_logging": use_json_logging,
-        }
-        # 采样配置传递给 TraceStore
+        # 采样配置传递给 TraceStore (日志级别由 logging 模块从环境变量读取,
+        # App 不再持有 console/file level 配置 —— 历史 `_log_config` 字典从未被消费)
         self.trace_store = TraceStore(
             sample_rate=log_sample_rate,
             always_keep_errors=log_always_keep_errors,
         )
         # 关键: 把 ``App._emit`` 注入 ``HandlerGroup``, 让 handler 抛错时
         # 发出的 ``HandlerFailed`` 事件**走 App 统一的任务生命周期跟踪**,
-        # 而不是直接 ``bus.dispatch`` (那条路绕过 ``_stopped`` 守卫和
-        # ``_bg_tasks`` 集合, stop 后仍能 ``asyncio.create_task`` 出来
-        # fire-and-forget 事件, 触发 GC 警告 + 审计订阅方丢失告警).
+        # 而不是直接 ``bus.dispatch`` (那条路绕过 ``_stopped`` 守卫,
+        # stop 后仍可能向已关闭的 bus 派发事件, 触发审计订阅方丢失告警).
         self.container = Container(bus=self.bus)
         # post-init: 把 ``App._emit`` 注入 ``HandlerGroup`` 走 :meth:`Container.set_dispatch_evt`
         # 的公开 API, 替代直接戳 ``handlers._dispatch_evt = ...`` 这种破窗写法.
@@ -245,9 +235,8 @@ class _App:
         self.handlers = self.container.handlers
         self.deps = self.container.deps
         self._command_bus: CommandBus | None = None
-        # 后台 fire-and-forget task 集合 (EventBus.dispatch 创建);
-        # App.stop() 时统一 cancel, 避免 task 跨生命周期泄漏.
-        self._bg_tasks: set[asyncio.Task[Any]] = set()
+        # fire-and-forget 事件派发由 EventBus 内部的 anyio task group 承载,
+        # App.start() 时 await bus.start() 开启, App.stop() 时 await bus.stop() 取消并等待.
         # App.stop() 完成后置 True; 之后 _emit 直接丢弃, 防止 task 跨循环生命周期泄漏.
         # App.start() 会重新置回 False, 允许 stop -> start 循环.
         self._stopped: bool = False
@@ -389,14 +378,10 @@ class _App:
             use_audit_sink=audit.enabled,
             audit_sink_dir=audit.sink_dir,
             # Core
-            use_anyio=config.use_anyio,
             hop_limit=config.hop_limit,
             # Logging
-            log_console_level=logging.console_level,
-            log_file_level=logging.file_level,
             log_sample_rate=logging.sample_rate,
             log_always_keep_errors=logging.always_keep_errors,
-            use_json_logging=logging.use_json_logging,
         )
 
     def register_source(self, source: Source) -> None:
@@ -594,6 +579,8 @@ class _App:
         self._stopped = False
         self._lifecycle = AppLifecycle.STARTING
         self.validate_configuration()
+        # 开启 fire-and-forget 事件派发的后台 task group
+        await self.bus.start()
         monitor_started = False
         started_sources: list[Source] = []
         try:
@@ -621,6 +608,12 @@ class _App:
                 except Exception:
                     logger.exception("health monitor rollback failed")
                     failed_rollbacks.append("health_monitor")
+            # 启动失败时也要关停已开启的 bus task group
+            try:
+                await self.bus.stop()
+            except Exception:
+                logger.exception("bus stop rollback failed")
+                failed_rollbacks.append("bus")
             if failed_rollbacks:
                 msg = f"App 启动失败, 回滚过程也失败: {', '.join(failed_rollbacks)}"
                 raise RuntimeError(msg) from None
@@ -658,22 +651,16 @@ class _App:
                     "peer stop error | name=%s",
                     name,
                 )
-        # 等待/取消剩余的 fire-and-forget task (dispatch 过程中产生的事件).
-        # 不强制取消: 让运行中的事件自然结束, 跳过尚未启动的 task.
-        if self._bg_tasks:
-            pending = [t for t in self._bg_tasks if not t.done()]
-            for t in pending:
-                t.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+        # 关闭 fire-and-forget 事件派发的后台 task group (取消并等待未完成任务).
+        await self.bus.stop()
         # 全部清理完成后才标记 STOPPED,此时 /health/ready 仍可响应(事件循环还活着),
         # 但 watchdog 可通过 /health/live 判断进程是否还在.
         self._lifecycle = AppLifecycle.STOPPED
 
     async def run(self) -> None:
-        """阻塞直到收到 SIGINT/SIGTERM.."""
+        """阻塞直到收到 SIGINT/SIGTERM."""
         await self.start()
-        stop_event = asyncio.Event()
+        stop_event = anyio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
@@ -955,7 +942,6 @@ class _App:
             intents,
             peers=self.peers,
             default_targets=(),
-            use_anyio=self.use_anyio,
             circuit_breakers=self._circuit_breakers,
             retry_config=self._retry_config,
             bus=self.bus,
@@ -996,13 +982,13 @@ class _App:
             )
 
     def _emit(self, event: Any) -> None:
-        """包装 bus.dispatch, 收集 background task 供 App.stop () 统一 cancel..
+        """fire-and-forget 派发事件到 EventBus 后台 task group.
 
-        EventBus.dispatch () 返回 create_task; 若不持有, App.stop () 没法等 / cancel,
-        task 会在循环关闭时被丢弃, 造成 event 实际未送达订阅者的 "幽灵丢失".
+        EventBus.dispatch 把任务提交到 bus 内部的 anyio task group,
+        App.stop() 时由 bus.stop() 统一取消并等待, 不会产生跨生命周期游离任务.
 
         App.stop () 完成后 _stopped=True, 后续 _emit 直接丢弃 (防止停机后外部
-        残留回调仍往已关闭总线塞 task, 造成循环关闭期 GC 警告).
+        残留回调仍往已关闭总线塞任务, 造成循环关闭期 GC 警告).
         """
         if self._stopped:
             logger.debug(
@@ -1010,17 +996,7 @@ class _App:
                 getattr(event, "__class__", type(event)).__name__,
             )
             return
-        task = self.bus.dispatch(event)
-        self._bg_tasks.add(task)
-
-        def _safe_discard(t: asyncio.Task[Any]) -> None:
-            """Task 完成后安全移除, 即使 done_callback 本身抛异常也不蔓延."""
-            try:
-                self._bg_tasks.discard(t)
-            except Exception:
-                logger.debug("task cleanup discarded failed", exc_info=True)
-
-        task.add_done_callback(_safe_discard)
+        self.bus.dispatch(event)
 
     @classmethod
     def from_yaml(cls, path: str) -> App:

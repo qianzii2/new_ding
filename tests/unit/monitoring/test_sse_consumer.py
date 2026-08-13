@@ -4,14 +4,14 @@
 覆盖:
 - consume_sse_events 解析 SSE data: 行并过滤 comment 帧
 - _apply_sse_event 正确映射事件类型到 StateManager
-- collect_once 优先 SSE, legacy=True 强制回退日志
+- collect_once 优先 SSE (日志 parse legacy fallback 已删除)
 """
 
 from __future__ import annotations
 
 import asyncio
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -40,13 +40,13 @@ class _TestConsumeSseEvents:
         fake_resp = MagicMock()
         fake_resp.status = 200
         fake_resp.content = fake_stream
-        fake_resp.__aenter__ = MagicMock(return_value=fake_resp)
-        fake_resp.__aexit__ = MagicMock(return_value=None)
+        fake_resp.__aenter__ = AsyncMock(return_value=fake_resp)
+        fake_resp.__aexit__ = AsyncMock(return_value=None)
 
-        async def fake_get(*args: Any, **kwargs: Any) -> Any:
+        def fake_get(*args: Any, **kwargs: Any) -> Any:
             return fake_resp
 
-        col._get_client = MagicMock(return_value=MagicMock(get=MagicMock(side_effect=fake_get)))
+        col._get_client = AsyncMock(return_value=MagicMock(get=MagicMock(side_effect=fake_get)))
 
         events: list[dict[str, Any]] = []
         stop = asyncio.Event()
@@ -80,13 +80,13 @@ class _TestConsumeSseEvents:
         fake_resp = MagicMock()
         fake_resp.status = 200
         fake_resp.content = fake_stream
-        fake_resp.__aenter__ = MagicMock(return_value=fake_resp)
-        fake_resp.__aexit__ = MagicMock(return_value=None)
+        fake_resp.__aenter__ = AsyncMock(return_value=fake_resp)
+        fake_resp.__aexit__ = AsyncMock(return_value=None)
 
-        async def fake_get(*args: Any, **kwargs: Any) -> Any:
+        def fake_get(*args: Any, **kwargs: Any) -> Any:
             return fake_resp
 
-        col._get_client = MagicMock(return_value=MagicMock(get=MagicMock(side_effect=fake_get)))
+        col._get_client = AsyncMock(return_value=MagicMock(get=MagicMock(side_effect=fake_get)))
 
         events: list[dict[str, Any]] = []
         stop = asyncio.Event()
@@ -116,25 +116,28 @@ class _TestConsumeSseEvents:
         fake_resp = MagicMock()
         fake_resp.status = 200
         fake_resp.content = never_end()
-        fake_resp.__aenter__ = MagicMock(return_value=fake_resp)
-        fake_resp.__aexit__ = MagicMock(return_value=None)
+        fake_resp.__aenter__ = AsyncMock(return_value=fake_resp)
+        fake_resp.__aexit__ = AsyncMock(return_value=None)
 
-        async def fake_get(*args: Any, **kwargs: Any) -> Any:
+        def fake_get(*args: Any, **kwargs: Any) -> Any:
             return fake_resp
 
-        col._get_client = MagicMock(return_value=MagicMock(get=MagicMock(side_effect=fake_get)))
+        col._get_client = AsyncMock(return_value=MagicMock(get=MagicMock(side_effect=fake_get)))
 
         events: list[dict[str, Any]] = []
         stop = asyncio.Event()
-        # 不设 stop, 用 asyncio.wait_for 强制超时退出
+        # 不设 stop, 用 asyncio.wait_for 强制超时退出.
+        # 第一个事件在流中立即 yield, 因此会被收集; timeout 在第二次 __anext__ (sleep 10s) 时触发.
 
         with pytest.raises(asyncio.TimeoutError):
             async with asyncio.timeout(0.5):
                 async for ev in col.consume_sse_events(stop):
                     events.append(ev)
 
-        # stop event 未设, 但 timeout 触发. 实际场景中 monitoring 页面会在 stop_event.set() 时退出
-        assert len(events) == 0
+        # 第一个事件在 timeout 前已被 yield, 因此应被收集到.
+        assert len(events) == 1
+        assert events[0]["type"] == "PeerDied"
+        assert events[0]["peer_name"] == "bot3"
 
 
 class _TestApplySseEvent:
@@ -212,7 +215,7 @@ class _TestApplySseEvent:
 
 
 class _TestCollectOnce:
-    """``collect_once``: SSE 为主, legacy=True 强制日志路径."""
+    """``collect_once``: SSE 为主路径."""
 
     @staticmethod
     @pytest.mark.asyncio
@@ -228,7 +231,7 @@ class _TestCollectOnce:
         fake_health.lifecycle = "READY"
         fake_health.peers = {}
         fake_health.success = True
-        col.fetch_health = MagicMock(return_value=asyncio.coroutine(lambda: fake_health)())
+        col.fetch_health = AsyncMock(return_value=fake_health)
         col.update_state_from_health = MagicMock()
 
         # mock SSE 采样返回 1 个事件
@@ -245,24 +248,6 @@ class _TestCollectOnce:
         col.update_state_from_health.assert_called_once()
         # 验证 _apply_sse_event 被调用 (SSE 路径走通)
         assert col._apply_sse_event.call_count == 1
-
-    @staticmethod
-    @pytest.mark.asyncio
-    async def test_collect_once_legacy_skips_sse(tmp_path: Any = None) -> None:
-        from monitoring.data_collector import DataCollector
-        from monitoring.config import MonitorConfig
-
-        cfg = MonitorConfig(sse_endpoint="http://localhost:8080/_monitoring/events", log_file_path=str(tmp_path / "nope.log") if tmp_path else "nope.log")
-        col = DataCollector(cfg)
-
-        fake_health = MagicMock()
-        fake_health.lifecycle = "READY"
-        fake_health.peers = {}
-        fake_health.success = True
-        col.fetch_health = MagicMock(return_value=asyncio.coroutine(lambda: fake_health)())
-        col.update_state_from_health = MagicMock()
-        col.consume_sse_events = MagicMock(side_effect=RuntimeError("SSE should not be called"))
-        col.read_recent_logs = MagicMock(return_value=asyncio.coroutine(lambda: [])())
 
 
 class AsyncIteratorMock:

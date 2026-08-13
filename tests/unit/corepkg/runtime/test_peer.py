@@ -1,60 +1,43 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Peer 和 PeerRegistry 单元测试."""
+"""PeerRegistry 单元测试.
+
+peer 的公共接口由 ``corepkg.runtime.ports.CoreChannel`` Protocol 定义,
+历史上独立的 ``Peer`` ABC 已删除 (与 CoreChannel 完全同构).
+"""
 
 from __future__ import annotations
 
 import pytest
 
-from corepkg.runtime.peer import Peer, PeerRegistry
+from corepkg.runtime.peer import PeerRegistry
+from corepkg.runtime.ports import CoreChannel
 from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_true,
 )
 
-# ---------------------------------------------------------------------------
-# Peer ABC 测试
-# ---------------------------------------------------------------------------
 
+class FakePeer(CoreChannel):
+    """测试用 FakePeer, 满足 CoreChannel Protocol."""
 
-class _TestPeerABC:
-    @staticmethod
-    def test_peer_is_abstract() -> None:
-        """Peer 是抽象基类，不能直接实例化."""
-        with pytest.raises(TypeError):
-            Peer()
+    name: str = ""
 
-    @staticmethod
-    def test_peer_has_name_attribute() -> None:
-        """验证 Peer 有 name 属性."""
-        # name 是一个类属性，默认为空字符串
-        assert hasattr(Peer, "name")
+    def __init__(self, name: str) -> None:
+        self.name = name
 
+    async def send_text(
+        self, content: str, *, at: list[str] | None = None, is_at_all: bool = False, **kw
+    ) -> bool:
+        return True
 
-class _TestFakePeer:
-    """测试用的 FakePeer 实现."""
+    async def send_image(self, path_or_url: str, **kw) -> bool:
+        return True
 
-    @staticmethod
-    def test_fake_peer_basic() -> None:
-        class FakePeer(Peer):
-            def __init__(self, name: str = "test") -> None:
-                self.name = name
+    async def send_file(self, path: str, **kw) -> bool:
+        return True
 
-            async def send_text(
-                self, content: str, *, at: list[str] | None = None, is_at_all: bool = False, **kw
-            ) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
-        peer = FakePeer(name="test_peer")
-        expect_equal(peer.name, "test_peer")
+    async def stop(self) -> None:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -70,22 +53,6 @@ class _TestPeerRegistryBasics:
 
     @staticmethod
     def test_init_with_peers() -> None:
-        class FakePeer(Peer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            async def send_text(self, content: str, **kw) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
         p1 = FakePeer("peer1")
         registry = PeerRegistry({"peer1": p1})
         expect_equal(len(registry.all()), 1)
@@ -94,22 +61,6 @@ class _TestPeerRegistryBasics:
 class _TestPeerRegistryRegister:
     @staticmethod
     def test_register_peer() -> None:
-        class FakePeer(Peer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            async def send_text(self, content: str, **kw) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
         registry = PeerRegistry()
         peer = FakePeer("test_peer")
         registry.register(peer)
@@ -117,22 +68,6 @@ class _TestPeerRegistryRegister:
 
     @staticmethod
     def test_register_duplicate_raises() -> None:
-        class FakePeer(Peer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            async def send_text(self, content: str, **kw) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
         registry = PeerRegistry()
         peer = FakePeer("test_peer")
         registry.register(peer)
@@ -142,22 +77,6 @@ class _TestPeerRegistryRegister:
 
     @staticmethod
     def test_register_different_peers_same_name_raises() -> None:
-        class FakePeer(Peer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            async def send_text(self, content: str, **kw) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
         registry = PeerRegistry()
         registry.register(FakePeer("peer1"))
         with pytest.raises(ValueError, match="已注册"):
@@ -167,22 +86,6 @@ class _TestPeerRegistryRegister:
 class _TestPeerRegistryGet:
     @staticmethod
     def test_get_existing_peer() -> None:
-        class FakePeer(Peer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            async def send_text(self, content: str, **kw) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
         registry = PeerRegistry()
         peer = FakePeer("test_peer")
         registry.register(peer)
@@ -200,22 +103,6 @@ class _TestPeerRegistryGet:
 class _TestPeerRegistryAll:
     @staticmethod
     def test_all_returns_copy() -> None:
-        class FakePeer(Peer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            async def send_text(self, content: str, **kw) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
         registry = PeerRegistry()
         registry.register(FakePeer("peer1"))
         registry.register(FakePeer("peer2"))
@@ -227,23 +114,6 @@ class _TestPeerRegistryAll:
     @staticmethod
     def test_all_returns_shallow_copy() -> None:
         """验证 all() 返回的是浅拷贝，修改不会影响原始注册表."""
-
-        class FakePeer(Peer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            async def send_text(self, content: str, **kw) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
         registry = PeerRegistry()
         registry.register(FakePeer("peer1"))
 
@@ -263,24 +133,6 @@ class _TestPeerRegistryIntegration:
     @staticmethod
     def test_full_lifecycle() -> None:
         """测试完整生命周期：注册、获取、列出."""
-
-        class FakePeer(Peer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            async def send_text(self, content: str, **kw) -> bool:
-                return True
-
-            async def send_image(self, path_or_url: str, **kw) -> bool:
-                return True
-
-            async def send_file(self, path: str, **kw) -> bool:
-                return True
-
-            async def stop(self) -> None:
-                pass
-
-        # 创建并填充注册表
         registry = PeerRegistry()
         p1 = FakePeer("bot1")
         p2 = FakePeer("erp1")
@@ -288,11 +140,9 @@ class _TestPeerRegistryIntegration:
         registry.register(p1)
         registry.register(p2)
 
-        # 验证获取
         expect_equal(registry.get("bot1").name, "bot1")
         expect_equal(registry.get("erp1").name, "erp1")
 
-        # 验证全部
         all_peers = registry.all()
         expect_equal(len(all_peers), 2)
         expect_true("bot1" in all_peers, "bot1 应该在 all_peers 中")
@@ -329,8 +179,6 @@ class _TestMissingSDK:
 
 
 # pytest.ini python_classes = Test* 要求顶层 Test 前缀
-TestPeerABC = _TestPeerABC
-TestFakePeer = _TestFakePeer
 TestPeerRegistryBasics = _TestPeerRegistryBasics
 TestPeerRegistryRegister = _TestPeerRegistryRegister
 TestPeerRegistryGet = _TestPeerRegistryGet

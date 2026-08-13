@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Sender 端到端测试: 验证新 Intent 通过 _dispatch_intent 正确分派到 Peer."""
+"""Sender 端到端测试: 验证新 Intent 通过 dispatch_intent 正确分派到 Peer."""
 
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ from corepkg.contracts.intent import (
     close_card,
     download_file,
 )
-from corepkg.runtime.sender import _dispatch_intent
 
 # _do_xxx 实装在 _intent_handlers, 测试直接从此导入
 from corepkg.runtime import _intent_handlers as _handlers

@@ -23,6 +23,7 @@ class _TestApplyIntentsAuditDispatch:
     @staticmethod
     async def test_audit_log_emits_event() -> None:
         bus = EventBus()
+        await bus.start()
         received: list[AuditLogRaised] = []
 
         async def collect(event: AuditLogRaised) -> None:
@@ -48,14 +49,17 @@ class _TestApplyIntentsAuditDispatch:
         # 等待 fire-and-forget task 完成
         await asyncio.sleep(0.05)
 
-        assert result.succeeded == 1
-        assert len(received) == 1
-        evt = received[0]
-        assert evt.action == "order.queried"
-        assert evt.payload["order_id"] == "123"
-        assert evt.env_id == "env_1"
-        assert evt.trace_id == "trace_1"
-        assert evt.timestamp > 0
+        try:
+            assert result.succeeded == 1
+            assert len(received) == 1
+            evt = received[0]
+            assert evt.action == "order.queried"
+            assert evt.payload["order_id"] == "123"
+            assert evt.env_id == "env_1"
+            assert evt.trace_id == "trace_1"
+            assert evt.timestamp > 0
+        finally:
+            await bus.stop()
 
     @staticmethod
     async def test_audit_log_no_bus_logs_warning(caplog) -> None:
@@ -83,6 +87,7 @@ class _TestApplyIntentsAuditDispatch:
     async def test_audit_log_no_subscriber_logs_warning(caplog) -> None:
         # 传 bus 但无订阅者: sender 应打 "审计可观测性失效" 警告
         bus = EventBus()
+        await bus.start()
         intents = [
             AuditLogIntent(
                 payload={"action": "x"},
@@ -98,6 +103,7 @@ class _TestApplyIntentsAuditDispatch:
                 bus=bus,
             )
             await asyncio.sleep(0.05)  # wait dispatch
+        await bus.stop()
 
         assert result.succeeded == 1
         assert any("无任何订阅方" in r.message or "可观测性" in r.message for r in caplog.records)
@@ -108,6 +114,7 @@ class _TestApplyIntentsAuditDispatch:
         from corepkg.contracts.intent import RememberIntent
 
         bus = EventBus()
+        await bus.start()
         received: list[AuditLogRaised] = []
 
         async def collect(event: AuditLogRaised) -> None:
@@ -129,6 +136,7 @@ class _TestApplyIntentsAuditDispatch:
             bus=bus,
         )
         await asyncio.sleep(0.05)
+        await bus.stop()
 
         assert result.succeeded == 1
         assert received == []
@@ -139,6 +147,7 @@ class _TestAuditLogFactoryEmits:
     async def test_audit_log_factory_function() -> None:
         """audit_log(action, **fields) 工厂生成的 Intent 也能走通."""
         bus = EventBus()
+        await bus.start()
         received: list[AuditLogRaised] = []
 
         async def collect(event: AuditLogRaised) -> None:
@@ -156,6 +165,7 @@ class _TestAuditLogFactoryEmits:
             bus=bus,
         )
         await asyncio.sleep(0.05)
+        await bus.stop()
 
         assert len(received) == 1
         assert received[0].payload["order_id"] == "12345"

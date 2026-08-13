@@ -40,9 +40,9 @@ sender.py               Sender + apply_intents() + CircuitBreaker / CircuitBreak
 event.py                EventBus — subscribe / publish / dispatch
 events.py               事件: HandlerFailed / IntentRaised / MessageDelivered / PeerDied /
                         PeerHealthChanged / PeerRestarted / AuditLogRaised
-peer.py                 Peer (ABC) + PeerRegistry; BotInstance/ErpInstance/DingtalkToken 懒加载
+peer.py                 PeerRegistry; BotInstance/ErpInstance/DingtalkToken 懒加载
 source.py               Source (ABC) + StubSource / StubSink
-ports.py                MessageChannel / EventStream / Storage / Cache / CrawlerClient (Protocol)
+ports.py                CoreChannel + 10 个 Capability / EventStream / Storage / Cache / CrawlerClient (Protocol)
 resilience.py           CircuitBreaker（基于 corecore）+ with_retry
 idempotency.py          IdempotencyStore（基于 corecore）
 reconnect.py            ReconnectFSM — WebSocket 重连状态机
@@ -63,7 +63,6 @@ pillars/
   rate_limit.py         SlidingWindowRateLimiter（基于 corecore）
   token_bucket.py       TokenBucketRateLimiter（基于 corecore）
   otel_trace.py         OTelTracePillar — OpenTelemetry span
-  json_trace.py         JSONL 格式日志处理器（结构化日志）
   topic_router.py       TopicRouterPillar — topic 预筛
 ```
 
@@ -88,7 +87,7 @@ __init__.py             Storage 协议导出
 ```python
 from corepkg import (
     Envelope, Intent, SemanticTopic, Target, TopicRegistry,
-    HandlerGroup, EventBus, Peer, PeerRegistry,
+    HandlerGroup, EventBus, PeerRegistry,
     HandlerSpec, Sender, SendResult,
     CircuitBreaker, CircuitBreakerConfig, CircuitBreakerRegistry, CircuitOpenError,
     RetryConfig, apply_intents, handler,

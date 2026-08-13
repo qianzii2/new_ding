@@ -140,7 +140,9 @@ class _TestAppIntegration:
         app = App(use_router_hook=True)
         app.register_handler(h)
         env = Envelope(text="订单状态查询")  # 无显式 topic,classifier 应补
+        await app.start()
         await app.dispatch(env)
+        await app.stop()
         expect_not_none(captured["topic"], "分类器钩子应补充语义主题")
         expect_equal(
             captured["topic"].action,
@@ -164,7 +166,9 @@ class _TestAppIntegration:
         app.register_handler(h)
         existing = topic_from_type("swap")
         env = Envelope(text="订单查询", meta=SemanticMeta(topic=existing))
+        await app.start()
         await app.dispatch(env)
+        await app.stop()
         expect_is(captured["topic"], existing, "显式语义主题不应被分类器覆盖")
 
     @pytest.mark.asyncio
@@ -192,7 +196,9 @@ class _TestAppIntegration:
         app.container.classifier = StrictClassifier()
         app.register_handler(h)
         env = Envelope(text="订单查询")  # env.topic 为 None
+        await app.start()
         await app.dispatch(env)
+        await app.stop()
         # conf=0.5 < threshold=0.95,不应注入 topic
         expect_none(captured["topic"], 'captured["topic"] is None')
 

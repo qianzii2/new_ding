@@ -156,19 +156,18 @@ class _TestReExports:
 
 
 # ---------------------------------------------------------------------------
-# Protocol 满足:BotInstance / ErpInstance 是 MessageChannel
+# Protocol 满足:BotInstance / ErpInstance 满足 CoreChannel
 # ---------------------------------------------------------------------------
 
 
-class _TestMessageChannelProtocol:
-    """MessageChannel Protocol 测试。."""
+class _TestCoreChannelProtocol:
+    """CoreChannel Protocol 测试。."""
 
     @staticmethod
-    def test_botinstance_satisfies_message_channel() -> None:
-        """验证 BotInstance 满足 MessageChannel."""
+    def test_botinstance_satisfies_core_channel() -> None:
+        """验证 BotInstance 满足 CoreChannel."""
         bot = _make_bot()
         # Protocol 不要求 isinstance,但要求结构上有 name + async send_*/stop
-        # 用 runtime_checkable 不行(本 Protocol 未装饰),所以手工检查
         expect_true(hasattr(bot, "name"), 'hasattr(bot, "name")')
         expect_true(
             callable(getattr(bot, "send_text", None)), 'callable(getattr(bot, "send_text", None))'
@@ -186,8 +185,8 @@ class _TestMessageChannelProtocol:
         expect_true(asyncio.iscoroutinefunction(bot.stop), "asyncio.iscoroutinefunction(bot.stop)")
 
     @staticmethod
-    def test_erpinstance_satisfies_message_channel() -> None:
-        """验证 ErpInstance 满足 MessageChannel."""
+    def test_erpinstance_satisfies_core_channel() -> None:
+        """验证 ErpInstance 满足 CoreChannel."""
         peer = ErpInstance(name="erp1", ws_url="ws://localhost:1")
         expect_true(hasattr(peer, "name"), 'hasattr(peer, "name")')
         expect_true(
@@ -469,7 +468,7 @@ TestBotWebhook = _TestBotWebhook
 TestCorepkgNoSdkImports = _TestCorepkgNoSdkImports
 TestDingtalkTokenRefresh = _TestDingtalkTokenRefresh
 TestErpInstance = _TestErpInstance
-TestMessageChannelProtocol = _TestMessageChannelProtocol
+TestCoreChannelProtocol = _TestCoreChannelProtocol
 TestReExports = _TestReExports
 
 __all__ = [
@@ -477,6 +476,6 @@ __all__ = [
     "TestCorepkgNoSdkImports",
     "TestDingtalkTokenRefresh",
     "TestErpInstance",
-    "TestMessageChannelProtocol",
+    "TestCoreChannelProtocol",
     "TestReExports",
 ]

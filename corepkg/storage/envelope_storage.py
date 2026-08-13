@@ -25,7 +25,6 @@ class EnvelopeStorageAdapter:
 
     支持配置序列化格式:
     - "json": msgspec JSON(默认)
-    - "flatbuffers": FlatBuffers 二进制(需要 corecore 启用 flatbuffers feature)
 
     Attributes:
         _storage: 底层存储.
@@ -37,7 +36,7 @@ class EnvelopeStorageAdapter:
         from corepkg.storage.envelope_storage import EnvelopeStorageAdapter
 
         # 创建适配器
-        adapter = EnvelopeStorageAdapter(storage=my_storage, format="flatbuffers")
+        adapter = EnvelopeStorageAdapter(storage=my_storage, format="json")
 
         # 存储 Envelope
         await adapter.put("key", envelope)

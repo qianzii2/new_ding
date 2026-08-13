@@ -3,10 +3,8 @@
 
 PR #2 monitoring SSE 迁移:
 - ``consume_sse_events`` 是主路径 (从 ``app.event_stream_url`` 长连接读取事件)
-
-
-- ``parse_events_from_logs`` 保留为 ``legacy=True`` fallback (下个 release 删除)
-- ``collect_once`` 默认尝试 SSE, 失败回退到日志 parse
+- ``collect_once`` 使用 SSE 采样; 历史 ``parse_events_from_logs`` 日志 parse
+  fallback 已删除 (原计划下个 release 删除, SSE 已成为唯一主路径).
 """
 
 import asyncio
@@ -290,74 +288,6 @@ class DataCollector:
             "message": line.strip(),
         }
 
-    def parse_events_from_logs(self, logs: list[dict[str, Any]]) -> None:
-        """从日志中解析事件并更新状态 (legacy 路径).
-
-        .. deprecated::
-            PR #2 后 ``collect_once`` 默认使用 SSE, 此方法仅在 SSE 连接失败时
-            作为 fallback 使用. 预计下个 release (v2.x) 删除.
-
-        Args:
-            logs: 解析后的日志条目列表.
-        """
-        import warnings
-
-        warnings.warn(
-            "parse_events_from_logs 是 legacy fallback, 下个 release 删除. "
-            "请确保 SSE 连接正常 (app.event_stream_url).",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-        for log in logs:
-            message = log.get("message", "")
-
-            if log.get("level") == "ERROR" and (
-                "handler" in message.lower() or "exception" in message.lower()
-            ):
-                StateManager.add_event(
-                    "HandlerFailed",
-                    {
-                        "message": message,
-                        "trace_id": log.get("trace_id", ""),
-                        "logger": log.get("logger", ""),
-                    },
-                    level="error",
-                )
-
-            if "健康监控" in message or "peer" in message.lower():
-                if "已死亡" in message or "dead" in message.lower():
-                    StateManager.add_event(
-                        "PeerDied",
-                        {
-                            "message": message,
-                            "peer": self._extract_peer_name(message),
-                        },
-                        level="error",
-                    )
-                elif "变更" in message or "changed" in message.lower():
-                    StateManager.add_event(
-                        "PeerHealthChanged",
-                        {
-                            "message": message,
-                            "peer": self._extract_peer_name(message),
-                        },
-                        level="warning",
-                    )
-
-    def _extract_peer_name(self, message: str) -> str:
-        """从消息中提取 peer 名称."""
-        patterns = [
-            r"peer[=:\s]+(\S+)",
-            r"name[=:\s]+(\S+)",
-            r"对端[=:\s]+(\S+)",
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, message, re.IGNORECASE)
-            if match:
-                return match.group(1)
-        return "unknown"
-
     async def consume_sse_events(
         self,
         stop_event: asyncio.Event,
@@ -392,8 +322,6 @@ class DataCollector:
             if resp.status != 200:
                 raise aiohttp.ClientError(f"SSE 连接失败 HTTP {resp.status}")
             async for line in resp.content:
-                if stop_event.is_set():
-                    break
                 decoded = line.decode("utf-8", errors="replace")
                 if decoded.startswith(": "):
                     # SSE comment 帧 (如 ": connected" 或 ": ping"): 忽略
@@ -409,23 +337,14 @@ class DataCollector:
                         continue
                     yield event_dict
 
-    async def collect_once(self, legacy: bool = False) -> HealthResponse:
+    async def collect_once(self) -> HealthResponse:
         """执行一次完整的数据采集.
-
-        Args:
-            legacy: True 时跳过 SSE 尝试, 直接走日志 parse (保留用于测试和回退).
 
         Returns:
             HealthResponse: 健康端点响应.
         """
         health = await self.fetch_health()
         self.update_state_from_health(health)
-
-        if legacy:
-            # 强制走日志路径 (测试 / fallback)
-            logs = await self.read_recent_logs(100)
-            self.parse_events_from_logs(logs)
-            return health
 
         # PR #2: 主路径 = 尝试 SSE 消费一次事件 (短连接: 拉取 N 条后返回)
         # 真实 monitoring 页面使用 asyncio.create_task 维持长连接 (见 main.py).
@@ -447,13 +366,14 @@ class DataCollector:
         except asyncio.TimeoutError:
             logger.debug("SSE 采样超时 (正常行为: 期间无新事件) | timeout=%.1fs", timeout_s)
         except (aiohttp.ClientError, OSError) as exc:
+            # 历史 legacy 日志 parse fallback 已删除; SSE 连接失败时仅记录告警,
+            # 不再回退到日志 parse (该路径已废弃). 监控页面可据此提示用户检查
+            # app.event_stream_url / SSE 连接.
             logger.warning(
-                "SSE 连接失败, 退化为日志 parse | %s: %s",
+                "SSE 连接失败 (无日志 parse 回退) | %s: %s",
                 type(exc).__name__,
                 exc,
             )
-            logs = await self.read_recent_logs(100)
-            self.parse_events_from_logs(logs)
 
         return health
 

@@ -256,12 +256,14 @@ class _TestDispatchIdempotency:
         )
 
         # 第 1 次
+        await app.start()
         await app.dispatch(env)
         expect_equal(call_count[0], 1, "call_count[0] == 1")
 
         # 第 2 次同 id → 应该跳过
         await app.dispatch(env)
         expect_equal(call_count[0], 1, "handler 没有重入")
+        await app.stop()
 
     @staticmethod
     async def test_dispatch_does_not_dedupe_when_flag_false() -> None:
@@ -291,10 +293,12 @@ class _TestDispatchIdempotency:
             sender_name="alice",
         )
 
+        await app.start()
         await app.dispatch(env)
         await app.dispatch(env)
         # use_idempotency=False 时 handler 两次都跑
         expect_equal(call_count[0], 2, "call_count[0] == 2")
+        await app.stop()
 
 
 TestAppIdempotencyFlag = _TestAppIdempotencyFlag

@@ -1,7 +1,7 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Adapter Protocol 集成测试.
 
-覆盖: SagaStore / Storage / Cache / MessageChannel 与真实实现的协议一致性。
+覆盖: SagaStore / Storage / Cache 与真实实现的协议一致性。
 """
 
 from __future__ import annotations
@@ -66,23 +66,8 @@ class TestCacheProtocol:
             pytest.skip("cache adapter 未安装")
 
 
-class TestMessageChannelProtocol:
-    """MessageChannel Adapter 集成契约."""
-
-    @staticmethod
-    def test_message_channel_module_importable() -> None:
-        """MessageChannel module 应可导入."""
-        try:
-            from adapters.messaging import MessageChannel
-
-            assert MessageChannel is not None, "MessageChannel 不应为 None"
-        except ImportError:
-            pytest.skip("messaging adapter 未安装")
-
-
 __all__ = [
     "TestCacheProtocol",
-    "TestMessageChannelProtocol",
     "TestSagaStoreProtocol",
     "TestStorageProtocol",
 ]

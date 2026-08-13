@@ -5,7 +5,7 @@
 
 覆盖对象:
 - Envelope / Intent / SemanticTopic 的 msgspec encode + decode
-- apply_intents 在 default / use_anyio 两条路径的开销
+- apply_intents 的并发 fan-out 开销 (统一 anyio task group)
 - HandlerGroup.collect_intents 的 dispatch 延迟
 - App.dispatch 端到端(可选)
 

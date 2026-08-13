@@ -12,13 +12,14 @@ from typing import Any
 
 import pytest
 
-from corepkg.runtime.peer import Peer, PeerRegistry
+from corepkg.runtime.peer import PeerRegistry
+from corepkg.runtime.ports import CoreChannel
 from tests.unit.corepkg.asserts import expect_equal, expect_true
 
 pytestmark = pytest.mark.concurrency
 
 
-class _FakePeer(Peer):
+class _FakePeer(CoreChannel):
     def __init__(self, name: str = "test") -> None:
         self.name = name
 

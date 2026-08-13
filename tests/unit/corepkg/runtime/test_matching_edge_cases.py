@@ -249,12 +249,14 @@ class _TestHandlerExceptionIsolated:
         group.add(a)
         group.add(b)
         bus = EventBus()
+        await bus.start()
         group._bus = bus  # type: ignore[attr-defined]
         intents = await group.collect_intents(
             _env(text="hi"),
             peers=PeerRegistry(),
             deps={},
         )
+        await bus.stop()
         expect_equal(errors, ["ok"], "a 抛异常后 b 应仍执行")
         expect_equal(len(intents), 1, "应收集到 b 的 Intent")
         expect_equal(intents[0].text, "from-b", "intent 应来自 b")
@@ -269,6 +271,7 @@ class _TestHandlerExceptionIsolated:
             received.append(event)
 
         bus = EventBus()
+        await bus.start()
         bus.subscribe(
             __import__("corepkg.runtime.events", fromlist=["HandlerFailed"]).HandlerFailed, _sink
         )
@@ -290,6 +293,7 @@ class _TestHandlerExceptionIsolated:
             if received:
                 break
             await asyncio.sleep(0.01)
+        await bus.stop()
         expect_true(len(received) >= 1, "HandlerFailed 事件应被发布")
         expect_equal(received[0].handler_name, "boom", "事件应指明失败 handler 名称")
 
@@ -312,13 +316,13 @@ class _TestHandlerExceptionIsolated:
         # 通过 monkey-patch Sender.__init__ 让其返回 _ExplodingSender
         import corepkg.runtime.sender as sender_module
 
-        original_init = sender_module._Sender.__init__
+        original_init = sender_module.Sender.__init__
 
         def patched_init(self: Any, **kw: Any) -> None:
             original_init(self, **kw)
             self.__class__ = _ExplodingSender  # type: ignore[assignment]
 
-        sender_module._Sender.__init__ = patched_init  # type: ignore[assignment]
+        sender_module.Sender.__init__ = patched_init  # type: ignore[assignment]
 
         @handler(rules=[KeywordRule("hi")], block=False)
         def fine(_env: Envelope, _send: Any) -> list[Intent]:
@@ -334,7 +338,7 @@ class _TestHandlerExceptionIsolated:
                     deps={},
                 )
         finally:
-            sender_module._Sender.__init__ = original_init  # type: ignore[assignment]
+            sender_module.Sender.__init__ = original_init  # type: ignore[assignment]
 
 
 class _TestHopLimitOverride:

@@ -279,8 +279,10 @@ class _TestDispatchRateLimit:
         bot = _bot()
         app.peers.register(bot)
 
+        await app.start()
         await app.dispatch(_env(sender="x"))  # ok
         await app.dispatch(_env(sender="x"))  # reject
+        await app.stop()
 
         # handler 只被调用 1 次
         expect_equal(call_count[0], 1, "call_count[0] == 1")
@@ -312,12 +314,14 @@ class _TestDispatchRateLimit:
             send_calls[0] += 1
             return True
 
+        await app.start()
         with patch.object(type(outbound), "send_text", fake_send_text):
             await app.dispatch(_env(sender="x"))
             await app.dispatch(_env(sender="x"))
 
             # peer.send_text 只被调用 1 次(第 2 次被 guard 拒)
             expect_equal(send_calls[0], 1, "send_calls[0] == 1")
+        await app.stop()
 
     @staticmethod
     async def test_rejected_records_trace() -> None:

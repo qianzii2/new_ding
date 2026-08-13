@@ -9,7 +9,7 @@ from __future__ import annotations
 import msgspec
 import pytest
 
-from corepkg.contracts.envelope import Envelope, SourceRef, Target
+from corepkg.contracts.envelope import Envelope, SemanticMeta, SourceRef, Target
 from corepkg.contracts.intent import send_text
 from corepkg.contracts.semantic import topic_from_type
 
@@ -23,7 +23,7 @@ def env_sample() -> Envelope:
         type="order.query",
         text="查一下订单 12345",
         source=SourceRef(kind="dingtalk", name="order_bot"),
-        topic=topic_from_type("order.query"),
+        meta=SemanticMeta(topic=topic_from_type("order.query")),
     )
 
 

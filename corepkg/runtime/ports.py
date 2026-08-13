@@ -3,7 +3,13 @@
 
 注意: Pillar Protocol 定义在 corepkg.crosscutting.pillar, 这里是真正的端口抽象.
 
-B.1 重构: MessageChannel 拆为 CoreChannel + 10 个 Capability Protocol
+设计: peer 的公共接口是 ``CoreChannel`` (所有 peer 必须实现), 其余能力拆成
+10 个可选 Capability Protocol, 由 ``has_capability()`` duck-typed 检查.
+历史上曾有一个 ``MessageChannel`` 超集 Protocol (CoreChannel + 10 个能力)
+用于兼容旧 isinstance 检查, 因生产代码已全面改用 has_capability 而删除 --
+超集 Protocol 会让 isinstance(peer, MessageChannel) 对"只实现 CoreChannel
+的 peer"(如 ErpInstance) 误判, 且能力清单在 Protocol 与 capabilities 模块
+重复维护.
 """
 
 from __future__ import annotations
@@ -317,28 +323,8 @@ class EmotionCapability(Protocol):
 
 
 # ============================================================
-# MessageChannel (保留兼容)
+# EventStream
 # ============================================================
-
-
-class MessageChannel(
-    CoreChannel,
-    DingCapability,
-    QueryCapability,
-    RecallCapability,
-    BatchCapability,
-    CardCapability,
-    DownloadCapability,
-    AICapability,
-    PluginCapability,
-    GroupCapability,
-    EmotionCapability,
-    Protocol,
-):
-    """所有 Peer 的公共超集 Protocol. 保留以兼容旧 isinstance 检查.
-
-    实际生产代码应针对具体 Capability 做 has_capability() 判断.
-    """
 
 
 class EventStream(Protocol):
@@ -452,7 +438,6 @@ __all__ = [
     "EmotionCapability",
     "EventStream",
     "GroupCapability",
-    "MessageChannel",
     "PluginCapability",
     "QueryCapability",
     "RecallCapability",

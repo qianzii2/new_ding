@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""P0-B 性能基准测试: Rust IntentOrchestrator vs Python _group_intents 编排性能.
+"""P0-B 性能基准测试: Rust IntentOrchestrator vs 内联 Python grouping 编排性能.
 
 目标: Rust orchestrator 在高 Intent 数场景 (10+ intent/msg) 提速 ≥ 30%.
 """

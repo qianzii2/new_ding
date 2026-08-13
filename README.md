@@ -75,7 +75,7 @@ new_ding/
 │   ├── contracts/        #   Envelope / Rule / Intent / SemanticTopic / Command
 │   ├── runtime/         #   EventBus / Handler / Matching / Sender / Source / Peer
 │   ├── crosscutting/    #   Container + Pillar Protocol + Plugin
-│   │   └── pillars/     #   rate_limit / token_bucket / otel_trace / json_trace / topic_router
+│   │   └── pillars/     #   rate_limit / token_bucket / otel_trace / topic_router
 │   ├── orchestration/   #   Workflow + Saga + Step
 │   ├── storage/         #   EnvelopeStorageAdapter
 │   ├── serialization.py #   msgspec 序列化抽象
@@ -91,7 +91,6 @@ new_ding/
 │       ├── circuit_breaker.rs   # tokio 异步状态机
 │       ├── envelope.rs          # serde_json 序列化
 │       ├── envelope_builder.rs  # Envelope 构建器
-│       ├── flatbuffers_serde.rs # FlatBuffers（可选）
 │       ├── intent_orchestrator.rs # Intent 编排
 │       ├── trace_serde.rs       # Trace 序列化
 │       ├── ttl_cache.rs         # LRU + TTL

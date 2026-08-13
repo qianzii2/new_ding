@@ -3,7 +3,6 @@
 pub mod circuit_breaker;
 pub mod envelope;
 pub mod envelope_builder;
-pub mod flatbuffers_serde;
 pub mod handler_matcher;
 pub mod idempotency;
 pub mod intent_orchestrator;
@@ -49,12 +48,6 @@ fn corecore(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
 
     m.add_class::<envelope::PyEnvelope>()?;
-
-    // FlatBuffers 序列化
-    m.add_function(wrap_pyfunction!(flatbuffers_serde::envelope_to_bytes, m)?)?;
-    m.add_function(wrap_pyfunction!(flatbuffers_serde::bytes_to_envelope, m)?)?;
-    m.add_function(wrap_pyfunction!(flatbuffers_serde::envelopes_to_bytes, m)?)?;
-    m.add_function(wrap_pyfunction!(flatbuffers_serde::bytes_to_envelopes, m)?)?;
 
     // ttl_cache
     m.add_class::<ttl_cache::PyTtlCache>()?;

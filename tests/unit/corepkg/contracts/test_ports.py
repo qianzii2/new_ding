@@ -7,16 +7,16 @@ from typing import Any
 
 from corepkg.runtime.ports import (
     Cache,
+    CoreChannel,
     CrawlerClient,
     EventStream,
-    MessageChannel,
     Storage,
 )
 from tests.unit.corepkg.asserts import expect_true
 
 
-class _FakeMessageChannel(MessageChannel):
-    """满足 MessageChannel Protocol 的最小实现."""
+class _FakeCoreChannel(CoreChannel):
+    """满足 CoreChannel Protocol 的最小实现."""
 
     name: str = "fake"
 
@@ -100,11 +100,11 @@ class _FakeCache(Cache):
         pass
 
 
-class _TestMessageChannelProtocol:
+class _TestCoreChannelProtocol:
     @staticmethod
-    def test_fake_implements_message_channel() -> None:
-        """_FakeMessageChannel 应该满足 MessageChannel Protocol."""
-        ch: MessageChannel = _FakeMessageChannel()
+    def test_fake_implements_core_channel() -> None:
+        """_FakeCoreChannel 应该满足 CoreChannel Protocol."""
+        ch: CoreChannel = _FakeCoreChannel()
         expect_true(callable(ch.send_text), "has send_text")
         expect_true(callable(ch.send_image), "has send_image")
         expect_true(callable(ch.send_file), "has send_file")
@@ -155,7 +155,7 @@ class _TestCacheProtocol:
 
 
 # pytest.ini python_classes = Test* 要求顶层 Test 前缀
-TestMessageChannelProtocol = _TestMessageChannelProtocol
+TestCoreChannelProtocol = _TestCoreChannelProtocol
 TestEventStreamProtocol = _TestEventStreamProtocol
 TestCrawlerClientProtocol = _TestCrawlerClientProtocol
 TestStorageProtocol = _TestStorageProtocol

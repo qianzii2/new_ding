@@ -115,12 +115,13 @@ class _DuckDbSagaStore:
 
         Each call creates a fresh cursor bound to the shared connection,
         ensuring thread safety per DuckDB's threading model.
+
+        Note: cursor is intentionally not closed here — DuckDBPyRelation
+        (the return value) requires the cursor to remain open for fetchall()/
+        fetchone() to work. The cursor will be garbage collected when the
+        relation goes out of scope.
         """
-        cursor = self._con.cursor()
-        try:
-            return cursor.execute(query, params)
-        finally:
-            cursor.close()
+        return self._con.cursor().execute(query, params)
 
     def close(self) -> None:
         """关闭连接(仅引用计数归零时才真正关闭,线程安全)."""

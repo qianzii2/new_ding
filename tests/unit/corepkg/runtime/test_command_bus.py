@@ -135,7 +135,9 @@ class _TestAppIntegration:
         app.register_handler(h)
 
         env = Envelope(type="x", text="hi")
+        await app.start()
         await app.dispatch(env)
+        await app.stop()
         expect_equal(len(results), 1, "len(results) == 1")
         expect_equal(results[0].order_id, "O99", 'results[0].order_id == "O99"')
 
@@ -165,9 +167,11 @@ class _TestCommandRaisedEvent:
             return [raise_command(CancelOrder(order_id="O1"))]
 
         app.register_handler(h)
+        await app.start()
         await app.dispatch(Envelope(type="x", text="hi"))
         # 给订阅者一点事件循环时间
         await asyncio.sleep(0.05)
+        await app.stop()
         expect_true(len(seen) >= 1, "len(seen) >= 1")
         expect_equal(seen[0].command_kind, "cancel_order", 'seen[0].command_kind == "cancel_order"')
 

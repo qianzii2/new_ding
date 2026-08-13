@@ -82,7 +82,7 @@ class TestYamlLoad:
         app = App.from_yaml(str(minimal_yaml))
         expect_in("default", app.peers.all(), '"default" in app.peers.all()')
         expect_equal(len(app.sources), 1, "len(app.sources) == 1")
-        expect_equal(len(app.deps), 2, "len(app.deps) == 2")
+        expect_equal(len(app.deps), 3, "len(app.deps) == 3 (2 YAML deps + 1 auto bot)")
 
     @staticmethod
     def test_missing_yaml_raises(tmp_path: Path) -> None:

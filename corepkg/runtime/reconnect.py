@@ -4,12 +4,11 @@
 - 4 个状态: CONNECTING -> CONNECTED -> BACKOFF -> CONNECTING | STOPPED
 - 指数退避 + jitter, 默认 base=3s, max=60s, jitter=30%
 - run(connect_fn, on_connected) 自动循环, 直到 stop()
-- set_anyio(True) 后 sleep 用 anyio.sleep (在 taskgroup 内可被 cancel)
+- sleep 统一走 anyio.sleep (asyncio 后端下等价 asyncio.sleep, 且可被取消)
 """
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from secrets import SystemRandom
 from typing import Any
@@ -55,16 +54,7 @@ class _ReconnectFSM:
         self.jitter = jitter
         self.state = self.STATE_CONNECTING
         self._stopped = False
-        self._use_anyio = False
         self._current_delay = base_delay
-
-    def set_anyio(self, *, flag: bool) -> None:
-        """切换 sleep 后端为 anyio (用于 taskgroup 内的可取消 sleep).
-
-        Args:
-            flag: True 使用 anyio.sleep, False 使用 asyncio.sleep.
-        """
-        self._use_anyio = flag
 
     def stop(self) -> None:
         """请求停止 FSM; run 循环将在下个边界退出."""
@@ -115,7 +105,7 @@ class _ReconnectFSM:
         self.state = self.STATE_STOPPED
 
     async def _sleep_backoff(self, base: float) -> None:
-        """根据 _use_anyio 切换 sleep 后端, 带 jitter.
+        """带 jitter 的退避 sleep, 统一走 anyio.sleep.
 
         P0-8 fix: 历史实现 ``sleep_for = base + uniform(-jitter, +jitter)``
         不 clamp 到 ``max_delay``, 当 base 接近 max_delay 时, jitter 可能
@@ -136,10 +126,7 @@ class _ReconnectFSM:
         sleep_for = safe_base + _JITTER_RNG.uniform(-jitter, jitter)
         # 再 clamp 一次, 防止 jitter 后超界
         sleep_for = max(0.0, min(sleep_for, self.max_delay))
-        if self._use_anyio:
-            await anyio.sleep(sleep_for)
-        else:
-            await asyncio.sleep(sleep_for)
+        await anyio.sleep(sleep_for)
 
 
 ReconnectFSM = _ReconnectFSM

@@ -3,50 +3,27 @@
 
 SDK 实现 BotInstance / ErpInstance / DingtalkToken 全部住在 ``adapters.messaging``
 子包; 本模块只保留:
-- ``Peer`` ABC (给 type signature 与 isinstance 用)
-- ``PeerRegistry``
+- ``PeerRegistry`` (peer 注册表)
 - 对 SDK 实现的 re-export, 保持 ``from corepkg.runtime.peer import BotInstance`` 等
   历史路径可用.
 
 platform 层不允许 import 钉钉 SDK; SDK 隔离是核心收益.
 
 注: 为避免顶层 import 触发 adapters 依赖, SDK re-export 走 __getattr__ 延迟.
+
+peer 的公共接口由 ``corepkg.runtime.ports.CoreChannel`` Protocol 定义 (send_text /
+send_image / send_file / stop + name). 历史上这里曾有一个 ``Peer`` ABC 与
+CoreChannel 完全同构 (四个方法一字不差), 造成"两份抽象"冗余; 现已删除,
+PeerRegistry 直接以 CoreChannel 作为类型标注.
 """
 
 from __future__ import annotations
 
 import importlib
-from abc import ABC, abstractmethod
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
-
-class Peer(ABC):
-    """消息发送 peer. 不接收消息."""
-
-    name: str = ""
-
-    @abstractmethod
-    async def send_text(
-        self,
-        content: str,
-        *,
-        at: list[str] | None = None,
-        is_at_all: bool = False,
-        **kw: Any,
-    ) -> bool:
-        """发送文本消息. at/is_at_all 仅 Bot 有效."""
-
-    @abstractmethod
-    async def send_image(self, path_or_url: str, **kw: Any) -> bool:
-        """发送图片. path_or_url: 本地路径或 media_id."""
-
-    @abstractmethod
-    async def send_file(self, path: str, **kw: Any) -> bool:
-        """发送文件. path: 本地文件路径."""
-
-    @abstractmethod
-    async def stop(self) -> None:
-        """关闭资源."""
+if TYPE_CHECKING:
+    from corepkg.runtime.ports import CoreChannel
 
 
 class _PeerRegistry:
@@ -56,10 +33,10 @@ class _PeerRegistry:
         peers: 初始 peer 字典.
     """
 
-    def __init__(self, peers: dict[str, Peer] | None = None) -> None:
-        self._peers: dict[str, Peer] = dict(peers or {})
+    def __init__(self, peers: dict[str, CoreChannel] | None = None) -> None:
+        self._peers: dict[str, CoreChannel] = dict(peers or {})
 
-    def register(self, peer: Peer) -> None:
+    def register(self, peer: CoreChannel) -> None:
         """注册 peer.
 
         Args:
@@ -73,14 +50,14 @@ class _PeerRegistry:
             raise ValueError(msg)
         self._peers[peer.name] = peer
 
-    def get(self, name: str) -> Peer:
+    def get(self, name: str) -> CoreChannel:
         """获取 peer.
 
         Args:
             name: peer 名称.
 
         Returns:
-            Peer: 对应 peer.
+            CoreChannel: 对应 peer.
 
         Raises:
             KeyError: 未注册的 peer 名.
@@ -90,11 +67,11 @@ class _PeerRegistry:
             raise KeyError(msg)
         return self._peers[name]
 
-    def all(self) -> dict[str, Peer]:
+    def all(self) -> dict[str, CoreChannel]:
         """返回所有 peer 的浅拷贝字典.
 
         Returns:
-            dict[str, Peer]: 所有 peer 的字典副本.
+            dict[str, CoreChannel]: 所有 peer 的字典副本.
         """
         return dict(self._peers)
 
@@ -185,7 +162,17 @@ class _MissingSDK:
 
 
 class _BotInstanceRegistry:
-    """BotInstance 注册表（单例）.
+    """BotInstance 注册表（单例）, 用于 StreamClient 注入.
+
+    **与 PeerRegistry 的区别 (避免混淆)**:
+    - ``PeerRegistry``: 通用 peer 路由表, handler dispatch 时通过 ``peers.get(name)``
+      查找 peer 实例; Container 持有, 生命周期与 App 一致.
+    - ``_BotInstanceRegistry``: 仅用于 BotInstance, 供 ``DingtalkStreamSource`` 在
+      启动时通过 ``instance().get(self.name)`` 找到已注册的 BotInstance 并注入
+      ``DingtalkStreamClient``. 它是模块级单例, 独立于 Container 生命周期.
+
+    两者**不会**同步: ``PeerRegistry`` 里的 peer 和 ``_BotInstanceRegistry`` 里的 bot
+    是同一个对象的不同索引, 职责不同. 不要尝试合并它们.
 
     替代 dingtalk_bot/_base.py 中旧的模块级全局 dict _BOT_INSTANCES。
     _BotInstance 在 __init__ 中调用 register() 注册自己，
@@ -221,4 +208,4 @@ BotInstanceRegistry = _BotInstanceRegistry
 PeerRegistry = _PeerRegistry
 
 
-__all__ = ["BotInstanceRegistry", "Peer", "PeerRegistry"]
+__all__ = ["BotInstanceRegistry", "PeerRegistry"]

@@ -10,7 +10,7 @@ from typing import Any, override
 import msgspec
 import websockets
 
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef
 from corepkg.contracts.semantic import topic_from_type
 from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
@@ -54,18 +54,17 @@ def build_erp_envelope(
         sender_name=sender_name,
         trace_id=new_trace_id(),
         upstream_trace_id=str(upstream)[:12] if upstream else None,
-        topic=topic_from_type(msg_type or "erp.message"),
+        meta=SemanticMeta(topic=topic_from_type(msg_type or "erp.message")),
     )
 
 
 class _ErpClientSource(Source):
-    """用 websockets.connect 主动连 ERP.ws_url 中的 host:port 决定连接..
+    """用 websockets.connect 主动连 ERP.ws_url 中的 host:port 决定连接.
 
-    本地 name 注册时声明,作为受信任 source.name..
+    本地 name 注册时声明,作为受信任 source.name.
 
-    - ``use_anyio=True`` 时把重连循环迁到 ReconnectFSM(支持指数退避 + jitter,
-      sleep 用 anyio.sleep,可在 taskgroup 内被 cancel).
-    - ``use_anyio=False``(默认)保持原 asyncio 行为.
+    重连统一走 ReconnectFSM(指数退避 + jitter + clamp, sleep 用 anyio.sleep),
+    不再保留历史 asyncio 手写退避循环.
     """
 
     def __init__(
@@ -75,36 +74,29 @@ class _ErpClientSource(Source):
         ws_url: str,
         reconnect_delay_s: float = 3.0,
         max_reconnect_delay_s: float = 60.0,
-        use_anyio: bool = False,
     ) -> None:
         self.name = name
         self._ws_url = ws_url
         self._base_delay = reconnect_delay_s
         self._max_delay = max_reconnect_delay_s
-        self._use_anyio = use_anyio
         self._dispatch: DispatchFn | None = None
         self._task: asyncio.Task[None] | None = None
         self._running = False
-        self._delay = reconnect_delay_s
         self._fsm: ReconnectFSM | None = None
 
     @override
     async def start(self, dispatch: DispatchFn) -> None:
         self._dispatch = dispatch
         self._running = True
-        if self._use_anyio:
-            self._fsm = ReconnectFSM(
-                base_delay=self._base_delay,
-                max_delay=self._max_delay,
-            )
-            self._fsm.set_anyio(flag=True)
-            self._task = asyncio.create_task(self._loop_anyio())
-        else:
-            self._task = asyncio.create_task(self._loop())
+        self._fsm = ReconnectFSM(
+            base_delay=self._base_delay,
+            max_delay=self._max_delay,
+        )
+        self._task = asyncio.create_task(self._loop())
 
-    async def _loop_anyio(self) -> None:
+    async def _loop(self) -> None:
         if self._fsm is None:
-            msg = "_loop_anyio called before fsm initialization"
+            msg = "_loop called before fsm initialization"
             raise RuntimeError(msg)
         await self._fsm.run(self._connect_fn, self._on_connected)
 
@@ -112,11 +104,13 @@ class _ErpClientSource(Source):
         return await websockets.connect(self._ws_url)
 
     async def _on_connected(self, ws: Any) -> None:
-        """FSM 回调:连接成功后,循环收消息并 dispatch.."""
+        """FSM 回调:连接成功后,循环收消息并 dispatch."""
         logger.info("ERP 已连接 | name=%s url=%s", self.name, self._ws_url)
         async for raw in ws:
             if not self._running:
                 break
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8", errors="replace")
             env = self._try_parse_and_build(raw)
             if env is not None and self._dispatch is not None:
                 try:
@@ -127,42 +121,6 @@ class _ErpClientSource(Source):
                         type(exc).__name__,
                         exc,
                     )
-
-    async def _loop(self) -> None:
-        while self._running:
-            try:
-                await self._run_once()
-            except Exception as exc:
-                logger.warning(
-                    "ErpClientSource %s 异常 | %s: %s",
-                    self.name,
-                    type(exc).__name__,
-                    exc,
-                )
-            if not self._running:
-                break
-            await asyncio.sleep(self._delay)
-            self._delay = min(self._delay * 2, self._max_delay)
-
-    async def _run_once(self) -> None:
-        self._delay = self._base_delay
-        async with websockets.connect(self._ws_url) as ws:
-            logger.info("ERP 已连接 | name=%s url=%s", self.name, self._ws_url)
-            async for raw in ws:
-                if not self._running:
-                    break
-                if isinstance(raw, bytes):
-                    raw = raw.decode("utf-8", errors="replace")
-                env = self._try_parse_and_build(raw)
-                if env is not None and self._dispatch is not None:
-                    try:
-                        await self._dispatch(env)
-                    except Exception as exc:
-                        logger.warning(
-                            "ERP 消息 dispatch 异常 | %s: %s",
-                            type(exc).__name__,
-                            exc,
-                        )
 
     def _try_parse_and_build(self, raw: str) -> Envelope | None:
         """尝试解析原始消息为 Envelope,失败返回 None."""

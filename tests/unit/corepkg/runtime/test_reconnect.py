@@ -161,15 +161,26 @@ class _TestReconnectFSMStop:
         )
 
 
-class _TestReconnectFSMAnyio:
+class _TestReconnectFSMSleep:
     @staticmethod
-    def test_set_anyio_true() -> None:
-        fsm = ReconnectFSM()
-        fsm.set_anyio(flag=True)
-        expect_true(vars(fsm)["_use_anyio"], "anyio 标志应启用")
+    @pytest.mark.asyncio
+    async def test_sleep_backoff_uses_anyio() -> None:
+        """_sleep_backoff 统一走 anyio.sleep (不再有 set_anyio 开关)."""
+        fsm = ReconnectFSM(base_delay=1.0, max_delay=1.0, jitter=0.0)
+        fsm._stopped = False
+
+        actual_sleeps: list[float] = []
+
+        async def fake_sleep(d: float) -> None:
+            actual_sleeps.append(d)
+
+        with patch("anyio.sleep", side_effect=fake_sleep):
+            await fsm._sleep_backoff(1.0)
+
+        expect_equal(actual_sleeps[0], pytest.approx(1.0), "应调用 anyio.sleep(1.0)")
 
 
-TestReconnectFSMAnyio = _TestReconnectFSMAnyio
+TestReconnectFSMSleep = _TestReconnectFSMSleep
 TestReconnectFSMConnect = _TestReconnectFSMConnect
 TestReconnectFSMState = _TestReconnectFSMState
 TestReconnectFSMStop = _TestReconnectFSMStop
@@ -200,7 +211,7 @@ class _TestP0ReconnectSleepClamp:
         async def fake_sleep(d: float) -> None:
             actual_sleeps.append(d)
 
-        target_path = "anyio.sleep" if fsm._use_anyio else "asyncio.sleep"
+        target_path = "anyio.sleep"
         with patch(target_path, side_effect=fake_sleep):
             await fsm._sleep_backoff(20.0)  # base == max_delay
 
@@ -215,7 +226,7 @@ TestP0ReconnectSleepClamp = _TestP0ReconnectSleepClamp
 
 
 __all__ = [
-    "TestReconnectFSMAnyio",
+    "TestReconnectFSMSleep",
     "TestReconnectFSMConnect",
     "TestReconnectFSMState",
     "TestReconnectFSMStop",

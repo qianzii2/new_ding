@@ -16,7 +16,7 @@ from typing import Any, override
 import dingtalk_stream
 from dingtalk_stream import CallbackHandler
 
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef, Target
 from corepkg.contracts.semantic import topic_from_type
 from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
@@ -200,7 +200,7 @@ class _DingtalkStreamSource(Source):
             conversation_id=conv_id,
             source_msg_id=raw.get("msgId"),
             trace_id=new_trace_id(),
-            topic=topic_from_type("dingtalk.message"),
+            meta=SemanticMeta(topic=topic_from_type("dingtalk.message")),
             reply_to=reply_to,
         )
 

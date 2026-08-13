@@ -77,7 +77,6 @@ class _TestAppBasics:
     @staticmethod
     def test_default_constructor() -> None:
         app = App()
-        expect_equal(app.use_anyio, False)
         expect_equal(app.hop_limit, 5)
         expect_not_none(app.bus)
         expect_not_none(app.trace_store)
@@ -94,11 +93,6 @@ class _TestAppBasics:
     def test_custom_hop_limit() -> None:
         app = App(hop_limit=10)
         expect_equal(app.hop_limit, 10)
-
-    @staticmethod
-    def test_use_anyio() -> None:
-        app = App(use_anyio=True)
-        expect_true(app.use_anyio, "use_anyio 应该为 True")
 
 
 # ---------------------------------------------------------------------------

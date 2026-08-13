@@ -1,5 +1,16 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""统一日志 - 生产级 (带 trace_id, 分类日志, 结构化异常, 级别控制)."""
+"""统一日志 - 生产级 (带 trace_id, 分类日志, 结构化异常, 级别控制).
+
+设计要点 (与历史 "每 logger 独立 handler" 反模式的区别):
+- handler **只建一次**, 全部挂在 root logger 上, 子 logger 通过 ``propagate=True``
+  冒泡到 root. 这样 app.log / error.log / console 只有一个文件句柄, 避免了
+  多个 RotatingFileHandler 同时打开同一文件导致的 rotate 冲突与日志撕裂.
+- 分类日志 (dispatch/handler/saga/sender) 用 ``_CategoryFilter`` 按 record.name
+  路由到各自文件, 而不是每个 logger 各建一套分类 handler.
+- 级别只有一个真值来源: ``logger.level`` (默认 NOTSET, 继承 root). 模块级覆盖
+  (``APP_LOG_LEVEL_<MODULE>``) 和运行时 ``set_level()`` 都作用于 logger.level,
+  不再去改 handler level.
+"""
 
 from __future__ import annotations
 
@@ -62,7 +73,7 @@ def _read_env_levels() -> _LevelConfig:
     return (console, file_level)
 
 
-# 模块级别覆盖映射
+# 模块级别覆盖映射 (env 初始化时读取一次)
 _MODULE_LEVEL_OVERRIDES: dict[str, int] = {}
 
 
@@ -76,26 +87,22 @@ def _init_module_overrides() -> None:
             _MODULE_LEVEL_OVERRIDES[module_name] = _parse_level(value)
 
 
-def _resolve_level(
-    base_level: str,
-    logger_name: str,
-) -> int:
-    """解析 logger 的实际日志级别.
-
-    优先级: 模块覆盖 > base_level
+def _module_override_for(logger_name: str) -> int | None:
+    """返回 logger 命中的模块级覆盖级别 (最长前缀优先), 未命中返回 None.
 
     Args:
-        base_level: 基础日志级别.
         logger_name: logger 名称.
 
     Returns:
-        int: 日志级别 int 值.
+        覆盖级别, 或 None.
     """
-    # 检查模块级别覆盖
+    lowered = logger_name.lower()
+    best: tuple[int, int] | None = None  # (prefix_len, level)
     for module_name, level in _MODULE_LEVEL_OVERRIDES.items():
-        if logger_name.startswith(module_name):
-            return level
-    return _parse_level(base_level)
+        if lowered == module_name or lowered.startswith(f"{module_name}."):
+            if best is None or len(module_name) > best[0]:
+                best = (len(module_name), level)
+    return best[1] if best is not None else None
 
 
 # =============================================================================
@@ -176,45 +183,38 @@ class _StructuredExceptionFilter(logging.Filter):
         return True
 
 
+class _CategoryFilter(logging.Filter):
+    """按 record.name 的类别路由: 只有属于指定类别的记录才写入对应文件.
+
+    挂在 root logger 的分类 handler 上, 替代历史 "每 logger 独立分类 handler".
+    """
+
+    def __init__(self, category: _LogCategory) -> None:
+        super().__init__()
+        self._category = category
+
+    @override
+    def filter(self, record: logging.LogRecord) -> bool:
+        return _infer_category(record.name) == self._category
+
+
 # =============================================================================
 # Handler 工厂
 # =============================================================================
 
 
-def _ensure_log_dir() -> str:
-    """确保日志目录存在.
-
-    Returns:
-        str: 日志目录路径.
-    """
+def _ensure_log_dir() -> pathlib.Path:
+    """确保日志目录存在并返回其路径."""
     log_dir = pathlib.Path.cwd() / "logs"
     log_dir.mkdir(exist_ok=True, parents=True)
-    return str(log_dir)
-
-
-def _ensure_category_dir(category: _LogCategory) -> pathlib.Path:
-    """确保类别日志目录存在.
-
-    Args:
-        category: 日志类别.
-
-    Returns:
-        pathlib.Path: 类别目录路径.
-    """
-    log_dir = pathlib.Path(_ensure_log_dir())
-    if category != "main":
-        cat_dir = log_dir / category
-        cat_dir.mkdir(exist_ok=True, parents=True)
-        return cat_dir
     return log_dir
 
 
-def _make_file_handler(
+def _make_rotating_file(
     filename: str,
     level: int,
     formatter: logging.Formatter,
-    trace_filter: logging.Filter,
-    structured_filter: logging.Filter,
+    *filters: logging.Filter,
 ) -> RotatingFileHandler:
     """创建旋转文件处理器.
 
@@ -222,8 +222,7 @@ def _make_file_handler(
         filename: 日志文件名.
         level: 日志级别.
         formatter: 格式化器.
-        trace_filter: trace_id 过滤器.
-        structured_filter: 结构化异常过滤器.
+        *filters: 附加的过滤器 (trace_id / structured / category).
 
     Returns:
         RotatingFileHandler: 旋转文件处理器.
@@ -236,90 +235,74 @@ def _make_file_handler(
     )
     handler.setLevel(level)
     handler.setFormatter(formatter)
-    handler.addFilter(trace_filter)
-    handler.addFilter(structured_filter)
+    for f in filters:
+        handler.addFilter(f)
     return handler
 
 
-def _setup_handlers(
-    *,
-    name: str,
-    console_level: int,
-    file_level: int,
-    formatter: _MsFormatter,
-    trace_filter: _TraceIdFilter,
-    structured_filter: _StructuredExceptionFilter,
-) -> list[logging.Handler]:
-    """创建并返回所需 handler 列表.
-
-    Args:
-        name: logger 名称.
-        console_level: 控制台日志级别.
-        file_level: 文件日志级别.
-        formatter: 日志格式化器.
-        trace_filter: trace_id 过滤器.
-        structured_filter: 结构化异常过滤器.
-
-    Returns:
-        list[logging.Handler]: handler 列表.
+def _configure_root(*, console_level: int, file_level: int) -> None:
+    """在 root logger 上一次性挂载所有 handler (仅执行一次).
 
     日志分布:
     - app.log: 所有日志 (DEBUG+)
-    - dispatch.log: dispatch 流程 (DEBUG+)
-    - handler.log: handler 执行 (DEBUG+)
-    - saga.log: saga 编排 (DEBUG+)
-    - sender.log: 发送流程 (DEBUG+)
-    - error.log: 所有 WARNING+ (所有类别汇总)
+    - dispatch.log / handler.log / saga.log / sender.log: 按 record.name 分类路由
+    - error.log: 所有 WARNING+ (结构化异常格式)
+    - console: 所有日志 (console_level+)
     """
-    category = _infer_category(name)
-    handlers: list[logging.Handler] = []
+    root = logging.getLogger()
+    # root 保持最低级别, 让子 logger 的 level 与 handler level 各自生效.
+    root.setLevel(logging.DEBUG)
 
-    # 1. 主日志文件 (所有 logger 都写入)
-    log_dir = pathlib.Path(_ensure_log_dir())
-    main_file = _make_file_handler(
-        str(log_dir / "app.log"),
-        file_level,
-        formatter,
-        trace_filter,
-        structured_filter,
-    )
-    handlers.append(main_file)
+    formatter = _MsFormatter(_LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
+    trace_filter = _TraceIdFilter()
+    structured_filter = _StructuredExceptionFilter()
 
-    # 2. 分类日志文件 (仅特定类别)
-    if category != "main":
-        cat_dir = _ensure_category_dir(category)
-        cat_file = _make_file_handler(
-            str(cat_dir / f"{category}.log"),
+    log_dir = _ensure_log_dir()
+
+    # 1. 主日志文件 (所有 logger)
+    root.addHandler(
+        _make_rotating_file(
+            str(log_dir / "app.log"),
             file_level,
             formatter,
             trace_filter,
             structured_filter,
-        )
-        handlers.append(cat_file)
-
-    # 3. 错误日志 (所有 WARNING+,使用特殊格式)
-    error_dir = pathlib.Path(_ensure_log_dir())
-    error_formatter = _MsFormatter(_ERROR_LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
-    error_file = RotatingFileHandler(
-        str(error_dir / "error.log"),
-        maxBytes=10 * 1024 * 1024,
-        backupCount=5,
-        encoding="utf-8",
+        ),
     )
-    error_file.setLevel(logging.WARNING)
-    error_file.setFormatter(error_formatter)
-    error_file.addFilter(trace_filter)
-    error_file.addFilter(structured_filter)
-    handlers.append(error_file)
+
+    # 2. 分类日志文件 (仅对应类别的 logger)
+    for category in ("dispatch", "handler", "saga", "sender"):
+        cat_dir = log_dir / category
+        cat_dir.mkdir(exist_ok=True, parents=True)
+        root.addHandler(
+            _make_rotating_file(
+                str(cat_dir / f"{category}.log"),
+                file_level,
+                formatter,
+                trace_filter,
+                structured_filter,
+                _CategoryFilter(category),
+            ),
+        )
+
+    # 3. 错误日志 (所有 WARNING+, 特殊格式)
+    error_formatter = _MsFormatter(_ERROR_LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
+    root.addHandler(
+        _make_rotating_file(
+            str(log_dir / "error.log"),
+            logging.WARNING,
+            error_formatter,
+            trace_filter,
+            structured_filter,
+        ),
+    )
 
     # 4. 控制台 (所有 logger)
     console = logging.StreamHandler()
     console.setLevel(console_level)
     console.setFormatter(formatter)
     console.addFilter(trace_filter)
-    handlers.append(console)
-
-    return handlers
+    root.addHandler(console)
 
 
 # =============================================================================
@@ -330,7 +313,7 @@ _RUNTIME_LEVELS: dict[str, int] = {}
 
 
 def set_level(name: str, level: str) -> None:
-    """运行时调整指定 logger 的日志级别.
+    """运行时调整指定 logger 的日志级别 (作用于 logger.level).
 
     Args:
         name: logger 名称 (支持前缀匹配, 如 "corepkg" 匹配所有 corepkg.*)
@@ -339,27 +322,25 @@ def set_level(name: str, level: str) -> None:
     parsed_level = _parse_level(level)
     _RUNTIME_LEVELS[name.lower()] = parsed_level
 
-    # 更新所有已存在的 logger
+    # 更新所有已存在的 logger 的 level
     root = logging.getLogger()
     for logger in list(root.manager.loggerDict.values()):
         if isinstance(logger, logging.Logger):
             logger_name = logger.name.lower()
             if logger_name == name.lower() or logger_name.startswith(f"{name.lower()}."):
-                for handler in logger.handlers:
-                    handler.setLevel(parsed_level)
+                logger.setLevel(parsed_level)
 
 
 def get_level(name: str) -> int:
-    """获取指定 logger 的当前日志级别.
+    """获取指定 logger 的有效日志级别.
 
     Args:
         name: logger 名称.
 
     Returns:
-        int: 日志级别.
+        int: 有效日志级别 (考虑继承).
     """
-    logger = logging.getLogger(name)
-    return logger.level
+    return logging.getLogger(name).getEffectiveLevel()
 
 
 # =============================================================================
@@ -370,25 +351,50 @@ _CONFIGURED = False
 
 
 def _ensure_initialized() -> None:
-    """确保模块级别覆盖已初始化 (仅执行一次, 线程安全)."""
+    """确保 root logger 已配置 (仅执行一次, 线程安全)."""
     global _CONFIGURED
     if not _CONFIGURED:
         with _LOCK:
             if not _CONFIGURED:
                 _init_module_overrides()
+                console_level_str, file_level_str = _read_env_levels()
+                _configure_root(
+                    console_level=_parse_level(console_level_str),
+                    file_level=_parse_level(file_level_str),
+                )
                 _CONFIGURED = True
 
 
+def _apply_runtime_level(logger: logging.Logger) -> None:
+    """应用运行时 set_level 与模块级覆盖到 logger.level (按最长前缀).
+
+    优先级: 运行时 set_level > 模块级 env 覆盖.
+    """
+    lowered = logger.name.lower()
+    # 运行时覆盖 (最长前缀优先)
+    best_runtime: tuple[int, int] | None = None
+    for name, level in _RUNTIME_LEVELS.items():
+        if lowered == name or lowered.startswith(f"{name}."):
+            if best_runtime is None or len(name) > best_runtime[0]:
+                best_runtime = (len(name), level)
+    if best_runtime is not None:
+        logger.setLevel(best_runtime[1])
+        return
+    # 模块级 env 覆盖
+    if (override := _module_override_for(logger.name)) is not None:
+        logger.setLevel(override)
+
+
 def get_logger(name: str = "app") -> logging.Logger:
-    """返回已配置的 Logger. 重复调用不重复添加 handler.
+    """返回已配置的 Logger (handler 挂 root, 此处只返回 logger 本身).
 
     支持的特性:
-    - 环境变量 APP_LOG_CONSOLE_LEVEL / APP_LOG_FILE_LEVEL 控制级别
-    - 环境变量 APP_LOG_LEVEL_<MODULE> 控制模块级别
+    - 环境变量 APP_LOG_CONSOLE_LEVEL / APP_LOG_FILE_LEVEL 控制 handler 级别
+    - 环境变量 APP_LOG_LEVEL_<MODULE> 控制模块级别 (作用于 logger.level)
     - 分类日志文件 (dispatch.log, handler.log, saga.log, sender.log)
     - 统一 error.log 收集所有 WARNING+
     - 结构化异常信息 (exc_type, exc_msg, exc_traceback)
-    - 运行时 set_level() 调整
+    - 运行时 set_level() 调整 (作用于 logger.level)
 
     Args:
         name: logger 名称.
@@ -399,41 +405,7 @@ def get_logger(name: str = "app") -> logging.Logger:
     _ensure_initialized()
 
     logger = logging.getLogger(name)
-    if getattr(logger, "_app_configured", False):
-        # 检查运行时级别覆盖
-        if name.lower() in _RUNTIME_LEVELS:
-            for handler in logger.handlers:
-                handler.setLevel(_RUNTIME_LEVELS[name.lower()])
-        return logger
-
-    with _LOCK:
-        if getattr(logger, "_app_configured", False):
-            return logger
-
-        console_level_str, file_level_str = _read_env_levels()
-
-        logger.setLevel(logging.DEBUG)
-        formatter = _MsFormatter(_LOG_FORMAT, datefmt="%Y-%m-%d %H:%M:%S")
-        trace_filter = _TraceIdFilter()
-        structured_filter = _StructuredExceptionFilter()
-
-        console_level = _resolve_level(console_level_str, name)
-        file_level = _resolve_level(file_level_str, name)
-
-        handlers = _setup_handlers(
-            name=name,
-            console_level=console_level,
-            file_level=file_level,
-            formatter=formatter,
-            trace_filter=trace_filter,
-            structured_filter=structured_filter,
-        )
-
-        for handler in handlers:
-            logger.addHandler(handler)
-        logger.propagate = False
-        logger.__dict__["_app_configured"] = True
-
+    _apply_runtime_level(logger)
     return logger
 
 

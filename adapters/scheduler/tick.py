@@ -24,7 +24,7 @@ from adapters.scheduler.base import (
     DailyTriggerSpec,
     SchedulerSource,
 )
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef
 from corepkg.contracts.semantic import topic_from_type
 from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
@@ -250,7 +250,7 @@ class TickSource(SchedulerSource):
             text=tick.text,
             content=dict(tick.content),
             trace_id=new_trace_id(),
-            topic=topic_from_type(tick.env_type),
+            meta=SemanticMeta(topic=topic_from_type(tick.env_type)),
         )
 
     async def fire_now(self, tick: TickSpec | str) -> None:

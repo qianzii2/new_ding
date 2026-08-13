@@ -7,7 +7,7 @@ import asyncio
 from typing import Any
 
 from app import App
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef
 from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import KeywordRule
 from corepkg.contracts.semantic import (
@@ -47,7 +47,7 @@ def _env(
         msg_kind=MsgKind.TEXT,
         source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
         sender_name=sender,
-        topic=topic if topic is not None else topic_from_type(type_),
+        meta=SemanticMeta(topic=topic if topic is not None else topic_from_type(type_)),
     )
 
 

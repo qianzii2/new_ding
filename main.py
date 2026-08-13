@@ -11,10 +11,11 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import importlib
 import sys
 from pathlib import Path
+
+import anyio
 
 from corepkg.runtime.logging import get_logger
 
@@ -59,6 +60,8 @@ def main(argv: list[str] | None = None) -> None:
 def _run_app(config_path_str: str) -> None:
     """运行应用.
 
+    使用 anyio 作为事件循环抽象（默认 asyncio 后端），未来可切换 trio。
+
     Args:
         config_path_str: 配置文件路径字符串.
 
@@ -75,7 +78,7 @@ def _run_app(config_path_str: str) -> None:
             msg += f"\nSee example: {example}"
         raise FileNotFoundError(msg)
     app = app_module.App.from_yaml(str(config_path))
-    asyncio.run(app.run())
+    anyio.run(app.run)
 
 
 if __name__ == "__main__":

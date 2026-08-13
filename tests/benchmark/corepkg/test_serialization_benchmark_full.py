@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, SemanticMeta, SourceKind, SourceRef
 from corepkg.contracts.intent import send_text
 from corepkg.contracts.semantic import topic_from_type
 from corepkg.serialization import EnvelopeSerializer, SerializationFormat
@@ -22,7 +22,7 @@ def env_sample() -> Envelope:
         type="order.query",
         text="查一下订单 12345",
         source=SourceRef(kind=SourceKind.DINGTALK, name="order_bot"),
-        topic=topic_from_type("order.query"),
+        meta=SemanticMeta(topic=topic_from_type("order.query")),
     )
 
 
@@ -82,14 +82,10 @@ class TestEnvelopeSerializerLargeBenchmark:
 
 class TestEnvelopeSerializerAuto:
     @staticmethod
-    def test_auto_chooses_json_when_fb_unavailable() -> None:
-        """auto() 返回可用的格式(取决于运行时 corecore 是否带 flatbuffers)."""
+    def test_auto_returns_json() -> None:
+        """auto() 返回 JSON (FlatBuffers 已删除)."""
         serializer = EnvelopeSerializer.auto()
-        # 可能是 JSON 也可能是 FlatBuffers,两者都是合法值
-        assert serializer.format in (
-            SerializationFormat.JSON,
-            SerializationFormat.FLATBUFFERS,
-        ), f"auto() 应返回 JSON 或 FlatBuffers,实际 {serializer.format}"
+        assert serializer.format is SerializationFormat.JSON
 
 
 # ---------------------------------------------------------------------------

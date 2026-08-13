@@ -13,9 +13,9 @@
 | `sender.py` | `Sender`（消息发送）、`apply_intents()`（Intent fan-out）、`CircuitBreaker`/`CircuitBreakerRegistry` |
 | `event.py` | `EventBus`（进程内事件总线）、`Subscription` |
 | `events.py` | D1 事件：`HandlerFailed`、`IntentRaised`、`MessageDelivered`、`PeerDied`、`PeerHealthChanged`、`PeerRestarted`、`AuditLogRaised` |
-| `peer.py` | `Peer` ABC、`PeerRegistry`、`BotInstance`、`ErpInstance`、`DingtalkToken`（懒加载） |
+| `peer.py` | `PeerRegistry`、`BotInstance`、`ErpInstance`、`DingtalkToken`（懒加载） |
 | `source.py` | `Source` ABC、`StubSource`、`StubSink`、`DispatchFn` |
-| `ports.py` | `MessageChannel`、`EventStream`、`Storage`、`Cache`、`CrawlerClient` |
+| `ports.py` | `CoreChannel` + 10 个 Capability、`EventStream`、`Storage`、`Cache`、`CrawlerClient` |
 | `resilience.py` | `with_retry`（重试包装器） |
 | `idempotency.py` | `IdempotencyStore`、`InMemoryIdempotencyCache`（基于 corecore） |
 | `reconnect.py` | `ReconnectFSM`（WebSocket 重连状态机） |
@@ -37,7 +37,7 @@ from corepkg.runtime import (
     HandlerFailed, IntentRaised, MessageDelivered, PeerDied,
     PeerHealthChanged, PeerRestarted, AuditLogRaised,
     # Peer
-    Peer, PeerRegistry, BotInstance, ErpInstance, DingtalkToken,
+    PeerRegistry, BotInstance, ErpInstance, DingtalkToken,
     # Source
     Source, StubSource, StubSink, DispatchFn,
     # Sender
@@ -56,6 +56,6 @@ from corepkg.runtime import (
     new_envelope_id, new_trace_id,
     current_trace_id, set_trace_id, reset_trace_id,
     # Protocol
-    MessageChannel, EventStream, Storage, Cache, CrawlerClient,
+    CoreChannel, EventStream, Storage, Cache, CrawlerClient,
 )
 ```

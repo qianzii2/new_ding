@@ -7,7 +7,7 @@
 - 类型/异常定义: ``SendResult``, ``DeliveryResult``, ``IntentExecutionError``
 
 编排逻辑实装在 ``corepkg.runtime._orchestration``:
-- ``_group_intents`` / ``_fanout_group`` / ``_send_one_with_resilience``
+- ``_fanout_group`` / ``_send_one_with_resilience``
 - ``_intent_to_dict`` / ``_handle_intent``
 
 A.2 重构:
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from corepkg._accel import get_orchestrator
 from corepkg.contracts.envelope import Target
@@ -38,7 +38,6 @@ from corepkg.runtime.logging import get_logger
 from corepkg.runtime.resilience import (
     CircuitBreakerRegistry,
     RetryConfig,
-    with_retry,
 )
 
 DEFAULT_RETRY_CONFIG = RetryConfig()
@@ -50,19 +49,6 @@ from . import _orchestration as _orch
 
 # 从 _intent_handlers 导出: dispatch_intent + _do_xxx (供测试和内部使用)
 from corepkg.runtime._intent_registry import dispatch_intent
-from corepkg.runtime import _intent_handlers as _handlers
-
-# _dispatch_intent 是 dispatch_intent 的薄 wrapper, 签名与 _handle_intent 一致
-async def _dispatch_intent(
-    peer: Any,
-    intent: Intent,
-    target: Target | None,
-) -> Any:
-    """根据 intent 类型分派到对应的 peer.* 发送方法.
-
-    内部通过 dispatch_intent (dict-based) 查找 type(intent) 对应的 _do_xxx.
-    """
-    return await dispatch_intent(peer, intent, target)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -286,7 +272,6 @@ async def apply_intents(
     *,
     peers: PeerRegistry,
     default_targets: Sequence[Target] = (),
-    use_anyio: bool = False,
     circuit_breakers: CircuitBreakerRegistry | None = None,
     retry_config: RetryConfig | None = None,
     bus: EventBus | None = None,
@@ -297,7 +282,6 @@ async def apply_intents(
         intents: 待执行的 Intent 序列.
         peers: 对端注册表.
         default_targets: Intent.target 为 None 时兜底目标序列.
-        use_anyio: True 时用 anyio.create_task_group 并发.
         circuit_breakers: 每个 peer 的熔断器注册表.
         retry_config: 重试配置,默认 3 次指数退避.
         bus: EventBus 实例; 若提供, audit_log Intent 会发布
@@ -306,7 +290,7 @@ async def apply_intents(
     行为约定:
     - Intent.target 为 None 时使用 default_targets 第一个(若存在);
     - 多个 Intent 共享同一个 peer 时,合并到一次 fan_out;
-    - use_anyio=True 时同组 Intent 用 anyio.create_task_group 并发;
+    - 同组 Intent 用 anyio.create_task_group 并发;
     - AuditLogIntent / RememberIntent 跳过 fan-out, 由本函数直接处理.
     """
     if not intents:
@@ -315,7 +299,12 @@ async def apply_intents(
     breakers = circuit_breakers or CircuitBreakerRegistry()
     cfg = retry_config or DEFAULT_RETRY_CONFIG
 
-    # 走 Rust Orchestrator 路径 (1 次 FFI): 分组 + 熔断状态
+    # 走 Rust Orchestrator 路径 (1 次 FFI): 仅做 Intent 分组 (plan).
+    # IntentOrchestrator 不参与熔断判定 —— 熔断完全由下方 Python CircuitBreakerRegistry
+    # (包装 corecore.CircuitBreaker, 带 recovery_timeout_secs) 在 _fanout_group 内完成.
+    # default_target_str 仅传 name: Rust plan() 按 target_name 分组; 每条 Intent 的
+    # target.name 由 _intent_to_dict 写入 dict 的 "target" 字段, 无 target 时落到
+    # default_target. target.kind / window 不需要参与分组 (peer 按 name 查找).
     default_target_str = default_targets[0].name if default_targets else None
     intent_dicts = [_orch._intent_to_dict(i) for i in intents]
 
@@ -361,29 +350,9 @@ async def apply_intents(
 
     # fan-out 发送类 Intent
     for _kind, target_name, idx_list in plan.grouped:
-        # Rust 熔断器状态检查
-        breaker_ok, cb_state = orch.check_breaker(target_name)
-        if not breaker_ok:
-            logger.warning(
-                "Rust 熔断打开,拒绝发送 | target=%s | state=%s",
-                target_name,
-                cb_state,
-            )
-            for idx in idx_list:
-                delivery = DeliveryResult(
-                    intent=intents[idx],
-                    success=False,
-                    error=f"circuit_{cb_state}",
-                )
-                merged = merged.merge(
-                    SendResult(
-                        failed=1,
-                        errors={target_name: f"circuit_{cb_state}"},
-                        deliveries=(delivery,),
-                    ),
-                )
-            continue
-
+        # 熔断判定完全交给下面 _fanout_group 内的 Python CircuitBreaker
+        # (corecore.CircuitBreaker, 带 recovery_timeout_secs), 不在此做任何
+        # Rust orchestrator 侧熔断预检.
         try:
             peer = peers.get(target_name)
         except KeyError as exc:
@@ -404,14 +373,11 @@ async def apply_intents(
             peer=peer,
             breaker=breaker,
             cfg=cfg,
-            use_anyio=use_anyio,
         )
         for delivery in results:
             if delivery.success:
-                orch.record_success(target_name)
                 merged = merged.merge(SendResult(succeeded=1, deliveries=(delivery,)))
             else:
-                orch.record_failure(target_name)
                 err = {target_name: delivery.error or "unknown"}
                 merged = merged.merge(
                     SendResult(failed=1, errors=err, deliveries=(delivery,)),
@@ -420,19 +386,14 @@ async def apply_intents(
     return merged
 
 
-# 兼容别名 (测试代码可能用 _Sender 而非 Sender)
-_Sender = Sender
-
 __all__ = [
     "DEFAULT_RETRY_CONFIG",
     "CircuitBreakerRegistry",
     "DeliveryResult",
     "IntentExecutionError",
     "NotSupportedForErpError",
-    "RetryConfig",
     "SendResult",
     "Sender",
     "apply_intents",
     "dispatch_intent",
-    "_dispatch_intent",
 ]

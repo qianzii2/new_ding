@@ -59,6 +59,8 @@ else:
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from aiohttp import web  # 运行时在 _sse_handler 内延迟 import; 此处仅供静态检查
+
     # HealthStatus 是 StrEnum,AppLifecycle 是普通 Enum - 两者都满足 str + .name 属性
     # 接口, 用 Any 让调用方透传即可 (运行时通过 .name / .value 访问,类型不重要).
     LifecycleGetter = Callable[[], Any] | None

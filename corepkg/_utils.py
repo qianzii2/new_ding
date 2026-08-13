@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 from typing import Any
+
+import anyio
 
 
 def maybe_await(value: Any) -> Any:
@@ -18,7 +19,7 @@ def maybe_await(value: Any) -> Any:
     但测试 stub 经常用同步 ``def``.此函数统一处理两种情况:
 
     - 如果 value 是 awaitable(协程,Task,Future),返回包装后的协程
-    - 如果 value 不是 awaitable,也返回协程(内部会 await asyncio.sleep(0) 让出控制权)
+    - 如果 value 不是 awaitable,也返回协程(内部会 await anyio.sleep(0) 让出控制权)
 
     调用方可以统一写成 ``await maybe_await(some_func())``,
     而不需要关心 some_func 是同步还是异步.
@@ -32,7 +33,7 @@ def maybe_await(value: Any) -> Any:
         result = await maybe_await(async_func())  # 正确 await 后返回
 
     注意:对于同步函数,虽然底层是立即返回,但包装后的协程
-    至少会执行一次 ``asyncio.sleep(0)``,确保不会在事件循环中造成同步阻塞.
+    至少会执行一次 ``anyio.sleep(0)``,确保不会在事件循环中造成同步阻塞.
 
     Args:
         value: 要处理的同步或异步值.
@@ -48,7 +49,7 @@ def maybe_await(value: Any) -> Any:
         return _await_then()
 
     async def _return_value() -> Any:
-        await asyncio.sleep(0)
+        await anyio.sleep(0)
         # 无 awaitable 的情况下,显式让出事件循环以保证 await 行为一致
         # (避免同步 peer.send_text 实现直接返回时上下文的奇怪之处).
         return value

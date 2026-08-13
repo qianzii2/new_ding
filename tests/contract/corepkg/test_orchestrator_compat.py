@@ -1,50 +1,14 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""P0-B 兼容测试: Rust IntentOrchestrator.plan() 与 Python _group_intents 结果对比."""
+"""P0-B 兼容测试: Rust IntentOrchestrator.plan() 行为契约.
+
+注: 历史版本曾用 Python ``_group_intents`` 作为 ground truth 对照 Rust plan(),
+该 Python 函数已随"丢弃历史包袱"删除 -- 分组逻辑的 ground truth 现在由本文件的
+``test_plan_vs_python_grouping`` 内联 defaultdict 实现 (见下), 不再依赖生产模块.
+"""
 
 from __future__ import annotations
 
 import pytest
-
-
-def _python_group_intents(intents: list[dict], default_target=None):
-    """Python ground truth: 重现 _orchestration._group_intents 逻辑."""
-    from corepkg.runtime._orchestration import _group_intents
-    from corepkg.contracts.intent import send_text, send_image, SendTextIntent
-    from corepkg.contracts.envelope import Target
-
-    class FakeTarget:
-        def __init__(self, kind, name):
-            self.kind = kind
-            self.name = name
-
-    # 重建 Intent 对象
-    intent_objs = []
-    for d in intents:
-        t = FakeTarget("bot", d.get("target", "default")) if d.get("target") else None
-        if d["kind"] == "send_text":
-            obj = send_text("x", target=t)
-        elif d["kind"] == "send_image":
-            obj = send_image("x", target=t)
-        else:
-            obj = type("Intent", (), {"kind": d["kind"], "target": t})()
-        intent_objs.append(obj)
-
-    targets = [FakeTarget("bot", default_target)] if default_target else []
-    bucket = _group_intents(intent_objs, targets)
-    return bucket
-
-
-def _build_plan_from_bucket(bucket: dict) -> list[tuple]:
-    """把 Python bucket 转成 FanOutPlan 格式."""
-    from corepkg.contracts.acceleration import FanOutPlan
-    grouped = []
-    skipped = []
-    for (_, target_key), group in bucket.items():
-        kind = target_key[0]
-        target_name = target_key[1]
-        indices = [i for i, _ in enumerate(group)]
-        grouped.append((kind, target_name, indices))
-    return FanOutPlan(grouped, skipped)
 
 
 @pytest.fixture
@@ -152,7 +116,7 @@ def test_plan_tracked_count(rust_orchestrator):
 
 
 def test_plan_vs_python_grouping(rust_orchestrator):
-    """Rust plan() 与 Python _group_intents 结果完全一致 (随机 100 条)."""
+    """Rust plan() 与内联 Python 分组结果完全一致 (随机 100 条)."""
     import random
 
     kinds = ["send_text", "send_image", "send_file"]
@@ -168,7 +132,7 @@ def test_plan_vs_python_grouping(rust_orchestrator):
     # Rust plan
     rust_plan = rust_orchestrator.plan(intents, "default_bot")
 
-    # Python grouping
+    # Python grouping (ground truth: 内联 defaultdict)
     from collections import defaultdict
     py_bucket = defaultdict(list)
     for i, d in enumerate(intents):

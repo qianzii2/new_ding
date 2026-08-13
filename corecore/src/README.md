@@ -15,11 +15,9 @@ src/
 ├── circuit_breaker.rs    # 异步熔断器（tokio 状态机）
 ├── envelope.rs          # serde_json 序列化
 ├── envelope_builder.rs   # Envelope 构建器
-├── flatbuffers_serde.rs  # FlatBuffers 可选序列化
 ├── intent_orchestrator.rs # Intent 编排
 ├── trace_serde.rs        # Trace 序列化
 ├── ttl_cache.rs         # LRU + TTL 缓存
-├── envelope.fbs         # FlatBuffers schema
 └── utils/
     ├── mod.rs            # 工具模块统一导出
     ├── lru.rs            # LRU 缓存
@@ -100,10 +98,6 @@ serde_json 序列化。
 
 Envelope 构建器。
 
-### flatbuffers_serde.rs
-
-FlatBuffers 可选序列化。
-
 ### intent_orchestrator.rs
 
 Intent 编排。
@@ -138,7 +132,4 @@ maturin develop --release
 
 # Rust 测试
 cargo test --release
-
-# 启用 FlatBuffers
-cargo build --features flatbuffers
 ```

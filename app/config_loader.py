@@ -33,7 +33,6 @@ from app.schemas import (
     KeywordRuleSpec,
     MsgKindRuleSpec,
     PeerSpec,
-    PrologRuleSpec,
     RegexRuleSpec,
     RootConfig,
     RuleSpec,
@@ -44,8 +43,6 @@ from app.schemas import (
     TypeRuleSpec,
 )
 from corepkg.contracts.envelope import MsgKind, SourceKind, Target
-from corepkg.contracts.prolog_adapter import get_prolog_engine
-from corepkg.contracts.prolog_rule import PrologRule
 from corepkg.contracts.rule import (
     AllRule,
     AnyRule,
@@ -89,7 +86,7 @@ def _erp_instance(**kw: Any) -> Any:
     return ErpInstance(**kw)
 
 
-def _rule_from_spec(spec: RuleSpec) -> Rule | PrologRule:
+def _rule_from_spec(spec: RuleSpec) -> Rule:
     """将 :class:`RuleSpec` 反序列化为运行时 Rule 对象.
 
     历史: 之前签名是 ``dict[str, Any]``, 由 YAML 直接拿到 raw dict 再
@@ -127,20 +124,6 @@ def _rule_from_spec(spec: RuleSpec) -> Rule | PrologRule:
         rules_list: list[Rule] = [_rule_from_spec(s) for s in spec.rules]
         composite: Rule = AllRule(*rules_list) if spec.kind == "all" else AnyRule(*rules_list)
         return composite
-    if isinstance(spec, PrologRuleSpec):
-        # Prolog 知识规则 (可选依赖)
-        from corepkg.contracts.prolog_rule import (
-            PrologRule,
-        )
-
-        engine = get_prolog_engine()
-        prolog_file = spec.file or "business.pl"
-        query = spec.query or "matches(X)"
-        rule_id = query
-        rule = PrologRule(engine, rule_id=rule_id, query=query)
-        # 预加载知识库
-        engine.load(prolog_file)
-        return rule
     msg = f"未知 rule kind: {spec.kind!r}"
     raise ValueError(msg)
 

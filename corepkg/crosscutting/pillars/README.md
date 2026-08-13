@@ -9,7 +9,6 @@
 | `rate_limit.py` | `SlidingWindowRateLimiter`（基于 corecore） |
 | `token_bucket.py` | `TokenBucketRateLimiter`（基于 corecore） |
 | `otel_trace.py` | `OTelTracePillar`（OpenTelemetry） |
-| `json_trace.py` | JSONL 结构化日志处理器（get_structured_logger / setup_json_logging / with_context） |
 | `topic_router.py` | `TopicRouterPillar`（语义话题预筛） |
 
 ## SlidingWindowRateLimiter
@@ -44,23 +43,6 @@ from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
 trace = OTelTracePillar(service_name="new_ding", otlp_endpoint="http://otel:4317")
 ```
 
-## json_trace
-
-JSONL 结构化日志：
-
-```python
-from corepkg.crosscutting.pillars.json_trace import (
-    get_structured_logger, setup_json_logging, with_context
-)
-
-# 结构化日志
-logger = get_structured_logger("my_module", trace_id="abc")
-logger.info("发送成功", extra={"extra_data": {"target": "bot1"}})
-
-# JSON 日志文件
-handler = setup_json_logging(log_dir="logs", filename="app.json")
-```
-
 ## TopicRouterPillar
 
 基于语义话题的 handler 预筛：
@@ -79,6 +61,5 @@ handlers = router.resolve(topic_from_type("order.query"))
 from corepkg.crosscutting.pillars import (
     SlidingWindowRateLimiter, TokenBucketRateLimiter,
     OTelTracePillar, TopicRouterPillar,
-    get_structured_logger, setup_json_logging, with_context,
 )
 ```

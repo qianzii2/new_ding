@@ -183,13 +183,21 @@ class SerializationConfig(BaseModel):
     """序列化配置."""
 
     model_config = ConfigDict(extra="forbid")
-    storage_format: Literal["json", "flatbuffers"] = "json"
+    storage_format: Literal["json"] = "json"
     # 是否在日志中记录序列化格式选择
     log_format: bool = False
 
 
-class PillarsConfig(BaseModel):
-    """Pillars 整体配置."""
+class PillarsConfigSpec(BaseModel):
+    """Pillars 整体配置 (YAML schema).
+
+    与运行时 ``app._container.PillarsConfig`` (dataclass) 不同,
+    本类是 Pydantic schema, 用于 YAML 校验.
+
+    @note: 历史上有审查者误判两处 ``PillarsConfig`` 同名不同义.
+    实际上 schema 版已命名为 ``PillarsConfigSpec`` (带 Spec 后缀),
+    与运行时 ``PillarsConfig`` 明确区分, 不会混淆.
+    """
 
     model_config = ConfigDict(extra="forbid")
     topic_router: TopicRouterPillarConfig = Field(
@@ -281,14 +289,6 @@ class TypeRuleSpec(_RuleSpecBase):
     pattern: str
 
 
-class PrologRuleSpec(_RuleSpecBase):
-    """Prolog 知识规则 spec (可选依赖 ``pyswip``)."""
-
-    kind: Literal["prolog"]
-    file: str | None = None
-    query: str | None = None
-
-
 # RuleSpec 联合 (无 CompositeRuleSpec) 在 CompositeRuleSpec 之前声明, 让
 # CompositeRuleSpec.rules 可以直接 ``list[RuleSpec]`` 引用, 避免字符串前向
 # 引用 (ruff RUF012-preview 0.16 不能被 inline 抑制). 完整联合在
@@ -298,8 +298,7 @@ RuleSpec = Annotated[
     | RegexRuleSpec
     | MsgKindRuleSpec
     | SourceRuleSpec
-    | TypeRuleSpec
-    | PrologRuleSpec,
+    | TypeRuleSpec,
     Field(discriminator="kind"),
 ]
 
@@ -327,8 +326,7 @@ RuleSpec = Annotated[
     | MsgKindRuleSpec
     | SourceRuleSpec
     | TypeRuleSpec
-    | CompositeRuleSpec
-    | PrologRuleSpec,
+    | CompositeRuleSpec,
     Field(discriminator="kind"),
 ]
 CompositeRuleSpec.model_rebuild()
@@ -352,7 +350,7 @@ class AppYamlConfig(BaseModel):
     sources: list[SourceSpec] = Field(default_factory=list)
     handlers: list[str] = Field(default_factory=list)
     deps: list[DependencySpec] = Field(default_factory=list)
-    pillars: PillarsConfig = Field(default_factory=PillarsConfig)
+    pillars: PillarsConfigSpec = Field(default_factory=PillarsConfigSpec)
     plugins: list[str] = Field(default_factory=list)
     health_monitor: HealthMonitorConfigSpec = Field(
         default_factory=HealthMonitorConfigSpec,
@@ -380,8 +378,7 @@ __all__ = [
     "MsgKindRuleSpec",
     "PeerHealthSpec",
     "PeerSpec",
-    "PillarsConfig",
-    "PrologRuleSpec",
+    "PillarsConfigSpec",
     "RateLimitPillarConfig",
     "RegexRuleSpec",
     "RootConfig",

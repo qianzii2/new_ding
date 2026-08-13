@@ -2,6 +2,7 @@
 """日志高级特性测试 - 级别控制、分类、结构化异常.
 
 PR-20 日志体系改进测试覆盖.
+重构后: handler 挂在 root logger (只建一次), 子 logger 靠 propagate 冒泡.
 """
 
 from __future__ import annotations
@@ -40,29 +41,19 @@ class TestLogLevel:
         assert _parse_level("INVALID") == logging.INFO
 
     @staticmethod
-    def test_get_level_returns_debug_for_new_logger() -> None:
+    def test_get_level_returns_effective_level() -> None:
         logger = get_logger("test_level_check")
-        assert logger.level == logging.DEBUG
+        # logger 自身 level 为 NOTSET(0), 有效级别继承 root(DEBUG)
+        assert logger.getEffectiveLevel() == logging.DEBUG
 
     @staticmethod
-    def test_set_level_changes_handler_level() -> None:
-        logger = get_logger("test_set_level")
-        original_handlers = list(logger.handlers)
-        set_level("test_set_level", "WARNING")
+    def test_set_level_changes_logger_level() -> None:
+        logger = get_logger("test_set_level2")
+        set_level("test_set_level2", "WARNING")
         try:
-            for handler in logger.handlers:
-                if isinstance(handler, logging.StreamHandler) and not isinstance(
-                    handler, logging.FileHandler
-                ):
-                    assert handler.level == logging.WARNING
+            assert logger.level == logging.WARNING
         finally:
-            # 恢复原始级别
-            for handler in logger.handlers:
-                if hasattr(handler, "setLevel"):
-                    for h in original_handlers:
-                        if type(h) is type(handler):
-                            handler.setLevel(h.level)
-                            break
+            logger.setLevel(logging.NOTSET)
 
 
 class TestLogCategory:
@@ -102,21 +93,21 @@ class TestTraceIdInjection:
     """trace_id 注入测试."""
 
     @staticmethod
-    def test_logger_includes_trace_id_in_message(capsys: pytest.CaptureFixture) -> None:
+    def test_logger_includes_trace_id_in_message(caplog: pytest.LogCaptureFixture) -> None:
         """Logger 应该在日志消息中包含 trace_id."""
         logger = get_logger("test_trace_injection2")
         with TraceContext().use("test123"):
-            logger.info("Test message")
-        captured = capsys.readouterr()
-        assert "test123" in captured.err or "[test123]" in captured.err
+            with caplog.at_level(logging.INFO):
+                logger.info("Test message")
+        assert any("[test123]" in rec.getMessage() or rec.trace_id == "test123" for rec in caplog.records)
 
     @staticmethod
-    def test_trace_id_default_minus(capsys: pytest.CaptureFixture) -> None:
+    def test_trace_id_default_minus(caplog: pytest.LogCaptureFixture) -> None:
         """未设置 trace_id 时应使用 '-'."""
         logger = get_logger("test_trace_default2")
-        logger.info("Test without context")
-        captured = capsys.readouterr()
-        assert "-" in captured.err
+        with caplog.at_level(logging.INFO):
+            logger.info("Test without context")
+        assert any(rec.trace_id == "-" for rec in caplog.records)
 
     @staticmethod
     def test_trace_context_works() -> None:
@@ -131,17 +122,16 @@ class TestStructuredException:
     """结构化异常测试."""
 
     @staticmethod
-    def test_exception_log_contains_exc_info(capsys: pytest.CaptureFixture) -> None:
+    def test_exception_log_contains_exc_info(caplog: pytest.LogCaptureFixture) -> None:
         """异常日志应包含 exc_type 和 exc_msg."""
         logger = get_logger("test_exception2")
         try:
             raise ValueError("test error message")
         except ValueError:
-            logger.exception("An error occurred")
+            with caplog.at_level(logging.ERROR):
+                logger.exception("An error occurred")
 
-        captured = capsys.readouterr()
-        assert "ValueError" in captured.err
-        assert "test error message" in captured.err
+        assert any("ValueError" in rec.exc_text for rec in caplog.records if rec.exc_info)
 
 
 class TestLoggerSingleton:
@@ -161,27 +151,32 @@ class TestLoggerSingleton:
 
 
 class TestLoggerHandlers:
-    """Logger Handler 测试."""
+    """Logger Handler 测试 (重构后 handler 挂 root, 子 logger 冒泡)."""
 
     @staticmethod
-    def test_logger_has_console_handler() -> None:
-        logger = get_logger("test_console_handler")
+    def test_root_has_console_handler() -> None:
+        root = logging.getLogger()
         has_stream_handler = any(
             isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
-            for h in logger.handlers
+            for h in root.handlers
         )
-        assert has_stream_handler, "Logger should have console handler"
+        assert has_stream_handler, "root logger 应有 console handler"
 
     @staticmethod
-    def test_logger_has_file_handler() -> None:
-        logger = get_logger("test_file_handler")
-        has_file_handler = any(isinstance(h, logging.FileHandler) for h in logger.handlers)
-        assert has_file_handler, "Logger should have file handler"
+    def test_root_has_file_handler() -> None:
+        root = logging.getLogger()
+        has_file_handler = any(isinstance(h, logging.FileHandler) for h in root.handlers)
+        assert has_file_handler, "root logger 应有 file handler"
 
     @staticmethod
-    def test_logger_propagate_is_false() -> None:
+    def test_child_logger_has_no_own_handlers() -> None:
+        logger = get_logger("test_child_handlers")
+        assert logger.handlers == [], "子 logger 不应自挂 handler (handler 只在 root)"
+
+    @staticmethod
+    def test_logger_propagate_is_true() -> None:
         logger = get_logger("test_propagate")
-        assert logger.propagate is False
+        assert logger.propagate is True
 
 
 class TestModuleLevelOverride:

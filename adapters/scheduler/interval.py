@@ -20,7 +20,7 @@ from adapters.scheduler.base import (
     IntervalTriggerSpec,
     SchedulerSource,
 )
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef
 from corepkg.contracts.semantic import topic_from_type
 from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
@@ -347,7 +347,7 @@ class IntervalSource(SchedulerSource):
             text=spec.text,
             content=dict(spec.content),
             trace_id=new_trace_id(),
-            topic=topic_from_type(spec.env_type),
+            meta=SemanticMeta(topic=topic_from_type(spec.env_type)),
         )
 
     @override

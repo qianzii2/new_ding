@@ -209,7 +209,6 @@ class _TestHealthMonitorConfig:
         expect_equal(config.health_port, 8080)
         expect_equal(config.phi_threshold, 8.0)
         expect_equal(config.initial_history_size, 10)
-        expect_equal(config.on_dead, "")
         expect_equal(config.check_interval, 5.0)
 
 

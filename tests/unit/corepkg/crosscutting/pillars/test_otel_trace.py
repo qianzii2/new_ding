@@ -30,7 +30,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from app import App
-from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
+from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef, Target
 from corepkg.contracts.rule import KeywordRule
 from corepkg.contracts.semantic import IntentAction, topic_from_type
 from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
@@ -48,7 +48,7 @@ def _env(
         text="hi",
         source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
         sender_name=sender,
-        topic=topic_from_type(type_),
+        meta=SemanticMeta(topic=topic_from_type(type_)),
     )
 
 
@@ -143,7 +143,7 @@ class _TestOTelTracePillarBegin:
             msg_kind=MsgKind.TEXT,
             text="x",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
-            topic=None,
+            meta=None,
         )
         tid = pillar.begin(env)
         pillar.end(tid)
@@ -269,12 +269,14 @@ class _TestDispatchEmitsSpan:
         app.peers.register(bot)
         app.register_handler(h)
 
+        await app.start()
         await app.dispatch(_env(type_="order.query"))
         spans = exporter.get_finished_spans()
         expect_true(
             any(s.name == "dispatch.order.query" for s in spans),
             'any(s.name == "dispatch.order.query" for s in spans)',
         )
+        await app.stop()
 
     @staticmethod
     async def test_dispatch_use_otel_trace_false_no_span() -> None:
@@ -288,10 +290,12 @@ class _TestDispatchEmitsSpan:
         app.peers.register(bot)
         app.register_handler(h)
 
+        await app.start()
         await app.dispatch(_env(type_="order.query"))
         # 由于 use_otel_trace=False,exporter 收不到任何 span
         # 直接验证 app.container.trace is None
         expect_none(app.container.trace, "app.container.trace is None")
+        await app.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -309,7 +313,7 @@ class _TestPR8MessagingSemConv:
             msg_kind=MsgKind.TEXT,
             text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
-            topic=topic_from_type("order.query"),
+            meta=SemanticMeta(topic=topic_from_type("order.query")),
         )
         tid = pillar.begin(env)
         pillar.end(tid)
@@ -331,7 +335,7 @@ class _TestPR8MessagingSemConv:
             msg_kind=MsgKind.TEXT,
             text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
-            topic=None,
+            meta=None,
         )
         tid = pillar.begin(env)
         pillar.end(tid)
@@ -355,7 +359,7 @@ class _TestPR8MessagingSemConv:
                 msg_kind=MsgKind.TEXT,
                 text="hi",
                 source=SourceRef(kind=kind, name="bot"),
-                topic=None,
+                meta=None,
             )
             tid = pillar.begin(env)
             pillar.end(tid)
@@ -376,7 +380,7 @@ class _TestPR8MessagingSemConv:
             msg_kind=MsgKind.TEXT,
             text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
-            topic=topic_from_type("order.query"),
+            meta=SemanticMeta(topic=topic_from_type("order.query")),
         )
         tid = pillar.begin(env)
         pillar.end(tid)
@@ -404,7 +408,7 @@ class _TestPR8MessagingSemConv:
                 msg_kind=MsgKind.TEXT,
                 text="hi",
                 source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
-                topic=topic_from_type(type_str),
+                meta=SemanticMeta(topic=topic_from_type(type_str)),
             )
             tid = pillar.begin(env)
             pillar.end(tid)
@@ -427,7 +431,7 @@ class _TestPR8MessagingSemConv:
             msg_kind=MsgKind.TEXT,
             text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
-            topic=topic_from_type("custom.thing"),
+            meta=SemanticMeta(topic=topic_from_type("custom.thing")),
         )
         tid = pillar.begin(env)
         pillar.end(tid)
@@ -449,7 +453,7 @@ class _TestPR8MessagingSemConv:
             msg_kind=MsgKind.TEXT,
             text="hi",
             source=SourceRef(kind=SourceKind.DINGTALK, name="bot"),
-            topic=topic_from_type("order.query"),
+            meta=SemanticMeta(topic=topic_from_type("order.query")),
         )
         tid = pillar.begin(env)
         pillar.end(tid)

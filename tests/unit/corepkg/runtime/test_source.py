@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""StubSource 双能力测试."""
+"""StubSource 双向能力 + backpressure 策略测试."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef, Target
 from corepkg.runtime.source import StubSource
 from tests.unit.corepkg.asserts import (
     expect_equal,
-    expect_false,
     expect_none,
     expect_not_none,
     expect_true,
@@ -79,22 +78,15 @@ class _TestStubSourceSink:
 
 
 # ---------------------------------------------------------------------------
-# PR-9a:use_anyio 切换 MemoryObjectStream
+# StubSource 统一 anyio MemoryObjectStream
 # ---------------------------------------------------------------------------
 
 
-class _TestStubSourceAnyioFlag:
+class _TestStubSourceStream:
     @staticmethod
-    async def test_use_anyio_default_false() -> None:
-        """默认 use_anyio=False,行为兼容老路径."""
+    async def test_start_creates_stream() -> None:
+        """start 后创建 MemoryObjectStream, enqueue / dispatch 正常工作."""
         src = StubSource("s")
-        expect_false(vars(src)["_use_anyio"], "StubSource 默认不启用 anyio")
-
-    @staticmethod
-    async def test_use_anyio_true_uses_memory_stream() -> None:
-        """use_anyio=True 装 MemoryObjectStream,enqueue / dispatch 仍工作."""
-        src = StubSource("s", use_anyio=True)
-        expect_true(vars(src)["_use_anyio"], "StubSource 应启用 anyio")
         expect_none(vars(src)["_send_stream"], "启动前不应创建发送流")  # start 之前没装
 
         seen: list[Envelope] = []
@@ -112,7 +104,6 @@ class _TestStubSourceAnyioFlag:
             )
             src.enqueue(env)
 
-            # 等 dispatch 跑完
             for _ in range(_MAX_DISPATCH_ATTEMPTS):
                 if seen:
                     break
@@ -123,14 +114,8 @@ class _TestStubSourceAnyioFlag:
             await src.stop()
 
     @staticmethod
-    async def test_use_anyio_enqueue_without_start_raises() -> None:
-        src = StubSource("s", use_anyio=True)
-        with pytest.raises(RuntimeError, match="未启动"):
-            src.enqueue(Envelope())
-
-    @staticmethod
-    async def test_use_anyio_stop_closes_streams() -> None:
-        src = StubSource("s", use_anyio=True)
+    async def test_stop_closes_streams() -> None:
+        src = StubSource("s")
         seen: list[Envelope] = []
 
         async def dispatch(env: Envelope) -> None:
@@ -139,14 +124,13 @@ class _TestStubSourceAnyioFlag:
         await src.start(dispatch)
         expect_not_none(vars(src)["_send_stream"], "启动后应创建发送流")
         await src.stop()
-        # stop 后 stream 被清空
         expect_none(vars(src)["_send_stream"], "发送流应被清空")
         expect_none(vars(src)["_recv_stream"], "接收流应被清空")
 
     @staticmethod
-    async def test_use_anyio_multiple_enqueues() -> None:
-        """Anyio 路径能处理多条 enqueue."""
-        src = StubSource("s", use_anyio=True)
+    async def test_multiple_enqueues() -> None:
+        """能处理多条 enqueue."""
+        src = StubSource("s")
 
         seen: list[Envelope] = []
 
@@ -172,7 +156,7 @@ class _TestStubSourceAnyioFlag:
 
 
 # ---------------------------------------------------------------------------
-# PR-10:backpressure 策略
+# backpressure 策略
 # ---------------------------------------------------------------------------
 
 
@@ -200,14 +184,11 @@ class _SlowDispatch:
         await asyncio.sleep(self.sleep)
 
 
-class _TestStubSourceBackpressureAnyio:
+class _TestStubSourceBackpressure:
     @staticmethod
     async def test_block_strategy_no_drops_when_full() -> None:
-        """block:核心语义 -- dropped_count 必须为 0(即使 stream 满).
-
-        简化实现:无法原地扩 stream 时,容忍(测试场景).
-        """
-        src = StubSource(use_anyio=True, backpressure="block")
+        """block:核心语义 -- dropped_count 必须为 0(即使 stream 满)."""
+        src = StubSource(backpressure="block")
         src.set_buffer_size(2)
 
         dispatch = _SlowDispatch(sleep=0.1)
@@ -215,7 +196,6 @@ class _TestStubSourceBackpressureAnyio:
         try:
             for i in range(5):
                 src.enqueue(Envelope(id=f"e{i}", type="x"))
-            # block 策略:不应显式 drop
             expect_equal(src.dropped_count, 0, "src.dropped_count == 0")
         finally:
             await src.stop()
@@ -223,7 +203,7 @@ class _TestStubSourceBackpressureAnyio:
     @staticmethod
     async def test_drop_strategy_drops_when_full() -> None:
         """drop:stream 满时丢消息."""
-        src = StubSource(use_anyio=True, backpressure="drop")
+        src = StubSource(backpressure="drop")
         src.set_buffer_size(1)
 
         dispatch = _SlowDispatch(sleep=0.5)
@@ -232,7 +212,6 @@ class _TestStubSourceBackpressureAnyio:
             # 不消费,塞 5 条 -> 至少丢 4 条
             for i in range(5):
                 src.enqueue(Envelope(id=f"e{i}", type="x"))
-            # drop 策略:dropped_count > 0
             expect_true(src.dropped_count > 0, "drop 策略应丢弃溢出消息")
         finally:
             await src.stop()
@@ -240,7 +219,7 @@ class _TestStubSourceBackpressureAnyio:
     @staticmethod
     async def test_signal_strategy_increments_counter() -> None:
         """signal:stream 满时记 signal_count."""
-        src = StubSource(use_anyio=True, backpressure="signal")
+        src = StubSource(backpressure="signal")
         src.set_buffer_size(1)
 
         dispatch = _SlowDispatch(sleep=0.5)
@@ -248,7 +227,6 @@ class _TestStubSourceBackpressureAnyio:
         try:
             for i in range(5):
                 src.enqueue(Envelope(id=f"e{i}", type="x"))
-            # signal 策略:signal_count > 0
             expect_true(src.signal_count > 0, "signal 策略应增加信号计数")
             # signal 不 drop,但仍走 send -> dropped_count 应是 0
             expect_equal(src.dropped_count, 0, "src.dropped_count == 0")
@@ -259,7 +237,7 @@ class _TestStubSourceBackpressureAnyio:
     async def test_block_default_when_no_overflow() -> None:
         """Stream 未满时三种策略行为相同."""
         for strat in ("block", "drop", "signal"):
-            src = StubSource(use_anyio=True, backpressure=strat)
+            src = StubSource(backpressure=strat)
             src.set_buffer_size(100)
             seen: list[Envelope] = []
 
@@ -282,8 +260,8 @@ class _TestStubSourceBackpressureAnyio:
                 await src.stop()
 
 
-TestStubSourceAnyioFlag = _TestStubSourceAnyioFlag
-TestStubSourceBackpressureAnyio = _TestStubSourceBackpressureAnyio
+TestStubSourceStream = _TestStubSourceStream
+TestStubSourceBackpressure = _TestStubSourceBackpressure
 TestStubSourceBackpressureValidation = _TestStubSourceBackpressureValidation
 TestStubSourceProduce = _TestStubSourceProduce
 TestStubSourceSink = _TestStubSourceSink

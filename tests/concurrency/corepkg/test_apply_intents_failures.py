@@ -149,12 +149,12 @@ class TestNonSendingIntents:
         )
 
 
-class TestAnyioFailure:
+class TestFanoutAggregatesExceptions:
     @staticmethod
-    async def test_anyio_aggregates_exceptions() -> None:
-        """use_anyio=True 路径下,所有 intent 都被执行,失败被汇总。"""
+    async def test_fanout_aggregates_exceptions() -> None:
+        """并发 fan-out 下,所有 intent 都被执行,失败被汇总."""
         peer = _RaisingPeer("bot")
         intents = [_send_intent(f"e{i}") for i in range(5)]
-        result = await apply_intents(intents, peers=_Registry(peer), use_anyio=True)
-        expect_equal(result.failed, 5, "TaskGroup 路径应把所有失败聚合")
+        result = await apply_intents(intents, peers=_Registry(peer))
+        expect_equal(result.failed, 5, "应把所有失败聚合")
         expect_equal(result.succeeded, 0, "应无成功项")

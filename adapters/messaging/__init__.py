@@ -2,7 +2,7 @@
 """Messaging — 消息收发适配器.
 
 Protocol:
-    - MessageChannel (corepkg.runtime.ports)
+    - CoreChannel + 10 个 Capability (corepkg.runtime.ports)
     - EventStream (corepkg.runtime.ports)
 
 实现:

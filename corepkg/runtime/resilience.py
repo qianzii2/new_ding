@@ -7,10 +7,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import random
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+import anyio
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -189,6 +190,12 @@ class CircuitBreakerRegistry:
             CB 实例永远没有 Python wrapper 操作它的状态, record_success /
             record_failure 都作用在新建的孤儿 CB 上, 真正的 registry 状态被孤立.
             现在直接复用 Rust registry 返回的 CB, 保留 ``name`` 引用方便日志.
+
+        @note 安全性: Rust ``_RustCircuitBreakerRegistry.get_or_create`` 的类型
+        签名保证永不返回 ``None`` (Rust 返回 ``CircuitBreaker`` 而非
+        ``Option<CircuitBreaker>``). 因此 ``cb`` 不会是 ``None``,
+        ``wrapper._cb`` 始终有效, 后续 ``can_proceed()`` 等调用安全.
+        历史审查中曾担忧 Rust 返回 ``None`` 导致 crash, 实际不可能发生.
         """
         # 缓存命中直接返回; Rust 端的同名 CB 也是同一个实例, 无副作用.
         cached = self._cache.get(name)
@@ -372,7 +379,7 @@ async def with_retry[T](
                 raise
 
             delay = cfg.calculate_delay(attempt)
-            await asyncio.sleep(delay)
+            await anyio.sleep(delay)
         else:
             if circuit_breaker:
                 await circuit_breaker.record_success()

@@ -63,10 +63,6 @@ class TestCorecoreAllContract:
             "create_circuit_breaker",
             "create_circuit_breaker_registry",
             "Envelope",
-            "envelope_to_bytes",
-            "bytes_to_envelope",
-            "envelopes_to_bytes",
-            "bytes_to_envelopes",
         }
         for name in expected:
             expect_true(
