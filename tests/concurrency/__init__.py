@@ -17,4 +17,10 @@ GC/TTL 边界等"难以稳定重现"的故障。这些用例:
 
 from __future__ import annotations
 
+import pytest
+
+# 包级 marker：本目录所有测试默认标记为 concurrency，使 `pytest -m concurrency`
+# 能正确筛选（曾只写 docstring 声称有 pytestmark、实际缺失，导致 -m 漏收）。
+pytestmark = pytest.mark.concurrency
+
 __all__: list[str] = []

@@ -625,17 +625,10 @@ trace.end(trace_id)
 
 ## 十四、配置参考
 
-### 14.1 CUE Schema（推荐）
+### 14.1 app.yaml
 
-使用 CUE 进行配置验证：
-
-```bash
-cue eval -c -d AppConfig configs/schema/app.cue
-```
-
-参考 `configs/schema/app.cue` 了解完整的配置结构。
-
-### 14.2 app.yaml（传统方式）
+配置 schema 以 `app/schemas.py` (Pydantic, `extra="forbid"`) 为唯一权威，示例见
+`configs/app.yaml.example`。
 
 ```yaml
 app:
@@ -648,8 +641,6 @@ app:
       enabled: true
     rate_limit:
       max_per_minute: 60
-    serialization:
-      storage_format: json
   health_monitor:
     enabled: true
     self_node_id: "middleware"
@@ -657,13 +648,6 @@ app:
     phi_threshold: 8.0
     check_interval: 5.0
     peers: []
-
-  resilience:
-    use_resilience: true
-    circuit_failure_threshold: 5
-    circuit_recovery_timeout: 30.0
-    retry_max_attempts: 3
-    retry_base_delay: 1.0
 ```
 
 ---

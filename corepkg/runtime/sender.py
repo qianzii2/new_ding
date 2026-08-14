@@ -95,44 +95,26 @@ class SendResult:
     failed: int = 0
     errors: dict[str, str] = field(default_factory=dict)
     deliveries: tuple[DeliveryResult, ...] = ()
-    # PR #3 Option A: 内部累积列表,用于 merge 时的 O(1) append
-    # _pending 是实现细节,不在公开 API 暴露; 初始化为 None 表示"无累积".
-    # merge() 检测到 _pending 非空时把 deliveries 合并进去,避免 tuple concat.
-    _pending: tuple[DeliveryResult, ...] | None = field(default=None, repr=False)
 
     def merge(self, other: SendResult) -> SendResult:
         """合并另一个 SendResult.
 
-        PR #3 Option A 优化: 若 self._pending 非空,先把 _pending 与 self.deliveries
-        合并到列表,再做 tuple concat. 这样多轮 merge 只产生 O(N) tuple 操作,
-        而不是 O(N²) 的逐轮 concat.
+        succeeded/failed 相加, errors 以 other 覆盖 self, deliveries 元组拼接.
 
-        不破坏 frozen=True 语义: _pending 是私有字段,外部不可见;dataclass.__repr__
-        已通过 repr=False 隐藏; 公开 API (succeeded/failed/errors/deliveries) 完全不变.
+        注意(勿重蹈覆辙): 此处曾引入 ``_pending`` 私有字段做所谓 "O(1) append" 优化
+        (PR #3 Option A), 但实现把 ``_pending`` 与 ``deliveries`` 指向同一 tuple, 导致
+        下一轮 merge 重复累加, deliveries 长度按 2^n - 1 指数膨胀 (数据失真 + 内存爆炸).
+        该优化收益微乎其微 (deliveries 规模 = fan-out 的 intent 数), 已彻底移除,
+        回归简单、正确的 tuple 拼接. 勿再为微优化重引入类似状态.
         """
-        # 合并 pending (如果有) 与当前 deliveries
-        if self._pending is not None:
-            # 把 pending + deliveries 合并到列表,避免 tuple concat
-            accumulated: list[DeliveryResult] = list(self._pending)
-            accumulated.extend(self.deliveries)
-        else:
-            accumulated = list(self.deliveries)
-        accumulated.extend(other.deliveries)
-
-        # 合并 errors dict: other 覆盖 self (与原实现 {**self, **other} 语义一致)
         merged_errors = dict(self.errors)
         merged_errors.update(other.errors)
-
-        # 最终 tuple: 只 concat 这一次 (N 轮 merge 只产生 1 次 O(N) tuple 构造)
-        merged_deliveries = tuple(accumulated)
 
         return SendResult(
             succeeded=self.succeeded + other.succeeded,
             failed=self.failed + other.failed,
             errors=merged_errors,
-            deliveries=merged_deliveries,
-            # 继续携带 pending 让后续 merge 复用列表累积逻辑
-            _pending=merged_deliveries,
+            deliveries=self.deliveries + other.deliveries,
         )
 
 

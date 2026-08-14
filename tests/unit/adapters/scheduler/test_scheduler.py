@@ -655,7 +655,7 @@ class _TestSchedulerSourceHealth:
 
 # 测试用 Mock Storage
 class _MockStorage:
-    """测试用存储实现."""
+    """测试用存储实现 (遵循 Storage 协议: save/load/delete)."""
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
@@ -663,11 +663,8 @@ class _MockStorage:
     async def save(self, key: str, data: Any) -> None:
         self._data[key] = data
 
-    async def get(self, key: str) -> Any | None:
+    async def load(self, key: str) -> Any | None:
         return self._data.get(key)
-
-    async def set(self, key: str, data: Any) -> None:
-        self._data[key] = data
 
     async def delete(self, key: str) -> None:
         self._data.pop(key, None)

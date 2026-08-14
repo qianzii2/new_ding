@@ -15,8 +15,15 @@ pytest_add_cli_args = ["-c", "tools/quality/mutmut_pytest.ini"]
 pytest_add_cli_args_test_selection = ["tests/unit/corepkg/contracts/"]
 
 [tool.deptry]
+# DEP001 (缺失依赖) 与 DEP003 (传递依赖) 均关闭:
+# - DEP003: 钉钉 SDK 需要代码直接 import 其传递依赖 (alibabacloud-tea-openapi/
+#   alibabacloud-tea-util), deptry 会误报为"不应直接导入".
+# - DEP001: 根因是 pyproject.toml 无 [project.dependencies] (依赖全在 requirements*.txt),
+#   deptry 无法可靠地把 requirements.txt 当作依赖来源, 恢复 DEP001 会误报
+#   asyncpg 等"缺失"(实测 asyncpg 已声明在 requirements.txt 仍被报缺失).
+#   正确解法是先把依赖迁入 [project.dependencies] 再恢复 DEP001, 属待办项.
 ignore = ["DEP003", "DEP001"]
-exclude = [".venv", "tests_old", "build", "dist", "downloads", "logs", "monitoring", "tests", "corecore", "docs"]
+exclude = [".venv", "build", "dist", "downloads", "logs", "monitoring", "tests", "corecore"]
 
 [tool.pyright]
 reportIncompatibleMethodOverride = false

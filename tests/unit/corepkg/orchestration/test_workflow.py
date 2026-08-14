@@ -128,6 +128,25 @@ class _TestWorkflowDecorator:
         expect_len(wf.steps, 2, "workflow collects 2 steps")
 
     @staticmethod
+    def test_workflow_decorator_preserves_declaration_order() -> None:
+        """Step 应按类属性声明顺序收集, 而非字母序.
+
+        回归: 曾用 dir(cls) (字母序) 收集 Step, 导致 Saga 执行/补偿顺序错乱.
+        """
+
+        @workflow(name="order_flow")
+        class MyWorkflow:
+            step_zeta = Step(name="zeta", topic=None, run=_noop, compensate=_compensate)
+            step_alpha = Step(name="alpha", topic=None, run=_noop, compensate=_compensate)
+
+        wf = MyWorkflow.__workflow__
+        expect_equal(
+            [s.name for s in wf.steps],
+            ["zeta", "alpha"],
+            "Step 按声明顺序收集 (zeta 声明在前, 不应被字母序重排为 alpha 在前)",
+        )
+
+    @staticmethod
     def test_workflow_decorator_uses_class_name_as_default() -> None:
         """未指定 name 时使用类名."""
 

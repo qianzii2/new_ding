@@ -26,6 +26,7 @@ downloads/
 .cache/
 .coverage
 htmlcov/
+.codegraph/
 
 # pytest 内置 cache（默认目录；当前 pytest.ini 已重定向到 .cache/pytest，但留作兜底）
 .pytest_cache/
@@ -47,6 +48,7 @@ corecore/target/
 corecore/Cargo.lock
 corecore/.venv/
 corecore/.benchmarks/
+corecore/dist/
 
 # Corecore benchmark 产物（本地生成的快照/历史，自动忽略避免污染 git status）
 corecore/benchmarks/*_baseline.json
@@ -62,4 +64,10 @@ corecore/benchmarks/init_baseline.json
 *.orig
 
 # uv
+# 注意: pyproject.toml 目前没有 [project.dependencies]（依赖以 requirements*.txt 为
+# 权威），因此 uv.lock 只会生成残缺的 virtual-only 锁文件，无实际锁定意义。
+# 待依赖迁入 pyproject.toml 并 `uv lock` 后再移除本忽略规则、让 uv.lock 入库。
 uv.lock
+
+# Watchdog 编译产物（二进制不入库，构建命令见 watchdog/README.md）
+watchdog/*.exe

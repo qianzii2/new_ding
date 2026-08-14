@@ -190,19 +190,19 @@ class MySqlClient(DbClient):
                 if self._metrics:
                     self._metrics.record_connection_acquired(duration=time.monotonic() - acquire_start)
 
-            timeout_val = timeout or self._read_timeout
-            await asyncio.wait_for(cur.execute(sql, params), timeout=timeout_val)
-            rows = await cur.fetchall()
-            columns = [desc[0] for desc in cur.description] if cur.description else []
+                timeout_val = timeout or self._read_timeout
+                await asyncio.wait_for(cur.execute(sql, params), timeout=timeout_val)
+                rows = await cur.fetchall()
+                columns = [desc[0] for desc in cur.description] if cur.description else []
 
-            # polars 直接从行元组创建，避免 list() 复制开销
-            import polars as _pl
+                # polars 直接从行元组创建，避免 list() 复制开销
+                import polars as _pl
 
-            if rows:
-                df = _pl.DataFrame(rows, schema=columns, orient="row")
-            else:
-                df = _pl.DataFrame(schema=columns)
-            result = DbResult.from_polars(df, columns)
+                if rows:
+                    df = _pl.DataFrame(rows, schema=columns, orient="row")
+                else:
+                    df = _pl.DataFrame(schema=columns)
+                result = DbResult.from_polars(df, columns)
 
         except Exception as exc:
             mapped = self._map_error(exc, sql, params)

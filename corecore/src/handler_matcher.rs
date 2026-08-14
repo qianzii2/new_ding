@@ -65,8 +65,15 @@ pub struct SpecRuleInput {
 struct RuleGroup {
     text_rule_indices: Vec<usize>,
     type_rule_indices: Vec<usize>,
+    /// rule dict 里的 `kind="source"` 规则（source 为 None 时**不命中**）。
     source_rule_indices: Vec<usize>,
     msg_kind_rule_indices: Vec<usize>,
+    /// 顶层 `sources`/`source_names` 约束（来自 compile_spec 参数）。
+    /// 语义与 source_rule_indices 相反：source 为 None 时**不生效（视为命中）**，
+    /// 对齐 Python `_python_match` 的 `if env.source is not None` 过滤。
+    spec_source_kinds: Vec<String>,
+    spec_source_names: Vec<String>,
+    has_spec_source: bool,
 }
 
 /// 编译后的 HandlerSpec, 保存在 Rust 侧的 matcher 里.
@@ -276,8 +283,10 @@ fn check_group_match(
     group: &RuleGroup,
     hits: &[bool],
     msg_kind: Option<&str>,
-    has_source: bool,
+    source_kind: Option<&str>,
+    source_name: Option<&str>,
 ) -> bool {
+    let has_source = source_kind.is_some() || source_name.is_some();
     // text 规则检查（unsafe 索引: idx < num_rules，hits.len() == num_rules）
     {
         let slice = group.text_rule_indices.as_slice();
@@ -306,8 +315,11 @@ fn check_group_match(
         }
     }
 
-    // source 规则检查
-    if !group.source_rule_indices.is_empty() && has_source {
+    // rule dict 里的 source 规则检查（对齐 Python _SourceRule：无 source 时不命中）
+    if !group.source_rule_indices.is_empty() {
+        if !has_source {
+            return false;
+        }
         let slice = group.source_rule_indices.as_slice();
         let mut i = 0;
         while i < slice.len() {
@@ -316,6 +328,21 @@ fn check_group_match(
                 return false;
             }
             i += 1;
+        }
+    }
+
+    // 顶层 sources/source_names 约束检查（对齐 Python _python_match：
+    // env.source 为 None 时跳过=命中；存在时逐项检查 kind/name）
+    if group.has_spec_source && has_source {
+        if !group.spec_source_kinds.is_empty()
+            && source_kind.map_or(true, |k| !group.spec_source_kinds.iter().any(|sk| sk == k))
+        {
+            return false;
+        }
+        if !group.spec_source_names.is_empty()
+            && source_name.map_or(true, |n| !group.spec_source_names.iter().any(|sn| sn == n))
+        {
+            return false;
         }
     }
 
@@ -344,7 +371,8 @@ fn check_spec_match(
     spec: &CompiledSpec,
     hits: &[bool],
     msg_kind: Option<&str>,
-    has_source: bool,
+    source_kind: Option<&str>,
+    source_name: Option<&str>,
 ) -> bool {
     if spec.groups.is_empty() {
         // 空规则 spec 匹配所有信封（与 Python 行为一致）
@@ -352,7 +380,7 @@ fn check_spec_match(
     }
     spec.groups
         .iter()
-        .any(|g| check_group_match(g, hits, msg_kind, has_source))
+        .any(|g| check_group_match(g, hits, msg_kind, source_kind, source_name))
 }
 
 #[inline]
@@ -360,14 +388,15 @@ fn specs_matching(
     all_specs: &[CompiledSpec],
     hits: &[bool],
     msg_kind: Option<&str>,
-    has_source: bool,
+    source_kind: Option<&str>,
+    source_name: Option<&str>,
 ) -> Vec<u64> {
     // 探索式 unsafe 优化 round 5:
     // 经验上匹配到的 spec 数量通常为 0-2，避免预分配 8 造成的 Vec 容量浪费。
     let mut out: Vec<u64> = Vec::new();
     for spec in all_specs {
         // check_spec_match 内部对空 groups 的 spec 直接判定命中（与 Python 行为一致）。
-        if check_spec_match(spec, hits, msg_kind, has_source) {
+        if check_spec_match(spec, hits, msg_kind, source_kind, source_name) {
             out.push(spec.spec_id);
         }
     }
@@ -409,8 +438,11 @@ fn eval_hits_into_internal(
             RuleType::Keyword | RuleType::Regex => rule.is_match_text(&lowered, text),
             RuleType::Type => rule.is_match_type(type_str),
             RuleType::Source => {
+                // 与 Python _SourceRule.matches 一致: env.source 为 None 时不命中
+                // (曾在此返回 true, 导致带 sources 约束的 handler 在无 source 的
+                //  envelope 上被 Rust 错误命中, 而 Python 回退不命中 —— 语义漂移).
                 if !has_source {
-                    true
+                    false
                 } else {
                     rule.is_match_source(source_kind, source_name)
                 }
@@ -482,17 +514,13 @@ impl PyHandlerMatcher {
                 add_rule_to_group(&mut engine, &input, &mut group, &mut has_regex)?;
             }
             if has_source_constraint {
-                let input = SpecRuleInput {
-                    kind: "source".to_string(),
-                    keywords: Vec::new(),
-                    case_sensitive: false,
-                    pattern: String::new(),
-                    type_pattern: String::new(),
-                    source_kinds: source_kinds.clone(),
-                    source_names: source_names_vec.clone(),
-                    msg_kinds: Vec::new(),
-                };
-                add_rule_to_group(&mut engine, &input, &mut group, &mut has_regex)?;
+                // 顶层 sources/source_names 约束单独存到 RuleGroup 字段，而非注入为
+                // source 规则 —— 两者的 source=None 语义相反（顶层约束"不生效=命中"，
+                // rule dict 的 source 规则"不命中"），混进 source_rule_indices 会导致
+                // 顶层约束在无 source 的 envelope 上被误判为不命中。
+                group.spec_source_kinds = source_kinds.clone();
+                group.spec_source_names = source_names_vec.clone();
+                group.has_spec_source = true;
             }
             groups.push(group);
         }
@@ -535,7 +563,6 @@ impl PyHandlerMatcher {
         source_kind: Option<&str>,
         source_name: Option<&str>,
     ) -> Vec<u64> {
-        let has_source = source_kind.is_some() || source_name.is_some();
         // 单次 engine.read() 拿 rules.len() 同时借用 rules
         let hits = {
             let engine = self.engine.read();
@@ -546,7 +573,7 @@ impl PyHandlerMatcher {
         };
         // ArcSwap 读路径：load 一次快照，无需拿锁
         let specs_guard = self.specs.load();
-        let result = specs_matching(&specs_guard, &hits, msg_kind, has_source);
+        let result = specs_matching(&specs_guard, &hits, msg_kind, source_kind, source_name);
         drop(specs_guard);
         self.return_hits_buffer(hits);
         result
@@ -561,7 +588,6 @@ impl PyHandlerMatcher {
         source_kind: Option<&str>,
         source_name: Option<&str>,
     ) -> Vec<(u64, Vec<String>, String, Vec<(i64, i64)>)> {
-        let has_source = source_kind.is_some() || source_name.is_some();
         // 单次 engine.read() 拿 rules.len() 同时借用 rules
         let hits = {
             let engine = self.engine.read();
@@ -577,7 +603,7 @@ impl PyHandlerMatcher {
 
         let matched_specs: Vec<&CompiledSpec> = specs
             .iter()
-            .filter(|spec| check_spec_match(spec, &hits, msg_kind, has_source))
+            .filter(|spec| check_spec_match(spec, &hits, msg_kind, source_kind, source_name))
             .collect();
 
         let mut out: Vec<(u64, Vec<String>, String, Vec<(i64, i64)>)> =

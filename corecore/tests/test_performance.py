@@ -51,6 +51,8 @@ def measure(func: Callable, iterations: int = 5) -> float:
 class TestRuleEnginePerformance:
     """RuleEngine 性能测试"""
 
+    pytestmark = pytest.mark.benchmark
+
     def test_match_batch_performance(self):
         """验证 match_batch 基本性能"""
         engine = RuleEngine(cache_capacity=10000)
@@ -97,6 +99,8 @@ class TestRuleEnginePerformance:
 class TestIdempotencyPerformance:
     """IdempotencyStore 性能测试"""
 
+    pytestmark = pytest.mark.benchmark
+
     def test_claim_batch_performance(self):
         """验证 claim_batch 基本性能"""
         def run():
@@ -128,6 +132,8 @@ class TestIdempotencyPerformance:
 class TestRateLimiterPerformance:
     """RateLimiter 性能测试"""
 
+    pytestmark = pytest.mark.benchmark
+
     def test_sliding_window_check_batch_performance(self):
         """验证 SlidingWindowRateLimiter.check_batch 基本性能"""
         def run():
@@ -157,6 +163,8 @@ class TestRateLimiterPerformance:
 
 class TestEnvelopePerformance:
     """Envelope 性能测试"""
+
+    pytestmark = pytest.mark.benchmark
 
     def test_to_json_performance(self):
         """验证 to_json 基本性能"""
@@ -203,6 +211,8 @@ class TestEnvelopePerformance:
 
 class TestIntegrationPerformance:
     """集成场景性能测试"""
+
+    pytestmark = pytest.mark.benchmark
 
     def test_message_pipeline_performance(self):
         """验证完整消息处理管道基本性能"""

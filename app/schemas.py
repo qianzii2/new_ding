@@ -179,15 +179,6 @@ class RateLimitPillarConfig(BaseModel):
     max_per_minute: int = 30
 
 
-class SerializationConfig(BaseModel):
-    """序列化配置."""
-
-    model_config = ConfigDict(extra="forbid")
-    storage_format: Literal["json"] = "json"
-    # 是否在日志中记录序列化格式选择
-    log_format: bool = False
-
-
 class PillarsConfigSpec(BaseModel):
     """Pillars 整体配置 (YAML schema).
 
@@ -197,6 +188,10 @@ class PillarsConfigSpec(BaseModel):
     @note: 历史上有审查者误判两处 ``PillarsConfig`` 同名不同义.
     实际上 schema 版已命名为 ``PillarsConfigSpec`` (带 Spec 后缀),
     与运行时 ``PillarsConfig`` 明确区分, 不会混淆.
+
+    注: 曾存在 ``serialization`` 字段 (SerializationConfig), 但运行时
+    (config_loader/_container) 从不消费它 —— FlatBuffers 已删除后序列化只剩
+    JSON 一条路径, 该配置无意义, 已连同 SerializationConfig 一并删除.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -205,9 +200,6 @@ class PillarsConfigSpec(BaseModel):
     )
     rate_limit: RateLimitPillarConfig = Field(
         default_factory=RateLimitPillarConfig,
-    )
-    serialization: SerializationConfig = Field(
-        default_factory=SerializationConfig,
     )
 
 
@@ -383,7 +375,6 @@ __all__ = [
     "RegexRuleSpec",
     "RootConfig",
     "RuleSpec",
-    "SerializationConfig",
     "SourceRuleSpec",
     "SourceSpec",
     "TargetSpec",

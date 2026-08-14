@@ -125,7 +125,6 @@ pub struct PyTraceWriter {
     bytes_written: AtomicU64,
     records_written: AtomicU64,
     flush_every: u64,
-    record_count: AtomicU64,
 }
 
 impl PyTraceWriter {
@@ -174,13 +173,17 @@ impl PyTraceWriter {
                 root
             )));
         }
+        let flush_every = flush_every.unwrap_or(1000);
+        if flush_every == 0 {
+            // flush_every=0 会在 write() 的 `count % flush_every` 处除零 panic。
+            return Err(PyValueError::new_err("flush_every 必须 > 0"));
+        }
         Ok(Self {
             root: path,
             inner: RwLock::new(None),
             bytes_written: AtomicU64::new(0),
             records_written: AtomicU64::new(0),
-            flush_every: flush_every.unwrap_or(1000),
-            record_count: AtomicU64::new(0),
+            flush_every,
         })
     }
 
@@ -232,7 +235,9 @@ impl PyTraceWriter {
                 .map_err(|e| PyValueError::new_err(format!("写入失败: {}", e)))?;
 
             self.bytes_written.fetch_add(record.len() as u64, Ordering::Relaxed);
-            let count = self.record_count.fetch_add(1, Ordering::Relaxed) + 1;
+            // 直接用 records_written 同时承担"已写记录计数"与 flush 节流判断，
+            // 曾另设 record_count 字段但从不递增 records_written，导致其恒为 0。
+            let count = self.records_written.fetch_add(1, Ordering::Relaxed) + 1;
             if count % self.flush_every == 0 {
                 writer.flush().map_err(|e| {
                     PyValueError::new_err(format!("flush 失败: {}", e))

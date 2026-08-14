@@ -164,9 +164,10 @@ impl PyTtlCache {
                 }
             };
             if Instant::now() >= expires_at {
-                // 过期 → 驱逐
-                guard.lru.pop(key);
-                guard.expires.remove(key);
+                // 过期 → 驱逐（用 remove_entry 统一维护 key_list/key_to_idx；
+                // 曾只 pop lru + remove expires，导致 keys() 返回已删 key、
+                // 同 key 再 set 时 key_list 产生孤儿条目、key_to_idx 残留悬空下标）
+                Self::remove_entry(&mut guard, key);
                 guard.stats.evictions_ttl += 1;
                 guard.stats.misses += 1;
                 (false, py.None())
@@ -244,36 +245,29 @@ impl PyTtlCache {
             let now = Instant::now();
             let expires_at = now + ttl;
 
-            // 仅在容量接近上限时驱逐过期项（避免每次 set 都全表扫描）
-            if guard.lru.len() + 1 >= guard.max_size.get() {
-                Self::evict_expired_inner(&mut guard, now);
-            }
+            // 检查是否是新 key（用于 key_list 维护；必须在驱逐前判断，
+            // 因为驱逐会改变 expires 状态）
+            let is_new = !guard.expires.contains_key(&key_out);
 
-            // LRU 驱逐（收集被驱逐的 key, hook 处理在锁外做）
+            // 仅当是新 key 且容量将超限时才驱逐（曾无条件驱逐，导致 set 一个
+            // 已存在的 key 也会误删最旧条目）
             let mut evicted_keys: Vec<String> = Vec::new();
-            while guard.lru.len() >= guard.max_size.get() {
-                if let Some((evicted_key, _evicted_entry)) = guard.lru.pop_lru() {
-                    guard.expires.remove(&evicted_key);
-                    // O(1) swap-remove via key_to_idx
-                    if let Some(idx) = guard.key_to_idx.remove(&evicted_key) {
-                        let last = guard.key_list.len() - 1;
-                        if idx != last {
-                            // SAFETY: idx < last
-                            let moved_key = unsafe { guard.key_list.get_unchecked(last).clone() };
-                            unsafe { *guard.key_list.get_unchecked_mut(idx) = moved_key.clone() };
-                            guard.key_to_idx.insert(moved_key, idx);
-                        }
-                        guard.key_list.pop();
+            if is_new {
+                if guard.lru.len() + 1 >= guard.max_size.get() {
+                    Self::evict_expired_inner(&mut guard, now);
+                }
+                // LRU 驱逐（收集被驱逐的 key, hook 处理在锁外做）
+                while guard.lru.len() >= guard.max_size.get() {
+                    if let Some((evicted_key, _evicted_entry)) = guard.lru.pop_lru() {
+                        Self::remove_indexes(&mut guard, &evicted_key);
+                        guard.stats.evictions_lru += 1;
+                        evicted_keys.push(evicted_key);
+                    } else {
+                        break;
                     }
-                    guard.stats.evictions_lru += 1;
-                    evicted_keys.push(evicted_key);
-                } else {
-                    break;
                 }
             }
 
-            // 检查是否是新 key（用于 key_list 维护）
-            let is_new = !guard.expires.contains_key(&key_out);
             guard.lru.put(
                 key_out.clone(),
                 CacheEntry {
@@ -318,18 +312,7 @@ impl PyTtlCache {
         let value_opt = {
             let mut guard = self.inner.lock();
             if let Some(entry) = guard.lru.pop(key) {
-                guard.expires.remove(key);
-                // O(1) swap-remove
-                if let Some(idx) = guard.key_to_idx.remove(key) {
-                    let last = guard.key_list.len() - 1;
-                    if idx != last {
-                        // SAFETY: idx < last
-                        let moved_key = unsafe { guard.key_list.get_unchecked(last).clone() };
-                        unsafe { *guard.key_list.get_unchecked_mut(idx) = moved_key.clone() };
-                        guard.key_to_idx.insert(moved_key, idx);
-                    }
-                    guard.key_list.pop();
-                }
+                Self::remove_indexes(&mut guard, key);
                 guard.stats.deletes += 1;
                 guard.stats.evictions_manual += 1;
                 Some(entry.value.clone_ref(py))
@@ -409,6 +392,31 @@ impl PyTtlCache {
 }
 
 impl PyTtlCache {
+    /// 仅维护 expires / key_list / key_to_idx 三处（lru 已由调用方 pop）。
+    /// 曾散落多处 `unsafe get_unchecked` swap-remove，且 get() 的过期分支漏了
+    /// key_list/key_to_idx 维护，导致 keys() 返回已删 key、key_to_idx 残留悬空下标。
+    fn remove_indexes(inner: &mut CacheInner, key: &str) {
+        inner.expires.remove(key);
+        if let Some(idx) = inner.key_to_idx.remove(key) {
+            let last = inner.key_list.len() - 1;
+            if idx != last {
+                let moved_key = inner.key_list[last].clone();
+                inner.key_list[idx] = moved_key.clone();
+                inner.key_to_idx.insert(moved_key, idx);
+            }
+            inner.key_list.pop();
+        }
+    }
+
+    /// 从 CacheInner 中移除 key 的所有痕迹（lru + 三处索引）。返回 true 若 key 存在。
+    fn remove_entry(inner: &mut CacheInner, key: &str) -> bool {
+        if inner.lru.pop(key).is_none() {
+            return false;
+        }
+        Self::remove_indexes(inner, key);
+        true
+    }
+
     fn evict_expired_inner(inner: &mut CacheInner, now: Instant) {
         // 复用 expires HashMap 收集过期 keys，再批量驱逐
         let expired: Vec<String> = inner
@@ -417,19 +425,7 @@ impl PyTtlCache {
             .filter_map(|(k, t)| if *t <= now { Some(k.clone()) } else { None })
             .collect();
         for k in expired {
-            if let Some(_entry) = inner.lru.pop(&k) {
-                inner.expires.remove(&k);
-                // O(1) swap-remove via key_to_idx
-                if let Some(idx) = inner.key_to_idx.remove(&k) {
-                    let last = inner.key_list.len() - 1;
-                    if idx != last {
-                        // SAFETY: idx < last
-                        let moved_key = unsafe { inner.key_list.get_unchecked(last).clone() };
-                        unsafe { *inner.key_list.get_unchecked_mut(idx) = moved_key.clone() };
-                        inner.key_to_idx.insert(moved_key, idx);
-                    }
-                    inner.key_list.pop();
-                }
+            if Self::remove_entry(inner, &k) {
                 inner.stats.evictions_ttl += 1;
             }
         }

@@ -9,6 +9,7 @@ from corepkg._utils import maybe_await as _maybe_await
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef, Target
 from corepkg.contracts.intent import send_image, send_text
 from corepkg.runtime.sender import (
+    DeliveryResult,
     Sender,
     SendResult,
     _resolve_targets,
@@ -138,6 +139,24 @@ class _TestSendResult:
         r2 = SendResult()
         merged = r1.merge(r2)
         expect_equal(merged.succeeded, 1, "succeeded preserved")
+
+    @staticmethod
+    def test_send_result_merge_no_delivery_duplication() -> None:
+        """多轮 merge 时 deliveries 不应重复累积.
+
+        回归: 曾因 ``_pending`` 私有字段与 ``deliveries`` 指向同一 tuple,
+        导致 deliveries 长度按 2^n - 1 指数膨胀 (见 sender.py 注释).
+        """
+        merged = SendResult()
+        for i in range(4):
+            merged = merged.merge(
+                SendResult(
+                    succeeded=1,
+                    deliveries=(DeliveryResult(intent=send_text(f"m{i}"), success=True),),
+                ),
+            )
+        expect_equal(len(merged.deliveries), 4, "4 轮 merge 应只有 4 条 delivery")
+        expect_equal(merged.succeeded, 4, "succeeded 应累加为 4")
 
 
 class _TestSenderBasics:

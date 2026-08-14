@@ -277,7 +277,9 @@ class SchedulerPersistence:
 
         # 尝试从存储加载
         key = self._state_key(task_id)
-        data = await self._storage.get(key)
+        # Storage 协议只有 save/load/delete (get/set 别名已删除), 必须用 load
+        # (曾误用 get 导致 AttributeError 被下方 except 吞掉, 状态永远无法恢复).
+        data = await self._storage.load(key)
         if data is not None:
             try:
                 state = self._deserialize_state(task_id, data)

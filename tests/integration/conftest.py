@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 
+# 目录级 marker：本目录所有测试默认标记为 integration，使 `pytest -m integration`
+# 能正确筛选（pytest.ini 已注册 integration marker，但此前无任何用例打标）。
+pytestmark = pytest.mark.integration
+
 
 @pytest.fixture
 def tmp_yaml_dir() -> Path:

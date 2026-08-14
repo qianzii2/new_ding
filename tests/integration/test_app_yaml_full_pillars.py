@@ -55,8 +55,6 @@ app:
       enabled: true
     rate_limit:
       max_per_minute: 50
-    serialization:
-      storage_format: json
 """,
         encoding="utf-8",
     )

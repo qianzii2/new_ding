@@ -78,11 +78,17 @@ class DispatchSession:
     fetched_at: str
 
 
-def _extract_session(page: Any) -> DispatchSession | None:
-    """从页面 sessionStorage/localStorage 提取会话信息."""
+async def _extract_session(page: Any) -> DispatchSession | None:
+    """从页面 sessionStorage/localStorage 提取会话信息.
+
+    注意: 不可写成 ``page.evaluate("() => sessionStorage")`` 直接返回 Storage 对象 ——
+    Playwright 按 JSON 序列化 Storage 时得到 ``{}`` (数据在内部 slot, 无可枚举自有属性),
+    必须用 ``JSON.stringify`` 包装后再自行 ``json.loads``. 同时 evaluate 返回 coroutine,
+    必须 await (曾因漏 await 使本函数永远返回 None, 异常被 except 吞掉).
+    """
     try:
-        session_storage = page.evaluate("() => sessionStorage")
-        local_storage = page.evaluate("() => localStorage")
+        session_storage = json.loads(await page.evaluate("() => JSON.stringify(sessionStorage)"))
+        local_storage = json.loads(await page.evaluate("() => JSON.stringify(localStorage)"))
 
         soft_phone_info = json.loads(local_storage.get("softPhoneAuthInfo", "{}"))
         session = session_storage.get("permissionSecCertSession", "")
@@ -343,7 +349,7 @@ class DispatchCrawler(BaseCrawler):
     @override
     async def _check_session_valid(self, inst: BrowserInstance) -> None:
         """检查 session 是否过期, 过期则抛出 SessionExpiredError."""
-        session = _extract_session(inst.page)
+        session = await _extract_session(inst.page)
         if session is None:
             ident = inst.identity or next(iter(self.identities))
             msg = f"无法从 {ident} 提取会话信息, session 可能已失效"
@@ -363,7 +369,7 @@ class DispatchCrawler(BaseCrawler):
             RuntimeError: If session extraction fails or user is not logged in.
         """
         inst = await super().ensure_session(identity)
-        session = _extract_session(inst.page)
+        session = await _extract_session(inst.page)
         if session is None:
             ident = identity or next(iter(self.identities))
             msg = f"无法从 {ident} 提取会话信息,请确认已成功登录"

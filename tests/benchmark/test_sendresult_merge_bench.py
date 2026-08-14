@@ -1,10 +1,13 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""PR #3 SendResult.merge 性能基准测试.
+"""SendResult.merge 行为与性能基准测试.
 
 验证:
-- Option A (列表累积 + 最终 tuple) 在 10/100/1000 规模下
-  相比原实现 (tuple concat) 提速显著
 - 行为等价: deliveries / succeeded / failed / errors 合并结果不变
+- 多轮 merge 不产生重复累积 (曾因 _pending 优化引入 2^n-1 膨胀 bug, 现已移除)
+
+注意: 早期的 "Option A (列表累积)" 优化已被移除 —— 它以正确性换取微乎其微的
+性能收益 (deliveries 规模 = fan-out 的 intent 数). 保留本基准以锁定当前简单
+tuple 拼接实现的行为, 防止再次"优化"回归.
 """
 
 from __future__ import annotations

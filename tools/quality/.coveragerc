@@ -14,10 +14,9 @@ source =
     app
     features
     main
-# 明确排除测试代码和历史测试代码；这些路径即使被执行也不参与覆盖率统计。
+# 明确排除测试代码；这些路径即使被执行也不参与覆盖率统计。
 omit =
     tests/*
-    tests_old/*
 
 [report]
 # 覆盖率低于 70% 时让 coverage.py 返回失败状态；check.ps1 也会传入同样的门槛。

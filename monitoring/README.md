@@ -42,5 +42,6 @@ streamlit run monitoring/main.py
 | --- | --- |
 | `streamlit` | Web UI 框架 |
 | `aiohttp` | HTTP 健康端点请求 |
-| `pandas` | 数据表格 |
-| `plotly` | 图表渲染 |
+| `aiofiles` | 异步文件读写 |
+| `pandas` | 数据表格 (monitoring/pages/_health.py 直接使用) |
+| `polars` | 数据表格 (其余页面使用) |

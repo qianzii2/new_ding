@@ -110,10 +110,12 @@ def workflow(
 
     def decorator(cls: type) -> type:
         steps: list[Step] = []
-        for attr_name in dir(cls):
+        # 用 cls.__dict__ 而非 dir(cls): dir() 返回字母序, 会打乱 Step 的声明顺序,
+        # 而 Saga 按 Workflow.steps 顺序执行/补偿, 顺序错乱会破坏业务语义.
+        # cls.__dict__ (Py3.7+) 保留类属性的定义顺序, 且只含类直接定义的属性.
+        for attr_name, v in cls.__dict__.items():
             if attr_name.startswith("_"):
                 continue
-            v = getattr(cls, attr_name, None)
             if isinstance(v, Step):
                 steps.append(v)
         wf = Workflow(

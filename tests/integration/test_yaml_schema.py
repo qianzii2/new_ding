@@ -80,7 +80,6 @@ def full_config() -> dict:
             "pillars": {
                 "topic_router": {"enabled": True},
                 "rate_limit": {"max_per_minute": 50},
-                "serialization": {"storage_format": "json"},
             },
             "plugins": [],
             "health_monitor": {
@@ -291,40 +290,3 @@ class TestSchemaEdgeCases:
         }
         result = RootConfig.model_validate(config)
         expect_equal(len(result.app.sources), 1)
-
-    @staticmethod
-    def test_serialization_format_values() -> None:
-        """测试 serialization.storage_format 的有效值."""
-        from app.schemas import RootConfig
-
-        for fmt in ["json"]:
-            config = {
-                "app": {
-                    "pillars": {"serialization": {"storage_format": fmt}},
-                    "deps": [],
-                }
-            }
-            result = RootConfig.model_validate(config)
-            expect_equal(
-                result.app.pillars.serialization.storage_format,
-                fmt,
-            )
-
-    @staticmethod
-    def test_invalid_serialization_format() -> None:
-        """无效的 serialization.storage_format 应该被拒绝.
-
-        ``flatbuffers`` 在 FlatBuffers 删除后已不是合法值, 这里顺带锁定该行为.
-        """
-        from pydantic import ValidationError
-
-        from app.schemas import RootConfig
-
-        config = {
-            "app": {
-                "pillars": {"serialization": {"storage_format": "flatbuffers"}},
-                "deps": [],
-            }
-        }
-        with pytest.raises(ValidationError):
-            RootConfig.model_validate(config)

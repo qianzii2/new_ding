@@ -26,4 +26,10 @@ __all__ 或实现。
 
 from __future__ import annotations
 
+import pytest
+
+# 包级 marker：本目录所有测试默认标记为 contract，使 `pytest -m contract`
+# 能正确筛选（曾只写 docstring 声称有 pytestmark、实际缺失，导致 -m 漏收）。
+pytestmark = pytest.mark.contract
+
 __all__: list[str] = []

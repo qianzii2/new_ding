@@ -29,7 +29,13 @@
     result = await client.query("SELECT * FROM users WHERE id = %s", (1,))
 
     # 分页
-    paged = await client.query_page("SELECT * FROM users", None, page=1, page_size=20)
+    paged = await client.query_page(
+        "SELECT * FROM users",
+        None,
+        page=1,
+        page_size=20,
+        count_sql="SELECT COUNT(*) FROM users",
+    )
 
     # 带 Hook
     class MyHook:

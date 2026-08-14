@@ -595,8 +595,35 @@ impl PyRuleEngine {
         types: Vec<String>,
         msg_kinds: Option<Vec<Vec<Option<String>>>>,
         sources: Option<Vec<std::collections::HashMap<String, String>>>,
-    ) -> Vec<Vec<bool>> {
+    ) -> PyResult<Vec<Vec<bool>>> {
         let n = texts.len();
+        // 校验辅助数组长度，避免下方 get_unchecked 越界（未定义行为）。
+        // 曾只"约定等长"却不校验，Python 侧传短数组即触发 UB。
+        if types.len() != n {
+            return Err(PyValueError::new_err(format!(
+                "match_batch: types 长度 {} 与 texts 长度 {} 不一致",
+                types.len(),
+                n
+            )));
+        }
+        if let Some(ref v) = msg_kinds {
+            if v.len() != n {
+                return Err(PyValueError::new_err(format!(
+                    "match_batch: msg_kinds 长度 {} 与 texts 长度 {} 不一致",
+                    v.len(),
+                    n
+                )));
+            }
+        }
+        if let Some(ref v) = sources {
+            if v.len() != n {
+                return Err(PyValueError::new_err(format!(
+                    "match_batch: sources 长度 {} 与 texts 长度 {} 不一致",
+                    v.len(),
+                    n
+                )));
+            }
+        }
         let versions = self.version.load(std::sync::atomic::Ordering::Relaxed);
         let cache_capacity = self.cache_capacity;
         let num_rules = self.rules.len();
@@ -625,7 +652,7 @@ impl PyRuleEngine {
         // SAFETY: parking_lot::RwLock 不依赖 GIL，可在 py.allow_threads() 内安全使用。
         // 闭包直接捕获 self.cache 字段引用，不持有整个 PyRuleEngine 实例。
         // 所有锁操作完全在 Rust 侧完成，锁不跨越 FFI 边界。
-        py.detach(move || -> Vec<Vec<bool>> {
+        let result = py.detach(move || -> Vec<Vec<bool>> {
             // 预分配输出向量和结果缓冲区
             let mut output = Vec::with_capacity(n);
             let mut result_vec = vec![false; num_rules];
@@ -703,7 +730,8 @@ impl PyRuleEngine {
                 output.push(result_vec.clone());
             }
             output
-        })
+        });
+        Ok(result)
     }
 
     fn text_matches_any(&self, text: &str) -> bool {

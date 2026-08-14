@@ -159,34 +159,35 @@ impl PyIdempotencyStore {
         self.maybe_cleanup();
         let now = monotonic_secs();
         let ttl = self.ttl_secs;
-        let new_gen = self.next_generation();
-        // DashMap 0.x 的 `Entry` 仍是私有枚举，这里仅依赖原子 `contains_key + get_mut`；
-        // 该路径与 entry API 行为等价：对同一 key 的并发 `claim` 至多返回一个 `claimed=true`。
-        if let Some(mut occupied) = self.entries.get_mut(key) {
-            let value = occupied.value_mut();
-            if value.is_expired(ttl, now) {
-                // 过期 → 直接替换为新 Processing 条目，并返回新 generation。
-                *value = Entry::new(ClaimState::Processing, new_gen);
-                if self.entries.len() > self.max_size {
-                    drop(occupied);
-                    self.cleanup();
+        // 用 DashMap 的 entry API 原子完成"存在则改 / 不存在则插"，消除原先
+        // get_mut 判空 + insert 两步之间的 TOCTOU 竞态（曾使两个并发线程对同一
+        // 不存在的 key 都拿到 claimed=true，幂等被破坏）。entry 持有 shard 锁直到
+        // match 结束，因此不能在 match 内调用 self.cleanup()（会再次加锁），统一放到下方。
+        // next_generation 仅在真正需要新条目时调用 (避免 already_* 分支空耗 generation)。
+        let result = match self.entries.entry(key.to_string()) {
+            dashmap::mapref::entry::Entry::Occupied(mut occupied) => {
+                let value = occupied.get_mut();
+                if value.is_expired(ttl, now) {
+                    // 过期 → 替换为新 Processing 条目。
+                    let new_gen = self.next_generation();
+                    *value = Entry::new(ClaimState::Processing, new_gen);
+                    PyClaimResult::claimed(new_gen)
+                } else if value.state == ClaimState::Completed {
+                    PyClaimResult::already_completed(value.generation)
+                } else {
+                    PyClaimResult::already_processing(value.generation)
                 }
-                return PyClaimResult::claimed(new_gen);
             }
-            if value.state == ClaimState::Completed {
-                return PyClaimResult::already_completed(value.generation);
+            dashmap::mapref::entry::Entry::Vacant(vacant) => {
+                let new_gen = self.next_generation();
+                vacant.insert(Entry::new(ClaimState::Processing, new_gen));
+                PyClaimResult::claimed(new_gen)
             }
-            return PyClaimResult::already_processing(value.generation);
-        }
-        // 不存在：插入新条目。
-        let inserted = self
-            .entries
-            .insert(key.to_string(), Entry::new(ClaimState::Processing, new_gen));
-        debug_assert!(inserted.is_none());
+        };
         if self.entries.len() > self.max_size {
             self.cleanup();
         }
-        PyClaimResult::claimed(new_gen)
+        result
     }
 
     /// 仅当提供的 generation 与条目当前 generation 一致时，才能成功完成。
@@ -325,21 +326,24 @@ impl PyIdempotencyStore {
         let mut results = Vec::with_capacity(keys.len());
 
         for key in keys {
-            // 内联 claim_inner 的核心逻辑，减少函数调用开销
-            if let Some(mut occupied) = entries.get_mut(&key) {
-                let value = occupied.value_mut();
-                if value.is_expired(ttl, now) {
-                    let new_gen = self.next_generation();
-                    *value = Entry::new(ClaimState::Processing, new_gen);
-                    results.push((key, true, new_gen));
-                } else {
-                    let gen = value.generation;
-                    results.push((key, false, gen));
+            // 用 entry API 原子完成，消除与 claim_inner 相同的 get_mut+insert TOCTOU 竞态。
+            match entries.entry(key.clone()) {
+                dashmap::mapref::entry::Entry::Occupied(mut occupied) => {
+                    let value = occupied.get_mut();
+                    if value.is_expired(ttl, now) {
+                        let new_gen = self.next_generation();
+                        *value = Entry::new(ClaimState::Processing, new_gen);
+                        results.push((key, true, new_gen));
+                    } else {
+                        let gen = value.generation;
+                        results.push((key, false, gen));
+                    }
                 }
-            } else {
-                let new_gen = self.next_generation();
-                entries.insert(key.clone(), Entry::new(ClaimState::Processing, new_gen));
-                results.push((key, true, new_gen));
+                dashmap::mapref::entry::Entry::Vacant(vacant) => {
+                    let new_gen = self.next_generation();
+                    vacant.insert(Entry::new(ClaimState::Processing, new_gen));
+                    results.push((key, true, new_gen));
+                }
             }
         }
 
@@ -460,5 +464,26 @@ mod tests {
         assert!(results[1].1);
         assert!(!results[2].1);
         assert!(results[2].2 != 0);
+    }
+
+    /// 回归测试：并发 claim 同一 key 必须恰好一个 claimed=true。
+    /// 曾因 get_mut 判空 + insert 两步非原子，导致多个线程同时 claimed=true。
+    #[test]
+    fn concurrent_claim_single_winner() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let store = Arc::new(fixture());
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let s = Arc::clone(&store);
+            handles.push(thread::spawn(move || s.claim_inner("contended").claimed));
+        }
+        let claimed_count = handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|c| *c)
+            .count();
+        assert_eq!(claimed_count, 1, "并发 claim 同一 key 应恰好一个 claimed=true");
     }
 }

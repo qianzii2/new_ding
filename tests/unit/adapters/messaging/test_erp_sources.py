@@ -77,12 +77,13 @@ class _TestErpServerEnvelopeBuild:
         expect_is_none(env.upstream_trace_id, "env.upstream_trace_id is None")
 
 
-@pytest.mark.skipif(
-    not pytest.importorskip("uvicorn", reason="uvicorn not installed"),
-    reason="uvicorn not installed",
-)
 class _TestErpServerSourceSmoke:
     """端到端 smoke:起 uvicorn server → 连 ws → 发消息 → 验 dispatch 收到 Envelope。.
+
+    注意: 本类名以 ``_`` 开头, 但通过文件末尾的
+    ``TestErpServerSourceSmoke = _TestErpServerSourceSmoke`` 别名被 pytest 收集
+    (与同文件 ``_TestErpClientSource`` / ``_TestErpServerEnvelopeBuild`` 同一模式),
+    请勿误判为"死测试类/未被收集"。
 
     注意:Windows + 当前 uvicorn fork(0.51.0)在 ws handshake 上偶发返回 HTTP 403,
     是环境层面问题,与本项目代码无关。该 smoke 在 403 时会 skip。
@@ -93,6 +94,7 @@ class _TestErpServerSourceSmoke:
     @staticmethod
     async def test_client_id_becomes_source_name() -> None:
         """验证 client_id 成为 source.name。."""
+        pytest.importorskip("uvicorn", reason="uvicorn not installed")
         import socket
 
         with socket.socket() as s:

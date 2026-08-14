@@ -87,10 +87,30 @@ async def paginate(
     page: int,
     page_size: int,
     *,
+    count_sql: str,
     timeout: float | None = None,
 ) -> PaginatedResult:
-    """执行分页查询."""
-    return await client.query_page(sql, params, page, page_size, timeout=timeout)
+    """执行分页查询.
+
+    Args:
+        client: 数据库客户端.
+        sql: SELECT 查询语句(不含 LIMIT/OFFSET).
+        params: 查询参数.
+        page: 页码(从 1 开始).
+        page_size: 每页大小.
+        count_sql: 计数 SQL(必传). 曾由本函数自动从 sql 拼接 ``SELECT COUNT(*) ...``,
+            形成 SQL 注入面, 已移除; 调用方负责完整 SQL 语义安全.
+        timeout: 查询超时时间(秒).
+
+    Returns:
+        PaginatedResult: 分页结果.
+
+    Raises:
+        ValueError: page/page_size 小于 1, 或 count_sql 未提供.
+    """
+    return await client.query_page(
+        sql, params, page, page_size, count_sql=count_sql, timeout=timeout
+    )
 
 
 def _join_columns(data: dict[str, Any]) -> tuple[str, list[Any]]:

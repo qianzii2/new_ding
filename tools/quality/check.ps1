@@ -146,8 +146,8 @@ $Codespell = Join-Path $ScriptsRoot "codespell.exe"
 $CodespellArgs = @(
     # 允许业务缩写和外部字段名，词条逐行维护在独立文件中。
     "--ignore-words", (Join-Path $ConfigRoot "codespell-ignore.txt"),
-    # 跳过缓存、版本控制目录、虚拟环境、构建产物和历史目录。
-    "--skip", ".cache,.git,.venv,build,dist,downloads,logs,tests_old",
+    # 跳过缓存、版本控制目录、虚拟环境和构建产物。
+    "--skip", ".cache,.git,.venv,build,dist,downloads,logs",
     # quiet level 2 隐藏低优先级提示，但仍保留会导致检查失败的拼写错误。
     "--quiet-level", "2"
 ) + $CheckedPaths + @("README.md", "tools\README.md")

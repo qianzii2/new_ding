@@ -20,7 +20,6 @@ from app.schemas import (
     RateLimitPillarConfig,
     RootConfig,
     RuleSpec,
-    SerializationConfig,
     TickEntrySpec,
     TickSourceSpec,
     TopicRouterPillarConfig,
@@ -201,19 +200,15 @@ class _TestPillarsConfigSpec:
         config = PillarsConfigSpec()
         expect_equal(config.topic_router.enabled, True)
         expect_equal(config.rate_limit.max_per_minute, 30)
-        expect_equal(config.serialization.storage_format, "json")
 
     @staticmethod
     def test_custom_values() -> None:
         config = PillarsConfigSpec(
             topic_router=TopicRouterPillarConfig(enabled=False),
             rate_limit=RateLimitPillarConfig(max_per_minute=100),
-            serialization=SerializationConfig(storage_format="json", log_format=True),
         )
         expect_equal(config.topic_router.enabled, False)
         expect_equal(config.rate_limit.max_per_minute, 100)
-        expect_equal(config.serialization.storage_format, "json")
-        expect_equal(config.serialization.log_format, True)
 
 
 class _TestTopicRouterPillarConfig:
@@ -228,18 +223,6 @@ class _TestRateLimitPillarConfig:
     def test_default_max_per_minute() -> None:
         config = RateLimitPillarConfig()
         expect_equal(config.max_per_minute, 30)
-
-
-class _TestSerializationConfig:
-    @staticmethod
-    def test_default_format() -> None:
-        config = SerializationConfig()
-        expect_equal(config.storage_format, "json")
-
-    @staticmethod
-    def test_json_format() -> None:
-        config = SerializationConfig(storage_format="json")
-        expect_equal(config.storage_format, "json")
 
 
 # ---------------------------------------------------------------------------
@@ -478,7 +461,6 @@ TestDependencySpec = _TestDependencySpec
 TestPillarsConfigSpec = _TestPillarsConfigSpec
 TestTopicRouterPillarConfig = _TestTopicRouterPillarConfig
 TestRateLimitPillarConfig = _TestRateLimitPillarConfig
-TestSerializationConfig = _TestSerializationConfig
 TestHealthMonitorConfigSpec = _TestHealthMonitorConfigSpec
 TestPeerHealthSpec = _TestPeerHealthSpec
 TestRuleSpec = _TestRuleSpec

@@ -144,7 +144,15 @@ def _rule_to_dnf(rule: Any) -> list[list[Any]]:
 
 
 def _leaf_to_compile_dict(rule: Any) -> dict[str, Any] | None:
-    """叶子规则 -> Rust compile_spec 的 dict. SourceRule 返回 None (走 sources 参数)."""
+    """叶子规则 -> Rust compile_spec 的 rule dict.
+
+    注意: SourceRule **返回** ``{"kind": "source", ...}`` dict (而非 None), 作为
+    组内 source 规则编译进 Rust matcher, 与 ``@handler(sources=...)`` 的顶层约束
+    (走 compile_spec 的 sources/source_names 参数) 是**两条独立路径**, 且两者在
+    ``env.source is None`` 时的语义相反 (见 corecore/src/handler_matcher.rs 注释):
+    - 顶层约束: 不生效 (视为命中);
+    - 组内 source 规则: 不命中.
+    """
     from corepkg.contracts.rule import (
         KeywordRule,
         MsgKindRule,
@@ -187,8 +195,9 @@ def _leaf_to_compile_dict(rule: Any) -> dict[str, Any] | None:
 def _compile_rules_to_dnf(rules: Sequence[Any]) -> list[list[dict[str, Any]]]:
     """把 HandlerSpec.rules 编译成 DNF (list[list[dict]], 外层 OR, 内层 AND).
 
-    spec.rules 之间是 AND; AllRule/AnyRule 递归展开为 DNF. SourceRule 返回 None,
-    从每个 AND 组中剔除 (source 约束走 compile_spec 的 sources/source_names 参数).
+    spec.rules 之间是 AND; AllRule/AnyRule 递归展开为 DNF. SourceRule 编译为
+    组内 ``{"kind": "source", ...}`` dict (见 _leaf_to_compile_dict), 与顶层
+    sources/source_names 参数 (由 _compile_spec_to_matcher 单独传入) 是两条独立路径.
     """
     # spec.rules 之间是 AND
     groups: list[list[Any]] = [[]]
@@ -297,9 +306,10 @@ class _HandlerGroup:
         except ValueError as exc:
             # Rust regex 不支持的语法 (如 lookaround) 会在此抛 ValueError:
             # 该 spec 无法编译进 Rust Matcher, 在 collect_intents / dispatch
-            # (均走 Rust) 中都永不命中. 仅记录 debug, 不阻断注册.
-            logger.debug(
-                "跳过 Rust 编译 (不支持的 regex 语法) | spec_id=%d | err=%s",
+            # (均走 Rust) 中都永不命中. 升级为 warning 以免静默失效
+            # (handler 作者应改用不含 lookaround 的等价正则).
+            logger.warning(
+                "跳过 Rust 编译 (不支持的 regex 语法, 该 handler 将永不命中) | spec_id=%d | err=%s",
                 spec_id,
                 exc,
             )

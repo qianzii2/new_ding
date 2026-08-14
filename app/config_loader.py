@@ -19,7 +19,6 @@ from adapters.messaging.erp_server import ErpServerSource
 from adapters.messaging.erp_ws import ErpInstance
 from adapters.scheduler.tick import TickSource, TickSpec
 from app import App
-from app.cue_loader import CueValidator
 from app.errors import ConfigLoadError
 from app.schemas import (
     AppYamlConfig,
@@ -379,42 +378,19 @@ def _handlers_from_reference(reference: str) -> tuple[Any, ...]:
     return tuple(exported)
 
 
-def load_app_from_yaml(path: str, *, use_cue: bool = False) -> App:
+def load_app_from_yaml(path: str) -> App:
     """从 YAML 文件加载 App.
 
     Args:
         path: YAML 配置文件路径.
-        use_cue: 是否启用 CUE 验证 (需要 pip install cue).
 
     Returns:
         App: 配置的 App 实例.
     """
     raw = load_yaml_text(path)
 
-    # CUE 编译时验证 (可选)
-    if use_cue:
-        _run_cue_validation(raw, path)
-
     cfg = _load_and_validate_config(raw, path)
     return _build_app_from_config(cfg, path)
-
-
-def _run_cue_validation(raw: dict[str, Any], path: str) -> None:
-    """执行 CUE 验证 (可选).
-
-    Args:
-        raw: 解析后的 YAML 配置.
-        path: 配置文件路径.
-
-    Raises:
-        ConfigLoadError: CUE 验证失败时抛出.
-    """
-    cue_validator = CueValidator()
-    if cue_validator.is_available():
-        result = cue_validator.validate_config(raw)
-        if not result.valid:
-            errors = [str(e) for e in result.errors]
-            raise ConfigLoadError(path, ValueError(f"CUE 验证失败: {errors}"))
 
 
 def _load_and_validate_config(raw: dict[str, Any], path: str) -> AppYamlConfig:

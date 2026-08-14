@@ -15,7 +15,11 @@ if TYPE_CHECKING:
 
 @handler(
     name="order_issue",
-    rules=[RegexRule(r"(?<!\S)订单.{0,30}问题(?!\S)")],
+    # 注意: Rust regex (corecore) 不支持 lookaround, 曾用 `(?<!\S)订单.{0,30}问题(?!\S)`
+    # 导致 compile_spec 抛 ValueError, 被 HandlerGroup.add 静默跳过 (只记 debug),
+    # 本 handler 在 Rust 匹配路径永不命中 (静默失效). 故用 `(?:^|\s)` / `(?:\s|$)`
+    # 等价表达"词边界", 切勿改回 lookaround.
+    rules=[RegexRule(r"(?:^|\s)订单.{0,30}问题(?:\s|$)")],
     send_to=[Target(kind="bot", name="老8")],
     priority=30,
     block=False,
