@@ -44,8 +44,9 @@ from corepkg.contracts.intent import (
     remember,
     send_text,
 )
-from corepkg.contracts.semantic import IntentAction, SemanticTopic
+from corepkg.contracts.semantic import SemanticTopic
 from corepkg.crosscutting.router import RegexClassifier
+from features.semantic import BUSINESS_CLASSIFIER_KEYWORDS
 from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_isinstance,
@@ -77,14 +78,14 @@ class TestRegexClassifierEdgeCases:
     @staticmethod
     @pytest.mark.asyncio
     async def test_text_matches_order_keyword() -> None:
-        cls = RegexClassifier()
+        cls = RegexClassifier(keywords=BUSINESS_CLASSIFIER_KEYWORDS)
         topic, conf = await cls.classify(_env("查一下订单"))
         expect_isinstance(topic, SemanticTopic, "命中应返回 SemanticTopic")
         assert topic is not None  # mypy
         expect_equal(
             topic.action,
-            IntentAction.ORDER_QUERY,
-            f"'订单' 关键字应 -> ORDER_QUERY, got {topic.action}",
+            "order.query",
+            f"'订单' 关键字应 -> order.query, got {topic.action}",
         )
         expect_equal(conf, 1.0, "命中应置信度 = 1.0")
 
@@ -100,11 +101,11 @@ class TestRegexClassifierEdgeCases:
     @pytest.mark.asyncio
     async def test_classifier_case_insensitive() -> None:
         """keyword 'order' 应大小写不敏感命中."""
-        cls = RegexClassifier()
+        cls = RegexClassifier(keywords=BUSINESS_CLASSIFIER_KEYWORDS)
         topic, _ = await cls.classify(_env("please ORDER now"))
         expect_isinstance(topic, SemanticTopic, "ORDER 大写应命中 'order' keyword")
         assert topic is not None
-        expect_equal(topic.action, IntentAction.ORDER_QUERY)
+        expect_equal(topic.action, "order.query")
 
     @staticmethod
     @pytest.mark.asyncio

@@ -73,7 +73,7 @@ def build_matcher(n_specs: int, n_rules_per_spec: int = 3):
                 "keywords": keywords_list[kw_idx],
                 "case_sensitive": False,
             })
-        matcher.compile_spec(spec_id, rules, sources=None, source_names=None)
+        matcher.compile_spec(spec_id, [rules], sources=None, source_names=None)
 
     return matcher
 
@@ -99,7 +99,7 @@ def build_matcher_case_sensitive(n_specs: int, n_rules_per_spec: int = 3):
                 "keywords": keywords_list[kw_idx],
                 "case_sensitive": True,  # 不需要 lowercase
             })
-        matcher.compile_spec(spec_id, rules, sources=None, source_names=None)
+        matcher.compile_spec(spec_id, [rules], sources=None, source_names=None)
 
     return matcher
 

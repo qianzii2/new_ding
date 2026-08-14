@@ -12,10 +12,11 @@ from app import App
 from corepkg.contracts.envelope import Envelope, SemanticMeta
 from corepkg.contracts.intent import send_text
 from corepkg.contracts.rule import RegexRule
-from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_type
+from corepkg.contracts.semantic import SemanticTopic, topic_from_type
 from corepkg.crosscutting import router as router_module
 from corepkg.crosscutting.router import IntentClassifier, RegexClassifier
 from corepkg.runtime.handler import handler
+from features.semantic import BUSINESS_CLASSIFIER_KEYWORDS, ORDER_QUERY, URGENT
 from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_false,
@@ -39,12 +40,12 @@ class _TestRegexClassifier:
     @pytest.mark.asyncio
     @staticmethod
     async def test_returns_topic_when_keyword_matches() -> None:
-        c = RegexClassifier()
+        c = RegexClassifier(keywords=BUSINESS_CLASSIFIER_KEYWORDS)
         env = Envelope(text="我的订单查询")
         topic, conf = await c.classify(env)
         expect_not_none(topic, "分类器应返回语义主题")
         expect_equal(
-            topic.action, IntentAction.ORDER_QUERY, "topic.action == IntentAction.ORDER_QUERY"
+            topic.action, ORDER_QUERY, "topic.action == ORDER_QUERY"
         )
         expect_equal(conf, 1.0, "conf == 1.0")
 
@@ -60,11 +61,11 @@ class _TestRegexClassifier:
     @pytest.mark.asyncio
     @staticmethod
     async def test_urgent_keyword() -> None:
-        c = RegexClassifier()
+        c = RegexClassifier(keywords=BUSINESS_CLASSIFIER_KEYWORDS)
         env = Envelope(text="紧急!系统挂了")
         topic, conf = await c.classify(env)
         expect_not_none(topic, "分类器应返回语义主题")
-        expect_equal(topic.action, IntentAction.URGENT, "topic.action == IntentAction.URGENT")
+        expect_equal(topic.action, URGENT, "topic.action == URGENT")
         expect_equal(conf, 1.0, "conf == 1.0")
 
     @pytest.mark.asyncio
@@ -72,14 +73,14 @@ class _TestRegexClassifier:
     async def test_custom_keywords_override() -> None:
         c = RegexClassifier(
             keywords={
-                IntentAction.ORDER_QUERY: ("foo", "bar"),
+                ORDER_QUERY: ("foo", "bar"),
             },
         )
         env = Envelope(text="帮我看看 foo 这个")
         topic, _conf = await c.classify(env)
         expect_not_none(topic, "分类器应返回语义主题")
         expect_equal(
-            topic.action, IntentAction.ORDER_QUERY, "topic.action == IntentAction.ORDER_QUERY"
+            topic.action, ORDER_QUERY, "topic.action == ORDER_QUERY"
         )
 
     @staticmethod
@@ -146,8 +147,8 @@ class _TestAppIntegration:
         expect_not_none(captured["topic"], "分类器钩子应补充语义主题")
         expect_equal(
             captured["topic"].action,
-            IntentAction.ORDER_QUERY,
-            'captured["topic"].action == IntentAction.ORDER_QUERY',
+            ORDER_QUERY,
+            'captured["topic"].action == ORDER_QUERY',
         )
 
     @pytest.mark.asyncio

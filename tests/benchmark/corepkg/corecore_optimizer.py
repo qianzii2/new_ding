@@ -209,7 +209,7 @@ def build_matcher(n_specs: int, n_rules_per_spec: int = 3, case_sensitive: bool 
                 "keywords": kw_list,
                 "case_sensitive": case_sensitive,
             })
-        matcher.compile_spec(spec_id, rules, sources=None, source_names=None)
+        matcher.compile_spec(spec_id, [rules], sources=None, source_names=None)
     return matcher
 
 

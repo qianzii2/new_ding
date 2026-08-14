@@ -1,40 +1,11 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Intent handler 注册表.
 
-B.3 重构: 按 capability 分组定义 25 个 ``_do_xxx`` handler,
-每个需要特定 Capability 的 handler 开头加 has_capability() 检查,
-缺失则直接返回 False (失败而非 NotImplemented).
+按 capability 分组定义 25 个 ``_do_xxx`` handler, 每个需要特定 Capability 的
+handler 开头加 has_capability() 检查, 缺失则返回缺失值 (False/None 而非 NotImplemented).
 
-# --------------------------------------------------------------------------
-# 设计意图 (2026-08 加注, 防止后续被误判为"可压缩/可反射")
-# --------------------------------------------------------------------------
-#
-# 状态: **25 个显式 _do_xxx 助手是有意识的设计, 不是历史冗余**.
-#
-# 候选方案确实存在:
-#   - 反射: ``getattr(peer, "send_" + intent.kind, None)``
-#   - ``__init_subclass__`` 自动注册
-#
-# 都没采用, 原因 (B.5 重构时反复讨论后定稿):
-#   1. 25 种 Intent 字段差异很大 (SendTextIntent 只有 text+at,
-#      SendCardIntent 有 template_id + card_data + 5 个 kwargs).
-#      反射会丢 IDE 补全 / type check; 任何 Intent class 改了字段, 都
-#      必须显式改 25 处 _do_xxx, 这点 "反向耦合" 是优点而非缺点.
-#   2. B.5 引入 ``_has_capability`` helper 后, 25 个函数的形式已经高度
-#      一致 (capability 检查 + maybe_await + 字段映射), 维护成本由
-#      helper 收敛, 而不是 ``if capability.has_attr`` 反射兜底.
-#   3. ``_intent_registry.register`` 用 ``functools.singledispatch`` 在
-#      Python 3.12 异步场景不可用, 现有手动 registry 是无 Python 退化
-#      方案, 不依赖 ``@singledispatch``.
-#
-# 后续如果项目决定走反射:
-#   - 必须先把所有 SendTextIntent 等改成 ``dataclass(fields_as_dict)``,
-#     这样反射才能拿到字段;
-#   - 并且给每个能力补 ``has_capability(peer, attr_name)`` 反射版.
-# 上面的 work 量与 B.5 重构等同, 但失去 type safety, 实际不合算.
-#
-# 结论: 注释保留, **不要"为简化而反射化"**. 请保留 25 个 _do_xxx.
-# --------------------------------------------------------------------------
+25 个 handler 是显式设计而非冗余: 各 Intent 字段差异大, 显式映射保留 IDE 补全与
+类型检查, 不做反射/``getattr(peer, "send_" + kind)`` 派发.
 """
 
 from __future__ import annotations

@@ -12,6 +12,7 @@ from tests.unit.features.ft_asserts import expect_equal, expect_in, expect_len_a
 # BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
 pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
 
+from adapters.messaging import BotInstance
 from app import App, StubSource
 from corepkg.contracts.envelope import (
     Envelope,
@@ -22,7 +23,6 @@ from corepkg.contracts.envelope import (
 )
 from corepkg.contracts.rule import RegexRule
 from corepkg.runtime.handler import handler
-from corepkg.runtime.peer import BotInstance
 from features.order.handlers import help as order_help_mod
 from features.order.handlers import issue as issue_mod
 from features.order.handlers import query as query_mod

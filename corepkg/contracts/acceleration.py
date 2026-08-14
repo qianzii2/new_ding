@@ -25,7 +25,7 @@ class MatchEngineProtocol(Protocol):
     def compile_spec(
         self,
         spec_id: int,
-        rules: Sequence[dict],
+        rule_groups: Sequence[Sequence[dict]],
         *,
         sources: Sequence[str] | None = None,
         source_names: Sequence[str] | None = None,
@@ -34,12 +34,13 @@ class MatchEngineProtocol(Protocol):
 
         Args:
             spec_id: Python 侧 HandlerSpec 的唯一 id (即 id(spec)).
-            rules: list[dict], 每条 dict 含 kind 字段:
+            rule_groups: 规则以 DNF 组织: 外层 list 是 OR, 每个内层 list 是 AND,
+                元素为 rule dict, 含 kind 字段:
                 - keyword: {"kind": "keyword", "keywords": [...], "case_sensitive": bool}
                 - regex: {"kind": "regex", "pattern": str}
                 - type: {"kind": "type", "type_pattern": str}
-                - source: 已在 sources/source_names 参数传入, 此处忽略
                 - msg_kind: {"kind": "msg_kind", "msg_kinds": [...]}
+                (source 规则经 sources/source_names 参数传入, 不在 rule dict 里)
             sources: 允许的 source.kind 列表.
             source_names: 允许的 source.name 列表.
         """
@@ -65,11 +66,14 @@ class MatchEngineProtocol(Protocol):
         msg_kind: str | None = None,
         source_kind: str | None = None,
         source_name: str | None = None,
-    ) -> list[tuple[int, list[str]]]:
-        """匹配 + 返回 regex capture groups.
+    ) -> list[tuple[int, list[str], str, list[tuple[int, int]]]]:
+        """匹配 + 返回 regex capture 结果.
 
         Returns:
-            list of (spec_id, groups). groups 为 regex 捕获组列表 (不含整体匹配).
+            list of (spec_id, groups, full_match, spans).
+            - groups: regex 捕获组列表 (不含整体匹配).
+            - full_match: 整体匹配文本 (group 0).
+            - spans: 各 group 的位置, spans[0] 为整体匹配, spans[i] 对应 groups[i-1].
         """
         ...
 

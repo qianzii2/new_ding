@@ -76,7 +76,11 @@ from corepkg.runtime.trace import (
 
 
 def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载兼容旧路径
-    """延迟 peer 子模块导出,避免 runtime.__init__ 触发 adapters 依赖.
+    """延迟 peer 子模块导出, 避免 runtime.__init__ 触发 adapters 依赖.
+
+    仅导出平台层注册表 (PeerRegistry / BotInstanceRegistry); SDK 类
+    (BotInstance / ErpInstance / DingtalkToken) 由 adapters.messaging 与 app 层
+    re-export, 不再经 corepkg 转发.
 
     Args:
         name: 属性名.
@@ -87,7 +91,7 @@ def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载兼容旧�
     Raises:
         AttributeError: 属性不存在.
     """
-    if name in {"BotInstanceRegistry", "PeerRegistry", "BotInstance", "ErpInstance", "DingtalkToken"}:
+    if name in {"BotInstanceRegistry", "PeerRegistry"}:
         from corepkg.runtime import peer as _peer
 
         return getattr(_peer, name)

@@ -126,7 +126,7 @@ def _build_rust_matcher(specs: list[dict[str, Any]]):
                     "pattern": rule._compiled.pattern,
                 })
 
-        matcher.compile_spec(spec["id"], rule_dicts, sources=None, source_names=None)
+        matcher.compile_spec(spec["id"], [rule_dicts], sources=None, source_names=None)
 
     return matcher
 

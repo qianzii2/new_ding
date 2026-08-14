@@ -123,11 +123,11 @@ def _make_env(
 
 
 def _compile_spec(matcher, spec_id, spec_dict):
-    """把 Python spec dict 编译到 Rust Matcher."""
-    rule_dicts = [r for r in spec_dict["rules"]]
+    """把 Python spec dict 编译到 Rust Matcher (单 AND 组)."""
+    rule_groups = [[r for r in spec_dict["rules"]]]
     matcher.compile_spec(
         spec_id,
-        rule_dicts,
+        rule_groups,
         sources=spec_dict.get("sources"),
         source_names=spec_dict.get("source_names"),
     )
@@ -221,10 +221,14 @@ def test_regex_with_capture(rust_matcher):
         source_kind=env.source.kind if env.source else None,
         source_name=env.source.name if env.source else None,
     )
-    matched_ids = [sid for sid, _ in hits]
+    matched_ids = [sid for sid, _groups, _full, _spans in hits]
     assert 4 in matched_ids
-    groups = next(g for sid, g in hits if sid == 4)
+    groups, full_match, spans = next(
+        (g, fm, sp) for sid, g, fm, sp in hits if sid == 4
+    )
     assert "98765" in groups
+    assert full_match == "order #98765"
+    assert spans[1] == (7, 12)  # "98765" 的字符偏移
 
 
 def test_type_pattern_star(rust_matcher):

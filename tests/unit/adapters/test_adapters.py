@@ -17,24 +17,13 @@ from tests.unit.adapters.asserts import expect_equal, expect_in, expect_true
 # BotInstance 依赖真实钉钉 SDK;未装时整个模块 skip。
 pytest.importorskip("alibabacloud_dingtalk", reason="alibabacloud_dingtalk not installed")
 
+from adapters.messaging import BotInstance, DingtalkToken, ErpInstance
 from adapters.messaging.dingtalk_bot import BotInstance as RealBot
 from adapters.messaging.dingtalk_token import DingtalkToken as RealToken
 from adapters.messaging.erp_ws import ErpInstance as RealErp
 from app import BotInstance as AppBot
-from corepkg.runtime.peer import (
-    BotInstance,
-    DingtalkToken,
-    ErpInstance,
-)
-from corepkg.runtime.peer import (
-    BotInstance as ReBot,
-)
-from corepkg.runtime.peer import (
-    DingtalkToken as ReToken,
-)
-from corepkg.runtime.peer import (
-    ErpInstance as ReErp,
-)
+from app import DingtalkToken as AppToken
+from app import ErpInstance as AppErp
 
 
 def _make_bot(name: str = "order_bot") -> BotInstance:
@@ -108,7 +97,7 @@ class _TestCorepkgNoSdkImports:
 
 
 class _TestReExports:
-    """Re-export 测试。."""
+    """app 层 re-export 测试 (SDK 类经 app 从 adapters.messaging 转发)."""
 
     @staticmethod
     def test_bot_instance_re_export_works() -> None:
@@ -117,7 +106,7 @@ class _TestReExports:
         Raises:
             AssertionError: re-export 失败.
         """
-        if ReBot is not RealBot:
+        if AppBot is not RealBot:
             msg = "BotInstance re-export failed"
             raise AssertionError(msg)
 
@@ -128,7 +117,7 @@ class _TestReExports:
         Raises:
             AssertionError: re-export 失败.
         """
-        if ReErp is not RealErp:
+        if AppErp is not RealErp:
             msg = "ErpInstance re-export failed"
             raise AssertionError(msg)
 
@@ -139,12 +128,12 @@ class _TestReExports:
         Raises:
             AssertionError: re-export 失败.
         """
-        if ReToken is not RealToken:
+        if AppToken is not RealToken:
             msg = "DingtalkToken re-export failed"
             raise AssertionError(msg)
 
     @staticmethod
-    def test_app_imports_bot_from_core_peer() -> None:
+    def test_app_imports_bot_from_messaging() -> None:
         """验证 App 导入 BotInstance.
 
         Raises:

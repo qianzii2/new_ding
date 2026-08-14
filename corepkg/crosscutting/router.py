@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol, runtime_checkable
 
 from corepkg.contracts.envelope import Envelope
-from corepkg.contracts.semantic import IntentAction, SemanticTopic
+from corepkg.contracts.semantic import SemanticTopic
 from corepkg.runtime.logging import get_logger
 
 logger = get_logger(__name__)
@@ -52,7 +52,8 @@ class _RegexClassifier:
 
     Args:
         threshold: 置信度阈值, 默认 0.7.
-        keywords: action -> 关键词元组 的映射; 为 None 时使用内置默认.
+        keywords: action -> 关键词元组 的映射; 为 None 时为空 (无内置业务关键词).
+            业务关键词应由调用方显式注入 (见 ``features.semantic``).
     """
 
     def __init__(
@@ -62,16 +63,9 @@ class _RegexClassifier:
         keywords: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.threshold = threshold
-        # 默认 keyword -> action 映射; 业务可覆盖. 预 lower 一次, 避免 classify
-        # 热路径对每个关键词重复调用 kw.lower() (与 env.text 已 lower 对齐).
-        raw_keywords = keywords or {
-            IntentAction.ORDER_QUERY: ("订单", "order"),
-            IntentAction.ORDER_HELP: ("帮助", "help"),
-            IntentAction.ORDER_ISSUE: ("问题", "issue"),
-            IntentAction.URGENT: ("紧急", "urgent"),
-            IntentAction.SWAP: ("换班", "swap"),
-            IntentAction.ONCALL_TODAY: ("今天谁值班", "oncall"),
-        }
+        # 默认无业务关键词; 业务关键词由调用方显式注入, 避免平台层硬编码业务领域.
+        # 预 lower 一次, 避免 classify 热路径对每个关键词重复调用 kw.lower().
+        raw_keywords = keywords or {}
         self._keywords: dict[str, tuple[str, ...]] = {
             action: tuple(kw.lower() for kw in kws)
             for action, kws in raw_keywords.items()

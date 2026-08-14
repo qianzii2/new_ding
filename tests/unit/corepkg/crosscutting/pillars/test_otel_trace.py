@@ -32,7 +32,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef, Target
 from corepkg.contracts.rule import KeywordRule
-from corepkg.contracts.semantic import IntentAction, topic_from_type
+from corepkg.contracts.semantic import topic_from_type
 from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
 from corepkg.runtime.handler import handler
 
@@ -394,12 +394,12 @@ class _TestPR8MessagingSemConv:
     @staticmethod
     def test_dispatch_known_action_uses_action_string(pillar_factory: Any) -> None:
         for type_str, expected in [
-            ("order.query", IntentAction.ORDER_QUERY),
-            ("order.issue", IntentAction.ORDER_ISSUE),
-            ("urgent", IntentAction.URGENT),
-            ("oncall.today", IntentAction.ONCALL_TODAY),
-            ("swap", IntentAction.SWAP),
-            ("tick.fire", IntentAction.TICK_FIRE),
+            ("order.query", "order.query"),
+            ("order.issue", "order.issue"),
+            ("urgent", "urgent"),
+            ("oncall.today", "oncall.today"),
+            ("swap", "swap"),
+            ("tick.fire", "tick.fire"),
         ]:
             pillar, exporter = pillar_factory()
             env = Envelope(
@@ -421,7 +421,7 @@ class _TestPR8MessagingSemConv:
             )
 
     @staticmethod
-    def test_dispatch_unknown_action_falls_back_to_unknown(
+    def test_dispatch_custom_action_keeps_identity(
         pillar_factory: Any,
     ) -> None:
         pillar, exporter = pillar_factory()
@@ -439,8 +439,8 @@ class _TestPR8MessagingSemConv:
         attrs = dict(span.attributes or {})
         expect_equal(
             attrs.get("messaging.destination_kind"),
-            "unknown",
-            'attrs.get("messaging.destination_kind") == "unknown"',
+            "custom.thing",
+            'attrs.get("messaging.destination_kind") == "custom.thing"',
         )
 
     @staticmethod
@@ -463,8 +463,8 @@ class _TestPR8MessagingSemConv:
         expect_equal(attrs["semantic.version"], 1, 'attrs["semantic.version"] == 1')
         expect_equal(
             attrs["semantic.action"],
-            IntentAction.ORDER_QUERY,
-            'attrs["semantic.action"] == IntentAction.ORDER_QUERY',
+            "order.query",
+            'attrs["semantic.action"] == "order.query"',
         )
 
 

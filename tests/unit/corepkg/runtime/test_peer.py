@@ -149,39 +149,9 @@ class _TestPeerRegistryIntegration:
         expect_true("erp1" in all_peers, "erp1 应该在 all_peers 中")
 
 
-# ---------------------------------------------------------------------------
-# MissingSDK 测试
-# ---------------------------------------------------------------------------
-
-
-class _TestMissingSDK:
-    @staticmethod
-    def test_missing_sdk_repr() -> None:
-        from corepkg.runtime.peer import _MissingSDK
-
-        try:
-            raise ImportError("test")
-        except ImportError as exc:
-            stub = _MissingSDK("BotInstance", exc)
-            repr_str = repr(stub)
-            expect_equal(repr_str, "<MissingSDK BotInstance>")
-
-    @staticmethod
-    def test_missing_sdk_call_raises() -> None:
-        from corepkg.runtime.peer import _MissingSDK
-
-        try:
-            raise ImportError("test")
-        except ImportError as exc:
-            stub = _MissingSDK("BotInstance", exc)
-            with pytest.raises(ImportError, match="alibabacloud_dingtalk"):
-                stub()
-
-
 # pytest.ini python_classes = Test* 要求顶层 Test 前缀
 TestPeerRegistryBasics = _TestPeerRegistryBasics
 TestPeerRegistryRegister = _TestPeerRegistryRegister
 TestPeerRegistryGet = _TestPeerRegistryGet
 TestPeerRegistryAll = _TestPeerRegistryAll
 TestPeerRegistryIntegration = _TestPeerRegistryIntegration
-TestMissingSDK = _TestMissingSDK

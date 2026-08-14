@@ -1,18 +1,11 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Semantic Topic - 语义化消息路由基础.
 
-v6/v8 重构引入, 把 v4 的 `type` 字符串升级为可演化的 SemanticTopic.
-- `SemanticTopic`: `kind / version / action` 三元组
-- `IntentAction` / `EventAction`: v4 type -> 语义 action 的命名空间
-- `topic_from_type(type_str)`: v4 type 字符串 -> SemanticTopic 的映射函数
-- `TopicRegistry`: 全局单例, 允许 plugin 动态注册新 action.
-
-PR-1 范围: 本模块默认激活, 只提供"生产"侧 (把 type 转 topic), 不消费侧 (不引入
-Container.topic, 留给 PR-2). 这保证 PR-1 改动对既有行为零侵入.
-PR-3: Envelope.topic 字段已从 Envelope 顶层挪入 Envelope.meta: SemanticMeta,
-通过 env.topic property 保持 API 兼容; SemanticTopic 本身无改动.
-PR-11: SemanticTopic 由 dataclass(frozen=True) 升级为 msgspec.Struct.
-TopicRegistry 仍保持普通类 (内部字典与 callable, 与 msgspec 无关).
+- ``SemanticTopic``: ``kind / version / action`` 三元组.
+- ``IntentAction`` / ``EventAction``: 语义 action 命名空间.
+- ``topic_from_type``: type 字符串 -> SemanticTopic 的恒等映射 (kind="intent").
+- ``topic_from_event``: 事件 action -> SemanticTopic (kind="event").
+- ``TopicRegistry``: 全局单例, 支持按 topic 订阅 handler.
 """
 
 from __future__ import annotations
@@ -40,22 +33,22 @@ class SemanticTopic(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class IntentAction:
-    """v4 type 字符串 -> v6 语义 action 的命名空间 (intent)."""
+    """intent action 命名空间.
 
-    ORDER_QUERY = "order.query"
-    ORDER_HELP = "order.help"
-    ORDER_ISSUE = "order.issue"
-    URGENT = "urgent"
-    SWAP = "swap"
-    ONCALL_TODAY = "oncall.today"
-    TICK_FIRE = "tick.fire"
-    ERP_MESSAGE = "erp.message"
-    DINGTALK_MESSAGE = "dingtalk.message"
+    intent action 的值就是消息 type 字符串本身 (``topic_from_type`` 做恒等映射),
+    因此无需逐个定义常量; ``UNKNOWN`` 是唯一需要显式定义的常量, 用于空 type 兜底.
+    业务 action (order.query / urgent / ...) 定义在 ``features.semantic``.
+    """
+
     UNKNOWN = "unknown"
 
 
 class EventAction:
-    """事件 action 命名空间 (event)."""
+    """事件 action 命名空间 (event).
+
+    事件 action 是平台级命名空间, 值不是 type 字符串 (如 handler.failed),
+    因此仍需显式常量.
+    """
 
     HANDLER_FAILED = "handler.failed"
     INTENT_RAISED = "intent.raised"
@@ -63,35 +56,21 @@ class EventAction:
     RATE_LIMIT_EXCEEDED = "rate_limit.exceeded"
 
 
-_TYPE_TO_ACTION: dict[str, str] = {
-    "order.query": IntentAction.ORDER_QUERY,
-    "order.help": IntentAction.ORDER_HELP,
-    "order.issue": IntentAction.ORDER_ISSUE,
-    "urgent": IntentAction.URGENT,
-    "swap": IntentAction.SWAP,
-    "oncall.today": IntentAction.ONCALL_TODAY,
-    "tick.fire": IntentAction.TICK_FIRE,
-    "erp.message": IntentAction.ERP_MESSAGE,
-    "dingtalk.message": IntentAction.DINGTALK_MESSAGE,
-}
-
-
 def topic_from_type(type_str: str) -> SemanticTopic:
-    """v4 type 字符串 -> v6 SemanticTopic. 未知 type 走 UNKNOWN.
+    """v4 type 字符串 -> v6 SemanticTopic (恒等映射: ``action == type_str``).
 
-    设计:
-    - 不抛异常, 未知 type 走 IntentAction.UNKNOWN, 保留 trace.
-    - 默认 kind="intent", 因为现有 type 都是 intent 来源.
-    - version 固定 1, 等真正演化再加 v2.
+    - 空/None type 走 ``IntentAction.UNKNOWN`` 兜底.
+    - 未知 type 不再降级为 UNKNOWN, 而是保留原始 type 作为 action,
+      避免自定义 type 的语义信息丢失 (此前"白名单 + 未知回退 UNKNOWN"的设计
+      要求平台层知道所有合法 type, 属历史包袱, 已移除).
 
     Args:
         type_str: v4 类型字符串.
 
     Returns:
-        SemanticTopic: 对应的 SemanticTopic.
+        SemanticTopic: 对应的 SemanticTopic (kind="intent", version=1).
     """
-    action = _TYPE_TO_ACTION.get(type_str or "", IntentAction.UNKNOWN)
-    return SemanticTopic(kind="intent", version=1, action=action)
+    return SemanticTopic(kind="intent", version=1, action=type_str or IntentAction.UNKNOWN)
 
 
 def topic_from_event(event_action: str) -> SemanticTopic:

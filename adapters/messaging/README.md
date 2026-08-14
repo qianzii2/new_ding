@@ -7,7 +7,7 @@
 ```
 messaging/
 ├── __init__.py
-├── dingtalk_bot.py     BotInstance — 钉钉 Robot SDK 适配器
+├── dingtalk_bot/       BotInstance — 钉钉 Robot SDK 适配器（按能力拆分 _base/_text/_card/…）
 ├── dingtalk_token.py  DingtalkToken — 钉钉 AccessToken 管理
 ├── dingtalk_stream.py DingtalkStreamSource — 钉钉 Stream 消息源
 ├── erp_ws.py          ErpInstance — ERP WebSocket Peer

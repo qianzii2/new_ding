@@ -6,18 +6,6 @@ authors = ["new_ding contributors"]
 license = "Apache-2.0"
 description = "为 new_ding 提供的高性能 Rust 扩展"
 
-[features]
-# polars: 启用 Polars / Arrow 桥接（utils::utils::arrow_bridge）
-#   启用后 utils/arrow_bridge.rs 会被编译入 crate
-#   构建命令: cargo build --features polars
-#
-# smallstr: 启用 SmallString 优化，减少短文本的堆分配
-#   启用后规则引擎会使用栈上缓冲区存储短文本的 lowercase
-#   构建命令: cargo build --features smallstr
-default = []
-polars = ["dep:polars", "dep:arrow", "dep:arrow-array"]
-smallstr = ["dep:smallstr"]
-
 [lib]
 name = "corecore"
 crate-type = ["cdylib"]
@@ -57,16 +45,6 @@ arc-swap = "1"
 
 # UUID v4
 uuid = { version = "1", default-features = false, features = ["v4"] }
-
-# Polars / Arrow 桥接（feature = "polars" 时启用）
-# 注: 当前 utils/arrow_bridge.rs 只 use polars::prelude::* + pyo3，未直接用 pyo3-polars。
-#     如未来需要 PyDataFrame 零拷贝，再加 pyo3-polars（注意版本必须与 pyo3 主版本一致）。
-polars = { version = "0.54", optional = true, default-features = false, features = ["dtype-full", "lazy"] }
-arrow = { version = "59", optional = true, default-features = false }
-arrow-array = { version = "59", optional = true, default-features = false }
-
-# 小字符串优化（feature = "smallstr" 时启用）
-smallstr = { version = "0.3", optional = true }
 
 [profile.release]
 opt-level = 3

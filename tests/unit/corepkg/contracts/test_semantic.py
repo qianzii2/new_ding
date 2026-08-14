@@ -3,7 +3,7 @@
 
 - SemanticTopic 数据契约
 - IntentAction / EventAction 命名空间常量
-- topic_from_type 映射(含未知 type 走 UNKNOWN)
+- topic_from_type 恒等映射 (空 type 走 UNKNOWN)
 - topic_from_event 构造 event topic
 - TopicRegistry 全局单例 + 基础 CRUD + 测试隔离(reset / clear)
 - Envelope.topic 字段可被设置与默认 None
@@ -22,6 +22,14 @@ from corepkg.contracts.semantic import (
     TopicRegistry,
     topic_from_event,
     topic_from_type,
+)
+from features.semantic import (
+    ONCALL_TODAY,
+    ORDER_HELP,
+    ORDER_ISSUE,
+    ORDER_QUERY,
+    SWAP,
+    URGENT,
 )
 from tests.unit.corepkg.asserts import (
     expect_equal,
@@ -77,35 +85,15 @@ class _TestSemanticTopic:
 class _TestIntentActionConstants:
     @staticmethod
     def test_order_actions() -> None:
-        expect_equal(
-            IntentAction.ORDER_QUERY, "order.query", 'IntentAction.ORDER_QUERY == "order.query"'
-        )
-        expect_equal(
-            IntentAction.ORDER_HELP, "order.help", 'IntentAction.ORDER_HELP == "order.help"'
-        )
-        expect_equal(
-            IntentAction.ORDER_ISSUE, "order.issue", 'IntentAction.ORDER_ISSUE == "order.issue"'
-        )
+        expect_equal(ORDER_QUERY, "order.query", 'ORDER_QUERY == "order.query"')
+        expect_equal(ORDER_HELP, "order.help", 'ORDER_HELP == "order.help"')
+        expect_equal(ORDER_ISSUE, "order.issue", 'ORDER_ISSUE == "order.issue"')
 
     @staticmethod
     def test_ops_actions() -> None:
-        expect_equal(IntentAction.URGENT, "urgent", 'IntentAction.URGENT == "urgent"')
-        expect_equal(IntentAction.SWAP, "swap", 'IntentAction.SWAP == "swap"')
-        expect_equal(
-            IntentAction.ONCALL_TODAY, "oncall.today", 'IntentAction.ONCALL_TODAY == "oncall.today"'
-        )
-
-    @staticmethod
-    def test_infra_actions() -> None:
-        expect_equal(IntentAction.TICK_FIRE, "tick.fire", 'IntentAction.TICK_FIRE == "tick.fire"')
-        expect_equal(
-            IntentAction.ERP_MESSAGE, "erp.message", 'IntentAction.ERP_MESSAGE == "erp.message"'
-        )
-        expect_equal(
-            IntentAction.DINGTALK_MESSAGE,
-            "dingtalk.message",
-            'IntentAction.DINGTALK_MESSAGE == "dingtalk.message"',
-        )
+        expect_equal(URGENT, "urgent", 'URGENT == "urgent"')
+        expect_equal(SWAP, "swap", 'SWAP == "swap"')
+        expect_equal(ONCALL_TODAY, "oncall.today", 'ONCALL_TODAY == "oncall.today"')
 
     @staticmethod
     def test_unknown_fallback() -> None:
@@ -155,15 +143,15 @@ class _TestTopicFromType:
     @pytest.mark.parametrize(
         ("type_str", "expected_action"),
         [
-            ("order.query", IntentAction.ORDER_QUERY),
-            ("order.help", IntentAction.ORDER_HELP),
-            ("order.issue", IntentAction.ORDER_ISSUE),
-            ("urgent", IntentAction.URGENT),
-            ("swap", IntentAction.SWAP),
-            ("oncall.today", IntentAction.ONCALL_TODAY),
-            ("tick.fire", IntentAction.TICK_FIRE),
-            ("erp.message", IntentAction.ERP_MESSAGE),
-            ("dingtalk.message", IntentAction.DINGTALK_MESSAGE),
+            ("order.query", "order.query"),
+            ("order.help", "order.help"),
+            ("order.issue", "order.issue"),
+            ("urgent", "urgent"),
+            ("swap", "swap"),
+            ("oncall.today", "oncall.today"),
+            ("tick.fire", "tick.fire"),
+            ("erp.message", "erp.message"),
+            ("dingtalk.message", "dingtalk.message"),
         ],
     )
     @staticmethod
@@ -189,14 +177,15 @@ class _TestTopicFromType:
         expect_equal(t.action, IntentAction.UNKNOWN, "t.action == IntentAction.UNKNOWN")
 
     @staticmethod
-    def test_unknown_type_maps_to_unknown() -> None:
+    def test_unknown_type_keeps_identity() -> None:
+        # 恒等映射: 未知 type 保留原始字符串, 不再降级为 UNKNOWN
         t = topic_from_type("some.unknown.thing")
-        expect_equal(t.action, IntentAction.UNKNOWN, "t.action == IntentAction.UNKNOWN")
+        expect_equal(t.action, "some.unknown.thing", 't.action == "some.unknown.thing"')
 
     @staticmethod
-    def test_garbage_type_maps_to_unknown() -> None:
+    def test_garbage_type_keeps_identity() -> None:
         t = topic_from_type("!@#$%^&*()")
-        expect_equal(t.action, IntentAction.UNKNOWN, "t.action == IntentAction.UNKNOWN")
+        expect_equal(t.action, "!@#$%^&*()", 't.action == "!@#$%^&*()"')
 
 
 # ---------------------------------------------------------------------------

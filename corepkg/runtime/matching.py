@@ -47,38 +47,39 @@ HOP_LIMIT: int = 5
 class _MatchProxy:
     """Rust matcher 路径下 ``env.match`` 的轻量代理.
 
-    Rust 侧只导出 regex 捕获组 (group(1), group(2), ...), 不含 group(0) 整体匹配,
-    且不返回 ``re.Match`` 对象 (FFI 不便传 ``re.Match``). handler 业务约定却用
-    ``env.match.group(1)`` 拿第一个捕获组, 这里用轻量 wrapper 满足 ``.group(n)``
-    协议.
+    Rust 侧导出 regex 捕获组 + 整体匹配 + 每个捕获组的位置, 本类用它们提供与
+    ``re.Match`` 对齐的 ``group(n)`` / ``groups()`` / ``string`` / ``span(n)`` /
+    ``start(n)`` / ``end(n)`` 协议, 使 Rust 路径与 Python 路径的 match 语义一致.
 
-    设计取舍:
-    - 不重做 Python re.search (那样要拿 spec.rules 里的 _RegexRule._compiled,
-      增加 hot path 工作量), 直接复用 Rust 已匹配好的捕获组列表;
-    - ``.group(0)`` 返回 "" (Rust 不再导出整体匹配文本);
-    - ``.groups()`` 返回 ``(g1, g2, ...)`` 元组 (Rust 跳过 group(0));
-    - ``.string`` 返回 "" (Rust 不再导出原始匹配文本);
-    - ``.span(n)`` 返回 (-1, -1) (Rust 不再导出捕获组位置).
-
-    兼容性: collect_intents() 路径 (App 默认) 走 Rust, 返回本代理;
-    dispatch() 历史路径走 Python _match_spec, 返回真实 ``re.Match``.
-    依赖 group(0) 或 span() 的 handler 需注意本代理 (Rust 路径) 的占位值语义.
+    - ``group(0)`` 返回整体匹配文本; ``group(n>=1)`` 返回第 n 个捕获组.
+    - ``span(0)`` 返回整体匹配位置; ``span(n>=1)`` 返回第 n 个捕获组位置.
+    - ``string`` 返回被匹配的原始输入文本 (与 ``re.Match.string`` 对齐).
+    - 命名捕获组 (groupdict) 由 Rust regex 不导出, 恒返回空 dict.
     """
 
-    __slots__ = ("_groups",)
+    __slots__ = ("_full_match", "_groups", "_spans", "_string")
 
-    def __init__(self, groups: Sequence[str]) -> None:
+    def __init__(
+        self,
+        groups: Sequence[str],
+        *,
+        full_match: str = "",
+        string: str = "",
+        spans: Sequence[tuple[int, int]] = (),
+    ) -> None:
         # 防御性拷贝, 防止外部修改 Rust 返回的 list 影响已发布的 Envelope.
         self._groups: tuple[str, ...] = tuple(groups)
+        self._full_match = full_match
+        self._string = string
+        self._spans: tuple[tuple[int, int], ...] = tuple(spans)
 
     def group(self, n: int, default: str | None = None) -> str | None:
         """返回第 n 个捕获组.
 
-        ``n=0`` 返回 "" (Rust 不再导出整体匹配文本); ``n>=1`` 返回对应捕获组,
-        越界返回 ``default`` (默认 None, 与 re.Match 一致).
+        ``n=0`` 返回整体匹配文本; ``n>=1`` 返回对应捕获组, 越界返回 ``default``.
         """
         if n == 0:
-            return ""
+            return self._full_match
         if 1 <= n <= len(self._groups):
             return self._groups[n - 1]
         return default
@@ -87,21 +88,31 @@ class _MatchProxy:
         """返回所有捕获组 (跳过 group(0)), 与 re.Match.groups() 对齐."""
         return tuple(self._groups)
 
+    def groupdict(self) -> dict[str, str]:
+        """命名捕获组; Rust 不导出, 恒返回空 dict."""
+        return {}
+
     @property
     def string(self) -> str:
-        """原始匹配文本, 与 re.Match.string 等价."""
-        return ""
+        """被匹配的原始输入文本, 与 re.Match.string 对齐."""
+        return self._string
 
     def span(self, n: int = 0) -> tuple[int, int]:
-        """返回第 n 个捕获组的位置 (start, end). Rust 不再导出位置信息.
-
-        ``n=0`` 返回 (-1, -1); ``n>=1`` 越界返回 (-1, -1),
-        与 re.Match.span() 越界行为一致.
-        """
+        """返回第 n 个 group 的位置 (start, end), 越界返回 (-1, -1)."""
+        if 0 <= n < len(self._spans):
+            return self._spans[n]
         return (-1, -1)
 
+    def start(self, n: int = 0) -> int:
+        """返回第 n 个 group 的起始位置."""
+        return self.span(n)[0]
+
+    def end(self, n: int = 0) -> int:
+        """返回第 n 个 group 的结束位置."""
+        return self.span(n)[1]
+
     def __repr__(self) -> str:
-        return f"_MatchProxy(groups={self._groups!r})"
+        return f"_MatchProxy(groups={self._groups!r}, full_match={self._full_match!r})"
 
 
 # =============================================================================
@@ -109,17 +120,32 @@ class _MatchProxy:
 # =============================================================================
 
 
-def _rule_to_compile_dict(rule: Any) -> dict[str, Any] | list[dict[str, Any]] | None:
-    """把 Python Rule 实例转成 Rust compile_spec 接受的 dict.
+def _rule_to_dnf(rule: Any) -> list[list[Any]]:
+    """单条 Python Rule -> DNF (OR-of-AND 的叶子规则列表).
 
-    返回值语义:
-    - ``dict``: 单个简单规则,调用方 append 到 rule_dicts.
-    - ``list[dict]``: 多个简单规则,调用方 extend 到 rule_dicts (AND 语义).
-    - ``None``: 该规则无法编译到 Rust,跳过 (SourceRule 走 compile_spec 的 sources 参数).
+    - AnyRule (OR): 每个子规则的 DNF 并集.
+    - AllRule (AND): 每个子规则的 DNF 做笛卡尔积.
+    - 叶子 (Keyword/Regex/Type/Source/MsgKind): 单元素单组.
     """
+    from corepkg.contracts.rule import AllRule, AnyRule
+
+    if isinstance(rule, AnyRule):
+        out: list[list[Any]] = []
+        for sub in rule._rules:
+            out.extend(_rule_to_dnf(sub))
+        return out
+    if isinstance(rule, AllRule):
+        groups: list[list[Any]] = [[]]
+        for sub in rule._rules:
+            sub_dnf = _rule_to_dnf(sub)
+            groups = [g + s for g in groups for s in sub_dnf]
+        return groups
+    return [[rule]]
+
+
+def _leaf_to_compile_dict(rule: Any) -> dict[str, Any] | None:
+    """叶子规则 -> Rust compile_spec 的 dict. SourceRule 返回 None (走 sources 参数)."""
     from corepkg.contracts.rule import (
-        AllRule,
-        AnyRule,
         KeywordRule,
         MsgKindRule,
         RegexRule,
@@ -127,76 +153,68 @@ def _rule_to_compile_dict(rule: Any) -> dict[str, Any] | list[dict[str, Any]] | 
         TypeRule,
     )
 
-    kind = type(rule).__name__
-    if kind == "_KeywordRule" or isinstance(rule, KeywordRule):
+    if isinstance(rule, KeywordRule):
         return {
             "kind": "keyword",
             "keywords": list(rule._kws),
             "case_sensitive": rule._case,
         }
-    if kind == "_RegexRule" or isinstance(rule, RegexRule):
+    if isinstance(rule, RegexRule):
         return {
             "kind": "regex",
             "pattern": rule._compiled.pattern,
         }
-    if kind == "_TypeRule" or isinstance(rule, TypeRule):
+    if isinstance(rule, TypeRule):
         return {
             "kind": "type",
             "type_pattern": rule._pattern,
         }
-    if kind == "_SourceRule" or isinstance(rule, SourceRule):
-        # source 规则通过 compile_spec 的 sources/source_names 参数传入, 此处返回 None 表示跳过
-        return None
-    if kind == "_MsgKindRule" or isinstance(rule, MsgKindRule):
+    if isinstance(rule, SourceRule):
+        # 编译为组内 source 规则 (AND); 与 @handler(sources=...) 的全局约束独立.
+        return {
+            "kind": "source",
+            "source_kinds": [rule._kind.value] if rule._kind is not None else [],
+            "source_names": list(rule._names) if rule._names is not None else [],
+        }
+    if isinstance(rule, MsgKindRule):
         return {
             "kind": "msg_kind",
             "msg_kinds": list(rule._kinds),
         }
-    if kind == "_AllRule" or isinstance(rule, AllRule):
-        # AllRule = 所有子规则都必须命中 (AND).
-        # Rust 侧 check_spec_match 对 rule_dicts 中的所有 rule 做 AND,
-        # 因此把 AllRule 的所有子规则展开为 dict 列表,让 Rust 逐条 AND.
-        #
-        # @note: 此处遍历全部子规则并展开, 不是只取 results[0].
-        # 历史审查中曾误判为"只保留第一个子规则,其他丢失", 实际代码正确.
-        results: list[dict[str, Any]] = []
-        for sub in rule._rules:
-            r = _rule_to_compile_dict(sub)
-            if isinstance(r, dict):
-                results.append(r)
-            elif isinstance(r, list):
-                results.extend(r)
-            # r is None → 跳过 (SourceRule 等已在 compile_spec 参数处理)
-        return results if results else None
-    if kind == "_AnyRule" or isinstance(rule, AnyRule):
-        # AnyRule = 任一子规则命中即可 (OR).
-        # Rust 不支持 OR 语义 (check_spec_match 是 AND), 因此只能取首个可编译子规则.
-        # 后果: 含 AnyRule 的 spec 在 Rust 路径上退化为"首条子规则匹配即触发".
-        # 若需要完整 OR 语义, 该 spec 必须在 Python dispatch() 路径 (非 collect_intents 路径) 使用.
-        # 这里取 results[0] 是为了保证 rule_count > 0, 避免 spec 退化为"匹配一切" (rule_count==0).
-        #
-        # @note: 这是**有意的设计取舍**, 不是 bug. 历史上有审查者误判此处为"语义破坏",
-        # 但实际上:
-        #   - 含 AnyRule 的 spec 仍可通过 Python dispatch() 路径获得完整 OR 语义;
-        #   - Rust 路径是热路径优化, 对 AnyRule 做降级处理以避免 OR 语义的 FFI 开销;
-        #   - 绝大多数业务 handler 使用 AllRule (AND) 或简单单 rule, 不受此影响.
-        for sub in rule._rules:
-            r = _rule_to_compile_dict(sub)
-            if isinstance(r, dict):
-                return r
-            if isinstance(r, list):
-                return r[0]  # 取嵌套 AllRule 的首条
-        return None
     return None
+
+
+def _compile_rules_to_dnf(rules: Sequence[Any]) -> list[list[dict[str, Any]]]:
+    """把 HandlerSpec.rules 编译成 DNF (list[list[dict]], 外层 OR, 内层 AND).
+
+    spec.rules 之间是 AND; AllRule/AnyRule 递归展开为 DNF. SourceRule 返回 None,
+    从每个 AND 组中剔除 (source 约束走 compile_spec 的 sources/source_names 参数).
+    """
+    # spec.rules 之间是 AND
+    groups: list[list[Any]] = [[]]
+    for rule in rules:
+        sub_dnf = _rule_to_dnf(rule)
+        groups = [g + s for g in groups for s in sub_dnf]
+
+    result: list[list[dict[str, Any]]] = []
+    for group in groups:
+        dicts: list[dict[str, Any]] = []
+        for leaf in group:
+            d = _leaf_to_compile_dict(leaf)
+            if d is not None:
+                dicts.append(d)
+        result.append(dicts)
+    return result
 
 
 class _HandlerGroup:
     """handler 注册表, 提供 dispatch 与 collect_intents 两种调度模式.
 
-    - ``collect_intents``: App 生产路径, 依赖 Rust HandlerMatcher 热路径.
-    - ``dispatch``: 历史 API (纯 Python _match_spec), 仍有单元测试覆盖, 勿删.
+    - ``collect_intents``: App 生产路径, 返回 ``list[Intent]``.
+    - ``dispatch``: 历史 API, 返回 ``list[HandlerOutcome]``.
+    两者共用同一个 Rust HandlerMatcher 匹配与 ``_MatchProxy``, match 语义一致.
 
-    P0-A: 内部持有 corecore.HandlerMatcher (Rust), 用于加速 collect_intents 热路径.
+    P0-A: 内部持有 corecore.HandlerMatcher (Rust), 用于加速匹配热路径.
     matcher 在首次 add() 时懒加载 (避免 corecore 未编译时整个模块导入失败).
 
     Args:
@@ -278,9 +296,8 @@ class _HandlerGroup:
             self._compile_spec_to_matcher(spec_id, spec)
         except ValueError as exc:
             # Rust regex 不支持的语法 (如 lookaround) 会在此抛 ValueError:
-            # 该 spec 无法编译进 Rust Matcher, collect_intents (Rust 热路径) 会
-            # 跳过它 (永不命中); 但 dispatch() (纯 Python _match_spec 路径) 仍能
-            # 匹配到它. 仅记录 debug, 不阻断注册.
+            # 该 spec 无法编译进 Rust Matcher, 在 collect_intents / dispatch
+            # (均走 Rust) 中都永不命中. 仅记录 debug, 不阻断注册.
             logger.debug(
                 "跳过 Rust 编译 (不支持的 regex 语法) | spec_id=%d | err=%s",
                 spec_id,
@@ -288,21 +305,15 @@ class _HandlerGroup:
             )
 
     def _compile_spec_to_matcher(self, spec_id: int, spec: HandlerSpec) -> None:
-        """把 HandlerSpec 的规则编译到 Rust Matcher."""
+        """把 HandlerSpec 的规则编译到 Rust Matcher (DNF: 外层 OR, 内层 AND)."""
         matcher = self._matcher
         if matcher is None:
             return
 
-        # 把 Python Rule 列表转成 compile_spec dict 列表
-        rule_dicts: list[dict[str, Any]] = []
-        for rule in spec.rules:
-            d = _rule_to_compile_dict(rule)
-            if isinstance(d, list):
-                rule_dicts.extend(d)
-            elif d is not None:
-                rule_dicts.append(d)
+        # 把 Python Rule 列表编译成 DNF (list[list[dict]]), 支持 AnyRule 的完整 OR 语义.
+        rule_groups = _compile_rules_to_dnf(spec.rules)
 
-        # sources / source_names 通过 compile_spec 参数传入 (不在 rule_dicts 里)
+        # sources / source_names 通过 compile_spec 参数传入 (AND 到每个 OR 组)
         sources: list[str] | None = None
         source_names: list[str] | None = None
         if spec.sources is not None:
@@ -312,7 +323,7 @@ class _HandlerGroup:
 
         matcher.compile_spec(
             spec_id,
-            rule_dicts,
+            rule_groups,
             sources=sources,
             source_names=source_names,
         )
@@ -331,13 +342,11 @@ class _HandlerGroup:
         peers: PeerRegistry,
         deps: Mapping[str, Any],
     ) -> list[HandlerOutcome]:
-        """分发一条 Envelope (历史调度 API).
+        """分发一条 Envelope (历史调度 API, 与 collect_intents 共用 Rust matcher).
 
-        注意: App 生产路径已切换到 ``collect_intents()`` (Rust Matcher 热路径),
-        但本方法**仍被单元测试覆盖** (tests/unit/corepkg/runtime/test_handler.py
-        的 ``TestHandlerGroup``), 且可能被仓库外调用方依赖 —— 勿当作死代码删除.
-        它走纯 Python ``_match_spec`` 匹配, 返回 ``HandlerOutcome`` 列表, 与
-        ``collect_intents`` 的 ``list[Intent]`` 语义不同.
+        返回 ``HandlerOutcome`` 列表, 与 ``collect_intents`` 的 ``list[Intent]``
+        语义不同. 匹配与 match 对象语义和 ``collect_intents`` 一致 (Rust matcher +
+        ``_MatchProxy``), 避免双路径语义漂移.
         """
         if env.hop_count >= HOP_LIMIT:
             logger.error(
@@ -348,34 +357,54 @@ class _HandlerGroup:
             )
             return [HandlerOutcome("__hop_limit__", matched=False, error=None, send_result=None)]
 
-        outcomes: list[HandlerOutcome] = []
-        specs = list(self._specs)
-        non_block_matches: list[HandlerSpec] = []
+        self._ensure_matcher()
+        matcher = self._matcher
+        assert matcher is not None
+        matched = matcher.match_envelope_with_capture(
+            env.text or "",
+            env.type or "",
+            msg_kind=env.msg_kind,
+            source_kind=env.source.kind if env.source else None,
+            source_name=env.source.name if env.source else None,
+        )
+        by_spec: dict[int, tuple[tuple[str, ...], str, tuple[tuple[int, int], ...]]] = {
+            sid: (tuple(groups), full_match, tuple(spans))
+            for sid, groups, full_match, spans in matched
+        }
 
-        for spec in specs:
-            match = self._match_spec(spec, env)
-            if match is False:
+        outcomes: list[HandlerOutcome] = []
+        non_block_matches: list[tuple[HandlerSpec, Any]] = []
+
+        for spec in self._specs:
+            hit = by_spec.get(id(spec))
+            if hit is None:
                 continue
+            groups, full_match, spans = hit
+            match = (
+                _MatchProxy(groups, full_match=full_match, string=env.text or "", spans=spans)
+                if groups
+                else None
+            )
 
             if spec.block:
                 outcome = await _HandlerGroup._invoke(spec, env, peers, deps, match)
                 outcomes.append(outcome)
                 return outcomes
-            non_block_matches.append(spec)
+            non_block_matches.append((spec, match))
 
         if non_block_matches:
             results: list[Any] = [None] * len(non_block_matches)
 
-            async def _invoke_one(index: int, spec: HandlerSpec) -> None:
+            async def _invoke_one(index: int, spec: HandlerSpec, match: Any) -> None:
                 try:
-                    results[index] = await _HandlerGroup._invoke(spec, env, peers, deps, None)
+                    results[index] = await _HandlerGroup._invoke(spec, env, peers, deps, match)
                 except BaseException as exc:  # noqa: BLE001 - 保持与 gather(return_exceptions=True) 等价
                     results[index] = exc
 
             async with anyio.create_task_group() as tg:
-                for i, s in enumerate(non_block_matches):
-                    tg.start_soon(_invoke_one, i, s)
-            for spec, res in zip(non_block_matches, results, strict=False):
+                for i, (s, m) in enumerate(non_block_matches):
+                    tg.start_soon(_invoke_one, i, s, m)
+            for (spec, _m), res in zip(non_block_matches, results, strict=False):
                 if isinstance(res, BaseException):
                     outcomes.append(
                         HandlerOutcome(
@@ -388,27 +417,6 @@ class _HandlerGroup:
                 else:
                     outcomes.append(res)
         return outcomes
-
-    @staticmethod
-    def _match_spec(spec: HandlerSpec, env: Envelope) -> Any | bool:
-        """匹配 spec 与 env (纯 Python 路径, 仅供 dispatch() 历史 API 使用).
-
-        注意: 新代码应使用 collect_intents(), 它完全依赖 Rust Matcher.
-        此方法仅供 dispatch() 使用, 仍有测试覆盖, 勿当作死代码删除.
-        """
-        if env.source is not None:
-            if spec.sources is not None and env.source.kind not in spec.sources:
-                return False
-            if spec.source_names is not None and env.source.name not in spec.source_names:
-                return False
-        first_m = None
-        for rule in spec.rules:
-            m = rule.matches(env)
-            if m is None:
-                return False
-            if first_m is None:
-                first_m = m
-        return first_m
 
     # ----- collect_intents: 返回 Intent 列表 ---------------------------
 
@@ -506,7 +514,7 @@ class _HandlerGroup:
 
         all_intents: list[Intent] = []
 
-        for spec_id, groups in matched_with_capture:
+        for spec_id, groups, full_match, spans in matched_with_capture:
             spec = self._spec_index.get(spec_id)
             if spec is None:
                 logger.warning("Rust matcher 返回未知 spec_id=%d, 跳过", spec_id)
@@ -518,11 +526,16 @@ class _HandlerGroup:
             if allowed is not None and spec.fn not in allowed:
                 continue
 
-            # groups 由 Rust 正则引擎导出.
-            # 用 _MatchProxy 包装, 提供 .group(n) / .groups() / .string / .span() 协议.
-            # 无 regex 的 spec (groups=[]) 不写入 match, 保留 env.match 原值.
+            # 用 _MatchProxy 包装, 提供与 re.Match 对齐的 .group(n) / .groups() /
+            # .string / .span(n) / .start(n) / .end(n) 协议.
+            # 无捕获组的 spec 不写入 match, 保留 env.match 原值.
             if groups:
-                matched: Any = _MatchProxy(groups)
+                matched: Any = _MatchProxy(
+                    groups,
+                    full_match=full_match,
+                    string=env.text or "",
+                    spans=spans,
+                )
             else:
                 matched = None
 

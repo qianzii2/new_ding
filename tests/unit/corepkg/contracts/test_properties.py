@@ -27,31 +27,18 @@ def test_event_topic_preserves_arbitrary_action(action: str) -> None:
     expect_equal(topic.action, action, "topic.action == action")
 
 
-@given(
-    type_name=_TEXT.filter(
-        lambda value: (
-            value
-            not in {
-                "order.query",
-                "order.help",
-                "order.issue",
-                "urgent",
-                "swap",
-                "oncall.today",
-                "tick.fire",
-                "erp.message",
-                "dingtalk.message",
-            }
-        )
-    )
-)
-def test_unknown_type_always_maps_to_unknown(type_name: str) -> None:
-    """验证未知消息类型始终映射为 UNKNOWN."""
+@given(type_name=_TEXT)
+def test_type_maps_to_identity(type_name: str) -> None:
+    """验证 type 恒等映射为 action (空字符串走 UNKNOWN 兜底)."""
     topic = topic_from_type(type_name)
 
     expect_equal(topic.kind, "intent", 'topic.kind == "intent"')
     expect_equal(topic.version, 1, "topic.version == 1")
-    expect_equal(topic.action, IntentAction.UNKNOWN, "topic.action == IntentAction.UNKNOWN")
+    expect_equal(
+        topic.action,
+        type_name or IntentAction.UNKNOWN,
+        "topic.action == type_name (空字符串走 UNKNOWN)",
+    )
 
 
 @given(

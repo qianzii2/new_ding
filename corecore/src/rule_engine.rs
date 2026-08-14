@@ -114,6 +114,8 @@ pub(crate) struct CompiledRule {
     /// AC 自动机：用于关键词多模式匹配
     pub(crate) ac_automaton: Option<AhoCorasick>,
     pub(crate) keywords: Vec<String>, // 预 lowercase（若不区分大小写）
+    /// Source 规则的允许 kind 集合（空集合表示不按 kind 过滤）。
+    pub(crate) source_kinds: AHashSet<String>,
     pub(crate) case_sensitive: bool,
 }
 
@@ -153,7 +155,8 @@ impl CompiledRule {
         if self.rule_type != RuleType::Source {
             return false;
         }
-        let kind_ok = self.pattern.is_empty() || Some(self.pattern.as_str()) == kind;
+        let kind_ok = self.source_kinds.is_empty()
+            || kind.is_some_and(|k| self.source_kinds.contains(k));
         let name_ok = self.keywords.is_empty()
             || match name {
                 Some(n) => self.keywords.iter().any(|k| k == n),
@@ -191,6 +194,7 @@ impl CompiledRule {
             compiled: None,
             ac_automaton,
             keywords,
+            source_kinds: AHashSet::new(),
             case_sensitive,
         }
     }
@@ -244,6 +248,7 @@ impl CompiledRule {
             compiled: Some(regex),
             ac_automaton: None,
             keywords: Vec::new(),
+            source_kinds: AHashSet::new(),
             case_sensitive: true,
         })
     }
@@ -265,19 +270,22 @@ impl CompiledRule {
             compiled: regex,
             ac_automaton: None,
             keywords: Vec::new(),
+            source_kinds: AHashSet::new(),
             case_sensitive: true,
         }
     }
 
-    pub(crate) fn source(kind: Option<String>, names: Option<Vec<String>>) -> Self {
-        // 使用 AHashSet 提高查找性能
+    pub(crate) fn source(kinds: Option<Vec<String>>, names: Option<Vec<String>>) -> Self {
+        // 使用 AHashSet 提高查找性能；kind 与 name 均为集合，空集合表示"不按该项过滤"。
+        let kinds_set: AHashSet<String> = kinds.unwrap_or_default().into_iter().collect();
         let names_set: AHashSet<String> = names.unwrap_or_default().into_iter().collect();
         Self {
             rule_type: RuleType::Source,
-            pattern: kind.unwrap_or_default(),
+            pattern: String::new(),
             compiled: None,
             ac_automaton: None,
             keywords: names_set.into_iter().collect(),
+            source_kinds: kinds_set,
             case_sensitive: true,
         }
     }
@@ -289,6 +297,7 @@ impl CompiledRule {
             compiled: None,
             ac_automaton: None,
             keywords: kinds,
+            source_kinds: AHashSet::new(),
             case_sensitive: true,
         }
     }
@@ -501,7 +510,9 @@ impl PyRuleEngine {
 
     #[pyo3(signature = (kind=None, names=None))]
     fn add_source_rule(&mut self, kind: Option<String>, names: Option<Vec<String>>) {
-        self.add_rule(CompiledRule::source(kind, names));
+        // 公开 API 保持单 kind 兼容；内部 source 规则以集合存储。
+        let kinds = kind.map(|k| vec![k]);
+        self.add_rule(CompiledRule::source(kinds, names));
     }
 
     fn add_msg_kind_rule(&mut self, kinds: Vec<String>) {

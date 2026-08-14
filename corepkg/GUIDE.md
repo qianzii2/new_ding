@@ -40,7 +40,7 @@ flowchart LR
 | **Envelope**     | `contracts/envelope.py` | 统一消息包装（type/text/source/sender_id） |
 | **Envelope (Rust)** | `corecore/src/envelope.rs` | 存储/序列化模型（serde_json，与 corecore 对齐） |
 | **Rule**         | `contracts/rule.py`         | 匹配规则（6种基础 + 2种组合）                    |
-| **Intent**       | `contracts/intent.py`       | 意图声明（SendText/SendImage/调用 Workflow） |
+| **Intent**       | `contracts/intent/`        | 意图声明（send_text/send_card 等 33 种 Intent） |
 | **Handler**      | `runtime/handler.py`        | `@handler` 装饰的业务处理函数                 |
 | **HandlerGroup** | `runtime/matching.py`       | 规则匹配 + Intent 收集调度器                  |
 | **Peer**         | `runtime/peer.py`           | 消息发送目标（钉钉 bot/ERP/等）                 |
@@ -60,11 +60,9 @@ flowchart LR
 corepkg/
 ├── contracts/          # 数据结构定义（不变契约）
 │   ├── envelope.py     # Envelope / SourceRef / Target / MsgKind
-│   ├── envelope_corecore.py # Envelope 适配层（Rust 后端 + Python 回退）
+│   ├── envelope_corecore.py # Envelope 适配层（Rust 存储模型，无 Python 回退）
 │   ├── rule.py         # 6种规则 + AllRule/AnyRule 组合
-│   ├── prolog_rule.py  # PrologRule（Prolog 知识规则）
-│   ├── prolog_adapter.py # PrologEngine（SWI-Prolog 推理引擎，可选）
-│   ├── intent.py       # Intent 族（SendText/SendImage/CallWorkflow）
+│   ├── intent/         # Intent 族（send_text/send_card/… 33 种，按 capability 拆分）
 │   ├── commands.py     # 命令定义
 │   └── semantic.py     # SemanticTopic / TopicRegistry（语义路由）
 │
@@ -99,9 +97,6 @@ corepkg/
 │   ├── step.py         # Step（run + compensate）
 │   ├── saga.py         # Saga（顺序执行 + 逆序补偿）
 │   └── compensation.py # 补偿顺序计算
-│
-└── rules/              # Prolog 知识库
-    └── business.pl    # 意图识别、优先级判断、升级规则
 ```
 
 ---
@@ -125,44 +120,6 @@ from corepkg.contracts.rule import (
     AnyRule,  # OR 组合
 )
 ```
-
-### Prolog 规则（可选）
-
-使用 SWI-Prolog 进行复杂业务推理：
-
-```python
-from corepkg.contracts.prolog_adapter import get_prolog_engine
-from corepkg.contracts.prolog_rule import PrologRule
-
-# 获取 Prolog 引擎（单例）
-engine = get_prolog_engine()
-
-# 加载知识库
-engine.load("business.pl")  # 相对于 corepkg/rules/
-
-# 创建 Prolog 规则
-prolog_rule = PrologRule(engine, rule_id="matches(X)", query="intent:order")
-
-
-# 在 Handler 中使用
-@handler(rules=[prolog_rule])
-async def order_handler(env, send): ...
-```
-
-**知识库示例（`corepkg/rules/business.pl`）**：
-```prolog
-% 意图识别规则
-matches('intent:order') :- env(text, T), contains_any(T, ['订单', '下单', '购买']).
-matches('intent:complaint') :- env(text, T), contains_any(T, ['投诉', '不满', '退款']).
-
-% 优先级判断
-priority(high) :- env(user_tier, vip), (env(urgency, high); contains_any(T, ['紧急', '急'])).
-
-% 升级规则
-escalate(human) :- matches('intent:complaint'), env(amount, A), A > 5000.
-```
-
-
 
 ### 使用示例
 
@@ -684,7 +641,7 @@ cue eval -c -d AppConfig configs/schema/app.cue
 app:
   handlers:
     - features.order.handlers
-    - features.help.handlers
+    - features.schedule.handlers
 
   pillars:
     topic_router:
@@ -757,7 +714,6 @@ Week 4+: 生产
 | 添加审计日志       | `crosscutting/pillar.py` AuditPillar                        |
 | 添加语义路由       | `crosscutting/router.py`、`pillars/topic_router.py`          |
 | 添加 LLM 意图分类   | `crosscutting/router.py` IntentClassifier Protocol          |
-| 添加 Prolog 推理   | `contracts/prolog_adapter.py`、`contracts/prolog_rule.py`、`rules/business.pl` |
 | 添加工作流        | `orchestration/workflow.py`                                 |
 | 添加失败补偿       | `orchestration/saga.py`                                     |
 | 添加重试熔断       | `runtime/resilience.py`                                     |
@@ -771,7 +727,7 @@ Week 4+: 生产
 
 ## 十七、高性能 Rust 扩展（corecore）
 
-`corepkg` 的核心模块提供了可选的 Rust 实现（`corecore`），通过 PyO3 将高性能 Rust 代码无缝暴露给 Python 层。当 Rust 扩展可用时自动启用，不可用时透明回退到纯 Python 实现。
+`corepkg` 的核心热路径（RuleEngine / HandlerMatcher / IdempotencyStore / RateLimiter / CircuitBreaker / Envelope 序列化）由 `corecore`（必选 Rust 依赖）提供，通过 PyO3 暴露给 Python 层。corecore 未编译时相关模块导入即失败（无 Python 回退）。
 
 ### 性能对比
 

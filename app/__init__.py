@@ -54,10 +54,11 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    """惰性解析可选的 adapter 导出, 避免仅导入 App 时加载 SDK.
+    """惰性解析 SDK 类, 避免仅导入 App 时加载钉钉 SDK.
 
-    与 ``corepkg.runtime.peer.__getattr__`` 保持对齐: BotInstance / ErpInstance /
-    DingtalkToken 三个 SDK 类均通过本模块转发, 调用方无需 import peer 子包.
+    BotInstance / ErpInstance / DingtalkToken 三个 SDK 类通过本模块从
+    ``adapters.messaging`` 转发; SDK 未安装时, 访问这些属性会在 import 时抛
+    ImportError (而非在 ``import app`` 阶段就失败).
 
     Args:
         name: 要解析的属性名.
@@ -69,6 +70,6 @@ def __getattr__(name: str) -> Any:
         AttributeError: 当请求的属性不可用时抛出.
     """
     if name in {"BotInstance", "ErpInstance", "DingtalkToken"}:
-        return getattr(importlib.import_module("corepkg.runtime.peer"), name)
+        return getattr(importlib.import_module("adapters.messaging"), name)
     msg = f"模块 {__name__!r} 没有属性 {name!r}"
     raise AttributeError(msg)

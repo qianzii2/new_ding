@@ -205,7 +205,7 @@ class TestTopicRegistrySingletonLifecycle:
     def test_subscribers_after_reset_is_empty() -> None:
         TopicRegistry.reset()
         reg = TopicRegistry.instance()
-        topic = SemanticTopic(kind="intent", version=1, action=IntentAction.ORDER_QUERY)
+        topic = SemanticTopic(kind="intent", version=1, action="order.query")
 
         def h(_e: object) -> None:
             pass
@@ -234,13 +234,14 @@ class TestTopicFromType:
     def test_known_type_maps_to_known_action() -> None:
         t = topic_from_type("order.query")
         expect_equal(t.kind, "intent", "kind 应 = 'intent'")
-        expect_equal(t.action, IntentAction.ORDER_QUERY, "action 应 = ORDER_QUERY")
+        expect_equal(t.action, "order.query", "action 应 = order.query")
         expect_equal(t.version, 1, "version 应 = 1")
 
     @staticmethod
-    def test_unknown_type_maps_to_unknown() -> None:
+    def test_unknown_type_keeps_identity() -> None:
+        # 恒等映射: 未知 type 保留原始字符串
         t = topic_from_type("nonexistent.foo.bar")
-        expect_equal(t.action, IntentAction.UNKNOWN, "未知 type 应 -> UNKNOWN")
+        expect_equal(t.action, "nonexistent.foo.bar", "未知 type 应保留原始字符串")
 
     @staticmethod
     def test_empty_string_maps_to_unknown() -> None:

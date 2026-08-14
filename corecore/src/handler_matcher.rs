@@ -14,7 +14,6 @@
 //! 4. match_envelope_with_capture 中 spec_id 到 spec_idx 映射缓存
 //! 5. 使用 &str 而非 String 引用避免不必要的克隆
 //! 6. needs_lowercase 检测避免不必要的 lowercase 操作
-//! 7. SmallString 优化减少短文本的堆分配（feature = "smallstr"）
 
 use ahash::AHashMap;
 use arc_swap::ArcSwap;
@@ -56,22 +55,29 @@ pub struct SpecRuleInput {
     pub case_sensitive: bool,
     pub pattern: String,
     pub type_pattern: String,
-    pub source_kind: Option<String>,
+    pub source_kinds: Vec<String>,
     pub source_names: Vec<String>,
     pub msg_kinds: Vec<String>,
 }
 
-/// 编译后的 HandlerSpec, 保存在 Rust 侧的 matcher 里.
-#[derive(Debug, Clone)]
-struct CompiledSpec {
-    spec_id: u64,
+/// 一组 AND 规则（组内所有规则都必须命中）。
+#[derive(Debug, Clone, Default)]
+struct RuleGroup {
     text_rule_indices: Vec<usize>,
     type_rule_indices: Vec<usize>,
     source_rule_indices: Vec<usize>,
     msg_kind_rule_indices: Vec<usize>,
+}
+
+/// 编译后的 HandlerSpec, 保存在 Rust 侧的 matcher 里.
+///
+/// 规则以 DNF（析取范式）组织: ``groups`` 之间是 OR, 每个 ``RuleGroup`` 内部是 AND.
+/// 这使 AnyRule（OR 组合）获得完整语义, 而非退化为首条子规则.
+#[derive(Debug, Clone)]
+struct CompiledSpec {
+    spec_id: u64,
+    groups: Vec<RuleGroup>,
     has_regex: bool,
-    /// 规则总数, 用于快速跳过空 spec
-    rule_count: usize,
 }
 
 /// HandlerMatcher 是 P0-A 的核心.
@@ -161,9 +167,17 @@ fn extract_rule_input(dict: &Bound<'_, PyDict>) -> PyResult<SpecRuleInput> {
         _ => String::new(),
     };
 
-    let source_kind: Option<String> = match dict.get_item("source_kind") {
-        Ok(Some(v)) => v.extract::<String>().ok().filter(|s| !s.is_empty()),
-        _ => None,
+    let source_kinds: Vec<String> = match dict.get_item("source_kinds") {
+        Ok(Some(v)) => v.extract().unwrap_or_default(),
+        _ => match dict.get_item("source_kind") {
+            Ok(Some(v)) => v
+                .extract::<String>()
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(|s| vec![s])
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        },
     };
 
     let source_names: Vec<String> = match dict.get_item("source_names") {
@@ -182,16 +196,17 @@ fn extract_rule_input(dict: &Bound<'_, PyDict>) -> PyResult<SpecRuleInput> {
         case_sensitive,
         pattern,
         type_pattern,
-        source_kind,
+        source_kinds,
         source_names,
         msg_kinds,
     })
 }
 
-fn add_rule_to_engine(
+fn add_rule_to_group(
     engine: &mut PyRuleEngine,
     input: &SpecRuleInput,
-    compiled: &mut CompiledSpec,
+    group: &mut RuleGroup,
+    has_regex: &mut bool,
 ) -> PyResult<()> {
     match input.kind.as_str() {
         "keyword" => {
@@ -200,7 +215,7 @@ fn add_rule_to_engine(
             }
             let idx =
                 engine.add_rule(CompiledRule::keyword(input.keywords.clone(), input.case_sensitive));
-            compiled.text_rule_indices.push(idx);
+            group.text_rule_indices.push(idx);
         }
         "regex" => {
             if input.pattern.is_empty() {
@@ -209,34 +224,36 @@ fn add_rule_to_engine(
             let rule = CompiledRule::regex(&input.pattern)
                 .map_err(|e| PyValueError::new_err(format!("正则表达式非法: {}", e)))?;
             let idx = engine.add_rule(rule);
-            compiled.text_rule_indices.push(idx);
-            compiled.has_regex = true;
+            group.text_rule_indices.push(idx);
+            *has_regex = true;
         }
         "type" => {
             if input.type_pattern.is_empty() {
                 return Ok(());
             }
             let idx = engine.add_rule(CompiledRule::type_pattern(&input.type_pattern));
-            compiled.type_rule_indices.push(idx);
+            group.type_rule_indices.push(idx);
         }
         "source" => {
+            let kinds_opt = if input.source_kinds.is_empty() {
+                None
+            } else {
+                Some(input.source_kinds.clone())
+            };
             let names_opt = if input.source_names.is_empty() {
                 None
             } else {
                 Some(input.source_names.clone())
             };
-            let idx = engine.add_rule(CompiledRule::source(
-                input.source_kind.clone(),
-                names_opt,
-            ));
-            compiled.source_rule_indices.push(idx);
+            let idx = engine.add_rule(CompiledRule::source(kinds_opt, names_opt));
+            group.source_rule_indices.push(idx);
         }
         "msg_kind" => {
             if input.msg_kinds.is_empty() {
                 return Ok(());
             }
             let idx = engine.add_rule(CompiledRule::msg_kind(input.msg_kinds.clone()));
-            compiled.msg_kind_rule_indices.push(idx);
+            group.msg_kind_rule_indices.push(idx);
         }
         other => {
             return Err(PyValueError::new_err(format!(
@@ -252,18 +269,18 @@ fn add_rule_to_engine(
 ///
 /// 探索式 unsafe 优化 round 5:
 /// - 4 个 for 循环改用基于 `unsafe { get_unchecked }` 的循环，消除切片 bounds check。
-/// - 安全性前提：所有 idx 都来自 add_rule_to_engine，其返回的 idx = self.rules.len()
+/// - 安全性前提：所有 idx 都来自 add_rule_to_group，其返回的 idx = self.rules.len()
 ///   时 push，所以 idx 严格 < num_rules。同时 hits.len() == num_rules。
 #[inline]
-fn check_spec_match(
-    spec: &CompiledSpec,
+fn check_group_match(
+    group: &RuleGroup,
     hits: &[bool],
     msg_kind: Option<&str>,
     has_source: bool,
 ) -> bool {
     // text 规则检查（unsafe 索引: idx < num_rules，hits.len() == num_rules）
     {
-        let slice = spec.text_rule_indices.as_slice();
+        let slice = group.text_rule_indices.as_slice();
         let mut i = 0;
         while i < slice.len() {
             // SAFETY: i < slice.len() 由 while 循环保证
@@ -278,7 +295,7 @@ fn check_spec_match(
 
     // type 规则检查
     {
-        let slice = spec.type_rule_indices.as_slice();
+        let slice = group.type_rule_indices.as_slice();
         let mut i = 0;
         while i < slice.len() {
             let idx = unsafe { *slice.get_unchecked(i) };
@@ -290,8 +307,8 @@ fn check_spec_match(
     }
 
     // source 规则检查
-    if !spec.source_rule_indices.is_empty() && has_source {
-        let slice = spec.source_rule_indices.as_slice();
+    if !group.source_rule_indices.is_empty() && has_source {
+        let slice = group.source_rule_indices.as_slice();
         let mut i = 0;
         while i < slice.len() {
             let idx = unsafe { *slice.get_unchecked(i) };
@@ -303,11 +320,11 @@ fn check_spec_match(
     }
 
     // msg_kind 规则检查
-    if !spec.msg_kind_rule_indices.is_empty() {
+    if !group.msg_kind_rule_indices.is_empty() {
         if msg_kind.is_none() {
             return false;
         }
-        let slice = spec.msg_kind_rule_indices.as_slice();
+        let slice = group.msg_kind_rule_indices.as_slice();
         let mut i = 0;
         while i < slice.len() {
             let idx = unsafe { *slice.get_unchecked(i) };
@@ -321,6 +338,23 @@ fn check_spec_match(
     true
 }
 
+/// spec 是否命中: 任一 AND 组命中即命中 (OR-of-AND / DNF).
+#[inline]
+fn check_spec_match(
+    spec: &CompiledSpec,
+    hits: &[bool],
+    msg_kind: Option<&str>,
+    has_source: bool,
+) -> bool {
+    if spec.groups.is_empty() {
+        // 空规则 spec 匹配所有信封（与 Python 行为一致）
+        return true;
+    }
+    spec.groups
+        .iter()
+        .any(|g| check_group_match(g, hits, msg_kind, has_source))
+}
+
 #[inline]
 fn specs_matching(
     all_specs: &[CompiledSpec],
@@ -332,11 +366,7 @@ fn specs_matching(
     // 经验上匹配到的 spec 数量通常为 0-2，避免预分配 8 造成的 Vec 容量浪费。
     let mut out: Vec<u64> = Vec::new();
     for spec in all_specs {
-        // 空规则的 spec 应该匹配所有信封（与 Python 行为一致）
-        if spec.rule_count == 0 {
-            out.push(spec.spec_id);
-            continue;
-        }
+        // check_spec_match 内部对空 groups 的 spec 直接判定命中（与 Python 行为一致）。
         if check_spec_match(spec, hits, msg_kind, has_source) {
             out.push(spec.spec_id);
         }
@@ -425,64 +455,54 @@ impl PyHandlerMatcher {
         Self::new(cache_capacity.unwrap_or(10_000))
     }
 
-    #[pyo3(signature = (spec_id, rules, sources=None, source_names=None))]
+    #[pyo3(signature = (spec_id, rule_groups, sources=None, source_names=None))]
     fn compile_spec(
         &self,
         spec_id: u64,
-        rules: &Bound<'_, PyList>,
+        rule_groups: &Bound<'_, PyList>,
         sources: Option<Vec<String>>,
         source_names: Option<Vec<String>>,
     ) -> PyResult<()> {
-        let mut inputs: Vec<SpecRuleInput> = Vec::with_capacity(rules.len());
-        for item in rules.iter() {
-            let dict = item.cast::<PyDict>()?;
-            inputs.push(extract_rule_input(&dict)?);
-        }
+        let mut groups: Vec<RuleGroup> = Vec::new();
+        let mut has_regex = false;
 
-        let mut compiled = CompiledSpec {
-            spec_id,
-            text_rule_indices: Vec::new(),
-            type_rule_indices: Vec::new(),
-            source_rule_indices: Vec::new(),
-            msg_kind_rule_indices: Vec::new(),
-            has_regex: false,
-            rule_count: 0,
-        };
-
-        if sources.is_some() || source_names.is_some() {
-            let kind = sources.and_then(|s| s.into_iter().next());
-            let names_vec = source_names.unwrap_or_default();
-            let names_opt = if names_vec.is_empty() {
-                None
-            } else {
-                Some(names_vec)
-            };
-            let input = SpecRuleInput {
-                kind: "source".to_string(),
-                keywords: Vec::new(),
-                case_sensitive: false,
-                pattern: String::new(),
-                type_pattern: String::new(),
-                source_kind: kind,
-                source_names: names_opt.unwrap_or_default(),
-                msg_kinds: Vec::new(),
-            };
-            let mut engine = self.engine.write();
-            add_rule_to_engine(&mut engine, &input, &mut compiled)?;
-            drop(engine);
-        }
+        // source 约束（对整个 spec AND，需注入每个 OR 组）
+        let source_kinds = sources.clone().unwrap_or_default();
+        let source_names_vec = source_names.clone().unwrap_or_default();
+        let has_source_constraint = sources.is_some() || source_names.is_some();
 
         let mut engine = self.engine.write();
-        for input in &inputs {
-            add_rule_to_engine(&mut engine, input, &mut compiled)?;
+        // 逐个 AND 组编译（外层 OR，与 DNF 语义一致）
+        for group_item in rule_groups.iter() {
+            let group_list = group_item.cast::<PyList>()?;
+            let mut group = RuleGroup::default();
+            for item in group_list.iter() {
+                let dict = item.cast::<PyDict>()?;
+                let input = extract_rule_input(&dict)?;
+                add_rule_to_group(&mut engine, &input, &mut group, &mut has_regex)?;
+            }
+            if has_source_constraint {
+                let input = SpecRuleInput {
+                    kind: "source".to_string(),
+                    keywords: Vec::new(),
+                    case_sensitive: false,
+                    pattern: String::new(),
+                    type_pattern: String::new(),
+                    source_kinds: source_kinds.clone(),
+                    source_names: source_names_vec.clone(),
+                    msg_kinds: Vec::new(),
+                };
+                add_rule_to_group(&mut engine, &input, &mut group, &mut has_regex)?;
+            }
+            groups.push(group);
         }
         drop(engine);
 
-        // 计算规则总数用于快速跳过空 spec
-        compiled.rule_count = compiled.text_rule_indices.len()
-            + compiled.type_rule_indices.len()
-            + compiled.source_rule_indices.len()
-            + compiled.msg_kind_rule_indices.len();
+        let compiled = CompiledSpec {
+            spec_id,
+            groups,
+            has_regex,
+        };
 
         // ArcSwap 写时复制：先 load 出来再修改，再 store 回去
         let new_specs = {
@@ -540,7 +560,7 @@ impl PyHandlerMatcher {
         msg_kind: Option<&str>,
         source_kind: Option<&str>,
         source_name: Option<&str>,
-    ) -> Vec<(u64, Vec<String>)> {
+    ) -> Vec<(u64, Vec<String>, String, Vec<(i64, i64)>)> {
         let has_source = source_kind.is_some() || source_name.is_some();
         // 单次 engine.read() 拿 rules.len() 同时借用 rules
         let hits = {
@@ -560,31 +580,52 @@ impl PyHandlerMatcher {
             .filter(|spec| check_spec_match(spec, &hits, msg_kind, has_source))
             .collect();
 
-        let mut out: Vec<(u64, Vec<String>)> = Vec::with_capacity(matched_specs.len());
+        let mut out: Vec<(u64, Vec<String>, String, Vec<(i64, i64)>)> =
+            Vec::with_capacity(matched_specs.len());
         for spec in matched_specs {
             if !spec.has_regex {
-                out.push((spec.spec_id, Vec::new()));
+                out.push((spec.spec_id, Vec::new(), String::new(), Vec::new()));
                 continue;
             }
             let engine = self.engine.read();
             let mut groups: Vec<String> = Vec::new();
-            for &idx in &spec.text_rule_indices {
-                let rule = &engine.rules[idx];
-                if rule.rule_type != RuleType::Regex {
-                    continue;
-                }
-                if let Some(re) = &rule.compiled {
-                    if let Some(caps) = re.captures(text) {
-                        groups = caps
-                            .iter()
-                            .skip(1)
-                            .filter_map(|m| m.map(|m| m.as_str().to_string()))
-                            .collect();
-                        break;
+            let mut full_match = String::new();
+            let mut spans: Vec<(i64, i64)> = Vec::new();
+            'outer: for g in &spec.groups {
+                for &idx in &g.text_rule_indices {
+                    let rule = &engine.rules[idx];
+                    if rule.rule_type != RuleType::Regex {
+                        continue;
+                    }
+                    if let Some(re) = &rule.compiled {
+                        if let Some(caps) = re.captures(text) {
+                            full_match = caps
+                                .get(0)
+                                .map(|m| m.as_str().to_string())
+                                .unwrap_or_default();
+                            spans = caps
+                                .iter()
+                                .map(|m| match m {
+                                    Some(m) => (
+                                        // 转字符偏移, 与 Python re.Match.span() 对齐
+                                        // (regex crate 的 start/end 是 UTF-8 字节偏移).
+                                        text[..m.start()].chars().count() as i64,
+                                        text[..m.end()].chars().count() as i64,
+                                    ),
+                                    None => (-1, -1),
+                                })
+                                .collect();
+                            groups = caps
+                                .iter()
+                                .skip(1)
+                                .filter_map(|m| m.map(|m| m.as_str().to_string()))
+                                .collect();
+                            break 'outer;
+                        }
                     }
                 }
             }
-            out.push((spec.spec_id, groups));
+            out.push((spec.spec_id, groups, full_match, spans));
         }
 
         drop(specs_guard);

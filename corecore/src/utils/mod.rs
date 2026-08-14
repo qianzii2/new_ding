@@ -2,6 +2,3 @@
 
 pub mod lru;
 pub mod time;
-
-#[cfg(feature = "polars")]
-pub mod arrow_bridge;

@@ -32,25 +32,23 @@ class TestTopicFromTypeFormat:
     def test_type_with_underscore() -> None:
         """下划线分隔的 type 格式."""
         topic = topic_from_type("user_profile_update")
-        # 未知 action 默认回退 UNKNOWN
-        expect_equal(topic.kind, "intent", "未知 type 也保持 kind=intent")
+        expect_equal(topic.kind, "intent", "任意 type 也保持 kind=intent")
 
     @staticmethod
     def test_type_with_dots() -> None:
-        """多层点分隔的 type 格式也走 v6 映射."""
+        """多层点分隔的 type 格式也保持恒等映射."""
         topic = topic_from_type("dingtalk.message")
-        # dingtalk.message 在 _TYPE_TO_ACTION 里有映射
-        expect_equal(topic.action, "dingtalk.message", "命中映射表")
+        expect_equal(topic.action, "dingtalk.message", "恒等映射保留 action")
 
     @staticmethod
-    def test_unknown_type_falls_back_unknown() -> None:
-        """未知 type 回退到 IntentAction.UNKNOWN."""
+    def test_unknown_type_keeps_identity() -> None:
+        """未知 type 保留原始字符串作为 action (恒等映射)."""
         topic = topic_from_type("completely.random.type")
-        expect_equal(topic.action, "unknown", "未知 type 回退到 UNKNOWN")
+        expect_equal(topic.action, "completely.random.type", "未知 type 保留原始字符串")
 
     @staticmethod
     def test_empty_string_unknown() -> None:
-        """空字符串也走 UNKNOWN 路径."""
+        """空字符串走 UNKNOWN 路径."""
         topic = topic_from_type("")
         expect_equal(topic.action, "unknown", "空字符串走 UNKNOWN")
 

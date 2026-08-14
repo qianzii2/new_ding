@@ -280,8 +280,14 @@ class _App:
             # invariant / audit hook 在这里与业务方一致生效 -- 历史教训: 之前 setattr
             # container.classifier 是把 Container 自身当成了第一个破窗者, 与
             # ``install(_ALLOWED_PILLARS)`` 收紧动机背道而驰.
+            # 业务关键词由 features 层提供; features 是项目必选层, 直接 import.
+            from features.semantic import BUSINESS_CLASSIFIER_KEYWORDS as _biz_kw
+
             self.container.install(
-                classifier=RegexClassifier(threshold=router_threshold),
+                classifier=RegexClassifier(
+                    threshold=router_threshold,
+                    keywords=_biz_kw,
+                ),
             )
         if use_topic_router:
             self.container.install(topic=_DefaultTopicRouter())

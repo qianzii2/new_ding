@@ -1,26 +1,21 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Peer 抽象 + Registry.
 
-SDK 实现 BotInstance / ErpInstance / DingtalkToken 全部住在 ``adapters.messaging``
-子包; 本模块只保留:
-- ``PeerRegistry`` (peer 注册表)
-- 对 SDK 实现的 re-export, 保持 ``from corepkg.runtime.peer import BotInstance`` 等
-  历史路径可用.
+本模块只保留平台层的注册表抽象, 不 import 任何 SDK:
+- ``PeerRegistry``: 通用 peer 路由表, handler dispatch 时按 name 查找.
+- ``BotInstanceRegistry``: BotInstance 的单例索引, 供 DingtalkStreamSource 注入
+  StreamClient 时按 name 定位已注册的 bot.
 
-platform 层不允许 import 钉钉 SDK; SDK 隔离是核心收益.
-
-注: 为避免顶层 import 触发 adapters 依赖, SDK re-export 走 __getattr__ 延迟.
+SDK 实现 (BotInstance / ErpInstance / DingtalkToken) 住在 ``adapters.messaging``,
+由 ``adapters.messaging`` 与 ``app`` 层 re-export. platform 层不 import 钉钉 SDK.
 
 peer 的公共接口由 ``corepkg.runtime.ports.CoreChannel`` Protocol 定义 (send_text /
-send_image / send_file / stop + name). 历史上这里曾有一个 ``Peer`` ABC 与
-CoreChannel 完全同构 (四个方法一字不差), 造成"两份抽象"冗余; 现已删除,
-PeerRegistry 直接以 CoreChannel 作为类型标注.
+send_image / send_file / stop + name).
 """
 
 from __future__ import annotations
 
-import importlib
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from corepkg.runtime.ports import CoreChannel
@@ -76,91 +71,6 @@ class _PeerRegistry:
         return dict(self._peers)
 
 
-def __getattr__(name: str) -> Any:  # pragma: no cover - 延迟加载
-    """SDK 实现 (BotInstance / ErpInstance / DingtalkToken) 按需 import.
-
-    钉钉 SDK 装好时返回真实类; 未装时返回占位 stub, 方便:
-    - 单测里只测 bot peer 协议, 不需要拉钉钉
-    - CI 没装钉钉 SDK 也能通过单元测试
-
-    占位 stub 在使用时 (实例化) 再 raise, 提示安装 alibabacloud_dingtalk.
-
-    Args:
-        name: 要导入的 SDK 名.
-
-    Returns:
-        Any: SDK 类或占位 stub.
-
-    Raises:
-        AttributeError: 名称不属于本模块导出的 SDK.
-    """
-    if name == "BotInstance":
-        try:
-            return importlib.import_module(
-                "adapters.messaging.dingtalk_bot",
-            ).BotInstance
-        except ImportError as exc:
-            return _MissingSDK(name, exc)
-    if name == "ErpInstance":
-        try:
-            return importlib.import_module(
-                "adapters.messaging.erp_ws",
-            ).ErpInstance
-        except ImportError as exc:
-            return _MissingSDK(name, exc)
-    if name == "DingtalkToken":
-        try:
-            return importlib.import_module(
-                "adapters.messaging.dingtalk_token",
-            ).DingtalkToken
-        except ImportError as exc:
-            return _MissingSDK(name, exc)
-    msg = f"module {__name__!r} 没有属性 {name!r}"
-    raise AttributeError(msg)
-
-
-class _MissingSDK:
-    """钉钉 SDK 未安装时的占位类.
-
-    出现在 module attribute 上, 实例化时 raise ImportError.
-    这样 `from corepkg.runtime.peer import BotInstance` 不会失败,
-    但 `BotInstance(...)` 会立即报错, 提示安装 alibabacloud_dingtalk.
-
-    Args:
-        name: 类名.
-        orig_exc: 原始 ImportError.
-    """
-
-    __slots__ = ("_name", "_orig_exc")
-
-    def __init__(self, name: str, orig_exc: ImportError) -> None:
-        self._name = name
-        self._orig_exc = orig_exc
-
-    def __call__(self, *_args: Any, **_kwargs: Any) -> NoReturn:
-        """实例化时抛出 ImportError, 提示安装 SDK.
-
-        Args:
-            *_args: 占位, 忽略.
-            **_kwargs: 占位, 忽略.
-
-        Raises:
-            ImportError: 钉钉 SDK 未安装.
-        """
-        msg = f"无法实例化 {self._name}: 钉钉 SDK 未安装. pip install alibabacloud_dingtalk"
-        raise ImportError(
-            msg,
-        ) from self._orig_exc
-
-    def __repr__(self) -> str:
-        """返回占位 stub 的可读表示.
-
-        Returns:
-            str: 占位 stub 的字符串表示.
-        """
-        return f"<MissingSDK {self._name}>"
-
-
 class _BotInstanceRegistry:
     """BotInstance 注册表（单例）, 用于 StreamClient 注入.
 
@@ -173,10 +83,6 @@ class _BotInstanceRegistry:
 
     两者**不会**同步: ``PeerRegistry`` 里的 peer 和 ``_BotInstanceRegistry`` 里的 bot
     是同一个对象的不同索引, 职责不同. 不要尝试合并它们.
-
-    替代 dingtalk_bot/_base.py 中旧的模块级全局 dict _BOT_INSTANCES。
-    _BotInstance 在 __init__ 中调用 register() 注册自己，
-    DingtalkStreamSource 通过 get() 查找并注入 DingtalkStreamClient。
     """
 
     _instance: "_BotInstanceRegistry | None" = None

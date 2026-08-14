@@ -37,7 +37,7 @@ from corepkg.contracts.intent import (
     send_image,
     send_text,
 )
-from corepkg.contracts.semantic import IntentAction, SemanticTopic, topic_from_type
+from corepkg.contracts.semantic import SemanticTopic, topic_from_type
 from corepkg.crosscutting.trace_store import DispatchTrace
 from tests.unit.corepkg.asserts import (
     expect_equal,
@@ -71,7 +71,7 @@ class _TestEnvelopeRoundtrip:
         env2 = msgspec.json.decode(raw, type=Envelope)
         expect_not_none(env2.topic, "env2.topic is not None")
         expect_equal(
-            env2.topic.action, IntentAction.URGENT, "env2.topic.action == IntentAction.URGENT"
+            env2.topic.action, "urgent", 'env2.topic.action == "urgent"'
         )
         expect_equal(env2.topic.kind, "intent", 'env2.topic.kind == "intent"')
         expect_equal(env2.topic.version, 1, "env2.topic.version == 1")

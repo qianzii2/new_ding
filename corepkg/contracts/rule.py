@@ -15,6 +15,10 @@ if TYPE_CHECKING:
 
     from .envelope import Envelope, MsgKind, SourceKind
 
+# 命中但无捕获组时返回的占位 Match (空正则匹配空串, re.Match 不可变, 可安全共享).
+# 生产匹配走 corecore Rust 引擎 (返回 _MatchProxy), 此占位仅服务 Rule 协议与测试.
+_EMPTY_MATCH: re.Match[str] = re.match(r".*", "")
+
 
 class Rule(ABC):
     """规则基类."""
@@ -27,8 +31,8 @@ class Rule(ABC):
             env: 待判断的 envelope.
 
         Returns:
-            re.Match[str] | None: 命中返回 re.Match (无捕获用
-            ``re.match(r".*", "")`` 占位), 失败返回 None.
+            re.Match[str] | None: 命中返回 re.Match (无捕获用 ``_EMPTY_MATCH``
+            占位), 失败返回 None.
         """
 
 
@@ -67,7 +71,7 @@ class _SourceRule(Rule):
             return None
         if self._names is not None and env.source.name not in self._names:
             return None
-        return re.match(r".*", "")  # 命中无捕获
+        return _EMPTY_MATCH  # 命中无捕获
 
 
 class _MsgKindRule(Rule):
@@ -97,7 +101,7 @@ class _MsgKindRule(Rule):
             re.Match[str] | None: 命中返回占位 Match 对象, 不命中返回 None.
         """
         if env.msg_kind in self._kinds:
-            return re.match(r".*", "")
+            return _EMPTY_MATCH
         return None
 
 
@@ -135,7 +139,7 @@ class _TypeRule(Rule):
             re.Match[str] | None: 命中返回 Match 对象, 不命中返回 None.
         """
         if self._matcher is None:
-            return re.match(r".*", "")
+            return _EMPTY_MATCH
         return self._matcher.match(env.type or "")
 
 
@@ -197,7 +201,7 @@ class _KeywordRule(Rule):
             text = text.lower()
         for kw in self._kws:
             if kw in text:
-                return re.match(r".*", "")
+                return _EMPTY_MATCH
         return None
 
 

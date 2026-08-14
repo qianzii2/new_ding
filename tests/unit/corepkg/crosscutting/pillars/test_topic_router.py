@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from adapters.messaging import BotInstance
 from app import App
 from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef
 from corepkg.contracts.intent import send_text
@@ -19,7 +20,7 @@ from corepkg.contracts.semantic import (
 from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar
 from corepkg.runtime.handler import handler
 from corepkg.runtime.matching import HandlerGroup
-from corepkg.runtime.peer import BotInstance, PeerRegistry
+from corepkg.runtime.peer import PeerRegistry
 from tests.unit.corepkg.asserts import (
     expect_equal,
     expect_in,
@@ -255,10 +256,10 @@ class _TestEnvelopeTopicIntegration:
     @staticmethod
     def test_unknown_type_falls_back_to_rule_chain() -> None:
         env = _env(type_="some.unknown.action")
-        # topic_from_type 会落到 UNKNOWN → resolve 返回 None
+        # topic_from_type 恒等映射保留原始 type → resolve 无订阅返回 None
         expect_not_none(env.topic, "未知类型仍应生成语义主题")
         expect_equal(
-            env.topic.action, IntentAction.UNKNOWN, "env.topic.action == IntentAction.UNKNOWN"
+            env.topic.action, "some.unknown.action", 'env.topic.action == "some.unknown.action"'
         )
         expect_none(
             TopicRouterPillar().resolve(env.topic), "TopicRouterPillar().resolve(env.topic) is None"
