@@ -352,7 +352,16 @@ class _HandlerGroup:
         peers: PeerRegistry,
         deps: Mapping[str, Any],
     ) -> list[HandlerOutcome]:
-        """分发一条 Envelope (历史调度 API, 与 collect_intents 共用 Rust matcher).
+        """分发一条 Envelope, 返回 ``HandlerOutcome`` 列表 (诊断/测试 API).
+
+        **注意 (勿重蹈覆辙)**: 生产路径不用本方法 (App 走 ``collect_intents``),
+        但它不是可删的"历史包袱" -- 测试依赖 ``HandlerOutcome`` 断言调度语义
+        (priority 排序 / block 截断 / sources 过滤 / hop_limit / error 捕获),
+        这些是 ``collect_intents`` 的 ``list[Intent]`` 无法表达的 (handler 异常
+        会被吞掉并返回空列表, 无法区分"未命中"与"命中但报错"). 历史上曾试图
+        删除本方法以"消除双路径", 导致 test_handler.py 的 ``TestHandlerGroup``
+        11 个用例失语, 已回滚. 若要真正消除双路径, 必须先给 ``collect_intents``
+        补充等价的可诊断返回 (如 per-handler outcome 事件), 否则勿删.
 
         返回 ``HandlerOutcome`` 列表, 与 ``collect_intents`` 的 ``list[Intent]``
         语义不同. 匹配与 match 对象语义和 ``collect_intents`` 一致 (Rust matcher +

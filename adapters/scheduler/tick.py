@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import inspect
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -73,6 +72,8 @@ class TickSource(SchedulerSource):
         self._last_reset_date: str | None = None
         # 独立的暂停标记集合 (与 _fired_today 分离)
         self._paused_ticks: set[str] = set()
+        # 未完成的 fire task, stop 时统一取消, 避免 asyncio.create_task 悬挂.
+        self._fire_tasks: set[asyncio.Task[None]] = set()
 
     def add_tick(self, tick: TickSpec) -> None:
         """添加一个 tick."""
@@ -217,8 +218,30 @@ class TickSource(SchedulerSource):
             self._fire_tick(tick)
 
     def _fire_tick(self, tick: TickSpec) -> None:
-        """触发单个 tick(异步执行)."""
-        asyncio.create_task(self._fire_tick_async(tick))
+        """触发单个 tick(异步执行).
+
+        追踪 task 引用, stop 时统一 cancel 并 await, 避免 asyncio.create_task
+        悬挂 (ruff asyncio-dangling-task). 完成时通过 done 回调从集合移除.
+        """
+        task = asyncio.create_task(self._fire_tick_async(tick))
+        self._fire_tasks.add(task)
+        task.add_done_callback(self._fire_tasks.discard)
+
+    @override
+    async def stop(self, timeout: float = 5.0) -> None:
+        """停止调度源, 取消并等待所有未完成的 fire task.
+
+        与 IntervalSource.stop 语义一致: fire task 是被 create_task 派生的
+        独立协程, 不随主循环 task 一起取消, 必须显式回收, 否则跨事件循环
+        生命周期泄漏.
+        """
+        pending = list(self._fire_tasks)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._fire_tasks.clear()
+        await super().stop(timeout=timeout)
 
     async def _fire_tick_async(self, tick: TickSpec) -> None:
         """异步触发 tick."""
@@ -287,7 +310,7 @@ class TickSource(SchedulerSource):
             if inspect.isawaitable(result):
                 await result
             await self._notify_after_fire(tick.id, True)
-        except Exception as exc:
+        except Exception:
             await self._notify_after_fire(tick.id, False)
             raise
 

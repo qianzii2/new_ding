@@ -8,12 +8,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from playwright.async_api import Browser, BrowserContext, Page
-
-    from adapters.crawlers.base.page_pool import PagePool
+from typing import Any
 
 
 # =============================================================================

@@ -6,6 +6,10 @@ handler 开头加 has_capability() 检查, 缺失则返回缺失值 (False/None 
 
 25 个 handler 是显式设计而非冗余: 各 Intent 字段差异大, 显式映射保留 IDE 补全与
 类型检查, 不做反射/``getattr(peer, "send_" + kind)`` 派发.
+
+注意: 各 ``_do_xxx`` 签名中的 ``**extra: Any`` 是历史遗留的死参数 --
+``dispatch_intent`` 只按 (peer, intent, target) 三个位置参数调用, 从不传
+extra. 属无害冗余, 未逐一删除以避免无谓的机械 churn; 未来统一重构时可一并移除.
 """
 
 from __future__ import annotations

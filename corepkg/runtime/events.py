@@ -122,22 +122,6 @@ class PeerDied(msgspec.Struct, frozen=True, kw_only=True):
     phi: float
 
 
-class PeerRestarted(msgspec.Struct, frozen=True, kw_only=True):
-    """对端节点重启成功时发布..
-
-    历史注记: 本事件类型在仓库内**未被任何生产路径发布** ——
-    :class:`corepkg.runtime.health_monitor.HealthMonitor` 当前仅在
-    ``_check_peer`` 内更新 ``PeerHealthStatus`` 快照, 不发此事件.
-    保留在 ``__all__`` 是为未来扩展点 (重启命令执行结果 + 告警), 与
-    :class:`PeerHealthChanged` 的保留理由一致. 调用方拿到此事件应预期
-    "目前没有生产 source 触发", 仅用于测试 roundtrip 与未来 hook.
-    """
-
-    peer_name: str
-    success: bool
-    message: str
-
-
 __all__ = [
     "AuditLogRaised",
     "CardCallbackReceived",
@@ -146,5 +130,4 @@ __all__ = [
     "MessageDelivered",
     "PeerDied",
     "PeerHealthChanged",
-    "PeerRestarted",
 ]

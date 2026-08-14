@@ -40,7 +40,15 @@ class AuditLogIntent(Intent, frozen=True, kw_only=True):
 
 
 class RememberIntent(Intent, frozen=True, kw_only=True):
-    """记忆/缓存意图 (payload 字段相对固定但 value 类型可变)."""
+    """记忆/缓存意图 (payload 字段相对固定但 value 类型可变).
+
+    注意: 当前是"非发送类"占位 Intent -- ``sender.apply_intents`` 只对其计
+    ``succeeded=1``, 没有任何缓存写入副作用. 历史 docstring 声称"写到缓存"
+    与实际行为不符, 属误导 (曾多次误导读者以为 remember 已落地). 若未来
+    需要真正持久化, 应仿照 ``AuditLogIntent`` 发布事件 (如 ``RememberRaised``)
+    由订阅方落盘, 或在 ``apply_intents`` 注入 Cache 后端; 在此之前不要把
+    remember 当作"已实现的缓存写入".
+    """
 
     kind: Literal["remember"] = "remember"  # type: ignore[assignment]
     payload: dict[str, Any] = msgspec.field(default_factory=dict)

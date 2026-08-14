@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, override
+from typing import Any, ClassVar, override
 
 import polars as pl
 
@@ -29,9 +29,6 @@ from adapters.crawlers.base import (
     CrawlerRegistry,
     IdentityConfig,
 )
-
-if TYPE_CHECKING:
-    from adapters.crawlers.base.browser_instance import BrowserInstance
 
 _logger = get_logger(__name__)
 

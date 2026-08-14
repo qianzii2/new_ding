@@ -30,7 +30,6 @@ from adapters.scheduler.base import (
 from adapters.scheduler.interval import (
     IntervalSource,
     IntervalTask,
-    IntervalTriggerSpec as IntervalTriggerSpecExport,
 )
 from adapters.scheduler.manager import SchedulerManager
 from adapters.scheduler.metrics import (

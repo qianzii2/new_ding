@@ -15,7 +15,6 @@ from corepkg.runtime.events import (
     MessageDelivered,
     PeerDied,
     PeerHealthChanged,
-    PeerRestarted,
 )
 from corepkg.runtime.health_monitor import HealthStatus
 from tests.unit.corepkg.asserts import expect_equal, expect_true
@@ -50,8 +49,6 @@ def _instance_of(event_cls: type) -> Any:
             new_status=HealthStatus.DEAD,
             phi=8.0,
         )
-    if event_cls is PeerRestarted:
-        return PeerRestarted(peer_name="a", success=True, message="ok")
     msg = f"unknown event_cls: {event_cls}"
     raise AssertionError(msg)
 
@@ -66,15 +63,13 @@ def _mutator_kwargs(event_cls: type) -> dict[str, Any]:
         return {"peer_name": "x"}
     if event_cls is PeerHealthChanged:
         return {"old_status": HealthStatus.UNKNOWN}
-    if event_cls is PeerRestarted:
-        return {"peer_name": "x"}
     msg = f"unknown event_cls: {event_cls}"
     raise AssertionError(msg)
 
 
 @pytest.mark.parametrize(
     "event_cls",
-    [HandlerFailed, MessageDelivered, PeerDied, PeerHealthChanged, PeerRestarted],
+    [HandlerFailed, MessageDelivered, PeerDied, PeerHealthChanged],
 )
 def test_event_is_frozen(event_cls: type) -> None:
     """事件类必须 frozen:直接 setattr 修改应抛错。."""
@@ -175,14 +170,6 @@ def test_peer_health_changed_roundtrip() -> None:
     )
 
 
-def test_peer_restarted_roundtrip() -> None:
-    event = PeerRestarted(peer_name="erp_a", success=True, message="ok")
-    raw = msgspec.json.encode(event)
-    decoded = msgspec.json.decode(raw, type=PeerRestarted)
-    expect_equal(decoded.success, True, "PeerRestarted.success roundtrip 后不变")
-    expect_equal(decoded.message, "ok", "PeerRestarted.message roundtrip 后不变")
-
-
 def test_intent_raised_serialization_does_not_preserve_payload() -> None:
     """IntentRaised.intent 是 object,默认 msgspec 不会序列化任意对象。.
 
@@ -204,7 +191,6 @@ __all__ = [
     "test_message_delivered_defaults",
     "test_peer_died_roundtrip",
     "test_peer_health_changed_roundtrip",
-    "test_peer_restarted_roundtrip",
 ]
 
 

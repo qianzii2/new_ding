@@ -833,6 +833,14 @@ class _HealthMonitor:
         last_ago = stats.get("last_heartbeat_ago")
         mean_interval = stats.get("mean_interval")
 
+        # 状态变更检测: 仅当 ping 状态 (ALIVE/SUSPICIOUS) 相对上次快照变化时
+        # 发布 PeerHealthChanged. 历史 bug: _install_event_bus_hooks 订阅了
+        # PeerHealthChanged 用于 SSE 桥接, 但这里从不 publish, 订阅成了永
+        # 不触发的死路. 首次检查 old_status 取 UNKNOWN, 会发布一次
+        # UNKNOWN->ALIVE (节点首次被发现存活), 语义上合理.
+        old = self._peer_status.get(peer.name)
+        old_status = old.status if old is not None else HealthStatus.UNKNOWN
+
         self._peer_status[peer.name] = PeerHealthStatus(
             name=peer.name,
             host=peer.host,
@@ -842,6 +850,26 @@ class _HealthMonitor:
             last_heartbeat_ago=last_ago,
             mean_interval=mean_interval,
         )
+
+        if old_status != status:
+            if self._bus is not None:
+                from corepkg.runtime.events import PeerHealthChanged
+
+                self._bus.dispatch(
+                    PeerHealthChanged(
+                        peer_name=peer.name,
+                        peer_host=peer.host,
+                        old_status=old_status,
+                        new_status=status,
+                        phi=phi,
+                    ),
+                )
+            logger.debug(
+                "对端健康状态变更 | peer=%s | %s -> %s",
+                peer.name,
+                old_status.value,
+                status.value,
+            )
 
         # 检查是否死亡
         if self._phi_monitor.is_dead(peer.name):

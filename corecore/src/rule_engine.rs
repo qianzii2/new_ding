@@ -65,34 +65,6 @@ impl PyMatchResult {
             group_dict: std::collections::HashMap::new(),
         }
     }
-
-    /// 从正则捕获创建匹配结果
-    ///
-    /// 注意: 此函数是 `#[allow(dead_code)]` 死代码，实际从未被调用。
-    /// Python 层通过 `corepkg.contracts.rule` 做规则匹配，不走 Rust 这条路。
-    /// 此处仅作"如果将来需要"时的参考实现。
-    ///
-    /// `groups`: 匿名捕获组列表（跳过第 0 个整体匹配）。
-    /// `group_dict`: 命名捕获组，key=组名，value=捕获的值。
-    #[allow(dead_code)]
-    pub fn with_captures(pattern: String, caps: regex::Captures) -> Self {
-        // 匿名捕获组: iter() 第 0 项是整体匹配，跳过
-        let groups: Vec<String> = caps
-            .iter()
-            .skip(1)
-            .filter_map(|m| m.map(|m| m.as_str().to_string()))
-            .collect();
-        // 命名捕获组: regex 1.x 的 Captures 公开 API 不暴露 group names。
-        // 需要 regex::captures::CapturesIter (feature = "perf") 或解析 pattern 字符串。
-        // 死代码不花额外代价，group_dict 留空。
-        let group_dict: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        Self {
-            matched: true,
-            pattern,
-            groups,
-            group_dict,
-        }
-    }
 }
 
 /// 规则种类 — 与 Python 端 `corepkg.contracts.rule` 一对一对应。

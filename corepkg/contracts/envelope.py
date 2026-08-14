@@ -1,15 +1,13 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Envelope - 统一事件消息模型.
 
-注意: 本模块的 ``Envelope`` (msgspec.Struct, 运行时模型) 与
-``corepkg.contracts.envelope_corecore.Envelope`` (Rust PyEnvelope, 存储模型)
-是 *两个不同类型*, schema 已漂移且不可互换:
-- 运行时版: ``content/raw: dict[str, Any]``, ``topic`` 在 ``meta`` 内, 带 ``match``;
-- 存储版:   ``content/raw: HashMap<String, String>`` (仅标量值), 顶层 ``topic``,
-  无 ``match``, 提供 ``to_json``/``from_dict`` 序列化.
-当前两者在生产代码中不交叉 (EnvelopeStorageAdapter 仅被自身测试使用),
-但如果未来需要持久化运行时 Envelope, 必须先统一 schema 或加显式桥接层,
-否则 ``dict[str, Any]`` -> ``HashMap<String, String>`` 会丢嵌套数据.
+注: 历史上一度存在"存储版" Envelope (``corepkg.contracts.envelope_corecore``
+的 Rust PyEnvelope, schema 与本模块 msgspec 版已漂移 -- content/raw 仅标量、
+topic 顶层、无 match -- 仅被 benchmark/自身测试使用, 生产从不交叉), 属"名义
+存在、实际不可用"的双重 schema 包袱, 已连同 serialization / storage 适配层与
+Rust envelope.rs 一并删除. 现在 Envelope 只有这一份 msgspec 运行时模型; 若未来
+需要持久化, 直接用 ``msgspec.json.encode`` 序列化本模型即可, 不要再引入第二份
+schema.
 
 Envelope / SourceRef / Target 由 @dataclass(frozen=True) 改为
 ``msgspec.Struct(frozen=True, kw_only=True)``.

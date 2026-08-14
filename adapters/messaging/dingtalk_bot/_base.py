@@ -15,8 +15,6 @@ from typing import Any
 import requests
 from alibabacloud_dingtalk.robot_1_0.client import Client as RobotClient
 from alibabacloud_dingtalk.robot_1_0.models import (
-    OrgGroupQueryHeaders,
-    OrgGroupQueryRequest,
     OrgGroupRecallHeaders,
     OrgGroupRecallRequest,
     OrgGroupSendHeaders,
@@ -26,10 +24,8 @@ from alibabacloud_dingtalk.robot_1_0.models import (
 )
 from alibabacloud_tea_util import models as util_models
 
-from corepkg.contracts.intent import ReadStatusResult
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.peer import BotInstanceRegistry
-from corepkg.runtime.trace import current_trace_id
 
 logger = get_logger(__name__)
 # E402: SDK 边界——dingtalk_token 导入放在 logger 之后，确保 token 初始化失败时能记录日志

@@ -10,6 +10,7 @@ import asyncio
 import json
 from typing import Any
 
+from adapters.messaging.dingtalk_bot._base import _file_kind
 from corepkg.runtime.logging import get_logger
 
 logger = get_logger(__name__)
@@ -199,8 +200,6 @@ class _TextCapabilityMixin:
         Returns:
             bool: 发送是否成功.
         """
-        from adapters.messaging.dingtalk_bot._base import _file_kind
-
         try:
             resolved = self._resolve_window(window)
         except KeyError:
@@ -272,7 +271,6 @@ class _TextCapabilityMixin:
     def _send_image_to_private(self, path_or_url: str, open_conversation_id: str) -> bool:
         """发送图片到私聊会话."""
         import pathlib
-        from adapters.messaging.dingtalk_bot._base import _file_kind
 
         is_url = bool(path_or_url) and (
             path_or_url.startswith(("http://", "https://", "oss://", "s3://", "ftp://"))

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
 
 from adapters.crawlers.base.errors import NetworkError, ProxyError, RateLimitError, SessionExpiredError
 

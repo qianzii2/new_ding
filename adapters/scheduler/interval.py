@@ -13,10 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, override
 
-import anyio
-
 from adapters.scheduler.base import (
-    CalendarSpec,
     IntervalTriggerSpec,
     SchedulerSource,
 )

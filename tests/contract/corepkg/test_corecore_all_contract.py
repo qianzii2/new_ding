@@ -62,7 +62,6 @@ class TestCorecoreAllContract:
             "CircuitOpenError",
             "create_circuit_breaker",
             "create_circuit_breaker_registry",
-            "Envelope",
         }
         for name in expected:
             expect_true(

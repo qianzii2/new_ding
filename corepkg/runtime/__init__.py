@@ -21,7 +21,6 @@ from corepkg.runtime.events import (
     MessageDelivered,
     PeerDied,
     PeerHealthChanged,
-    PeerRestarted,
 )
 from corepkg.runtime.handler import (
     HandlerOutcome,
@@ -133,7 +132,6 @@ __all__ = [
     "PeerHealthChanged",
     "PeerHealthConfig",
     "PeerHealthStatus",
-    "PeerRestarted",
     # 健康监控
     "PhiAccrualMonitor",
     "ReconnectFSM",

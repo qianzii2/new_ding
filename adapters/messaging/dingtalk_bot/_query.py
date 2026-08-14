@@ -6,15 +6,13 @@ B.4 重构: Capability Mixin 拆分.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import Any
 
 from alibabacloud_dingtalk.robot_1_0.models import OrgGroupQueryHeaders, OrgGroupQueryRequest
 from alibabacloud_tea_util import models as util_models
 
+from corepkg.contracts.intent import ReadStatusResult
 from corepkg.runtime.logging import get_logger
-
-if TYPE_CHECKING:
-    from corepkg.contracts.intent import ReadStatusResult
 
 logger = get_logger(__name__)
 

@@ -1,7 +1,6 @@
 //! Corecore - 为 corepkg 提供的高性能 Rust 扩展。
 
 pub mod circuit_breaker;
-pub mod envelope;
 pub mod envelope_builder;
 pub mod handler_matcher;
 pub mod idempotency;
@@ -46,8 +45,6 @@ fn corecore(m: &Bound<'_, PyModule>) -> PyResult<()> {
         circuit_breaker::create_circuit_breaker_registry,
         m
     )?)?;
-
-    m.add_class::<envelope::PyEnvelope>()?;
 
     // ttl_cache
     m.add_class::<ttl_cache::PyTtlCache>()?;

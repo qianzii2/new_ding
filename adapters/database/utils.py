@@ -159,20 +159,22 @@ def build_update(
 def build_upsert(
     table: str,
     data: dict[str, Any],
-    unique_columns: list[str],
     *,
     placeholder: str = "%s",
 ) -> tuple[str, tuple[Any, ...]]:
-    """构建 UPSERT 语句 (MySQL 风格)."""
+    """构建 UPSERT 语句 (MySQL 风格).
+
+    ``ON DUPLICATE KEY`` 的冲突判定由表的唯一索引决定, 无需在 SQL 中显式
+    指定唯一列. 历史版本曾接受 ``unique_columns`` 参数, 但它从不参与 SQL
+    生成 (仅做非空校验, 且拼接出的 ``unique_str`` 从未被消费, 属死代码),
+    是误导性 API, 已连同死变量一并删除.
+    """
     if not data:
         raise ValueError("data 不能为空")
-    if not unique_columns:
-        raise ValueError("unique_columns 不能为空")
     cols = list(data.keys())
     col_str = ", ".join(sanitize_identifier(c) for c in cols)
     placeholders = ", ".join(placeholder for _ in cols)
     set_parts = ", ".join(f"{sanitize_identifier(c)} = VALUES({sanitize_identifier(c)})" for c in cols)
-    unique_str = ", ".join(sanitize_identifier(c) for c in unique_columns)
     sql = (
         f"INSERT INTO {sanitize_identifier(table)} ({col_str}) VALUES ({placeholders}) "
         f"ON DUPLICATE KEY UPDATE {set_parts}"
