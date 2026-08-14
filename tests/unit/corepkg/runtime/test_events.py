@@ -16,7 +16,7 @@ from corepkg.runtime.events import (
     PeerDied,
     PeerHealthChanged,
 )
-from corepkg.runtime.health_monitor import HealthStatus
+from corepkg.runtime.health_status import HealthStatus
 from tests.unit.corepkg.asserts import expect_equal, expect_true
 
 

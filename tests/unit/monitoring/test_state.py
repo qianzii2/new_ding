@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from corepkg.runtime.health_monitor import HealthStatus
+from corepkg.runtime.health_status import HealthStatus
 
 
 class _TestStatusStringConversion:

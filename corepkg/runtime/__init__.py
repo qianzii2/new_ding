@@ -33,12 +33,12 @@ from corepkg.runtime.handler import (
 from corepkg.runtime.health_monitor import (
     HealthMonitor,
     HealthMonitorConfig,
-    HealthStatus,
     PeerHealthConfig,
     PeerHealthStatus,
     PhiAccrualMonitor,
     create_health_monitor_from_config,
 )
+from corepkg.runtime.health_status import HealthStatus
 from corepkg.runtime.idempotency import (
     IdempotencyCache,
     InMemoryIdempotencyCache,

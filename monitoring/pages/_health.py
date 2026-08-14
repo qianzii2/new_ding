@@ -3,8 +3,7 @@
 import pandas as pd
 import streamlit as st
 
-# HealthStatus 唯一来源是 corepkg;这里 import 仅为 enum 比较用.
-from corepkg.runtime.health_monitor import HealthStatus
+from corepkg.runtime.health_status import HealthStatus
 from monitoring.components.metrics import render_phi_indicator, render_status_badge
 from monitoring.state import StateManager
 

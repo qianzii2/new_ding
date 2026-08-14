@@ -709,7 +709,7 @@ Week 4+: 生产
 
 ## 十七、高性能 Rust 扩展（corecore）
 
-`corepkg` 的核心热路径（RuleEngine / HandlerMatcher / IdempotencyStore / RateLimiter / CircuitBreaker / Envelope 序列化）由 `corecore`（必选 Rust 依赖）提供，通过 PyO3 暴露给 Python 层。corecore 未编译时相关模块导入即失败（无 Python 回退）。
+`corepkg` 的核心热路径（RuleEngine / HandlerMatcher / IdempotencyStore / RateLimiter / CircuitBreaker）由 `corecore`（必选 Rust 依赖）提供，通过 PyO3 暴露给 Python 层。corecore 未编译时相关模块导入即失败（无 Python 回退）。
 
 ### 性能对比
 
@@ -816,7 +816,7 @@ async def call_api():
 
 ### Corecore 入口说明
 
-`corepkg` 内的 envelope / idempotency / resilience / rate_limit / token_bucket 都直接基于 `corecore`（必选 Rust 依赖），**没有 Python 回退**。对应文件：
+`corepkg` 内的 idempotency / resilience / rate_limit / token_bucket 都直接基于 `corecore`（必选 Rust 依赖），**没有 Python 回退**。对应文件：
 
 - `corepkg/runtime/idempotency.py`
 - `corepkg/runtime/resilience.py`

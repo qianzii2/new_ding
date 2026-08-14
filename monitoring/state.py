@@ -13,7 +13,7 @@ from typing import Any
 
 import streamlit as st
 
-from corepkg.runtime.health_monitor import HealthStatus
+from corepkg.runtime.health_status import HealthStatus
 
 
 @dataclass

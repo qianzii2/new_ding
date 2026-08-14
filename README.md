@@ -21,7 +21,7 @@
 - **声明式 Intent 体系**（`send_text` / `send_image` / `send_file` / `send_card` / `send_ding` / `audit_log` / `remember` / `raise_command` / `query_read_status`）
 - **可插拔横切关注点**（Pillar：`trace` / `guard` / `audit` / `topic` / `workflow`）
 - **Saga 流程编排**（多步事务 + 失败补偿，存于 DuckDB）
-- **Rust 高性能扩展**（`corecore`：RuleEngine、IdempotencyStore、RateLimiter、CircuitBreaker、Envelope 序列化、HandlerMatcher、IntentOrchestrator）
+- **Rust 高性能扩展**（`corecore`：RuleEngine、IdempotencyStore、RateLimiter、CircuitBreaker、HandlerMatcher、IntentOrchestrator）
 - **Phi Accrual 健康监控** + Go `watchdog` 两级守护
 
 ## 快速开始

@@ -1041,7 +1041,6 @@ PhiAccrualMonitor = _PhiAccrualMonitor
 __all__ = [
     "HealthMonitor",
     "HealthMonitorConfig",
-    "HealthStatus",
     "PeerHealthConfig",
     "PeerHealthStatus",
     "PhiAccrualMonitor",

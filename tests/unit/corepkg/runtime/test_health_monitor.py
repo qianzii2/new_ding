@@ -8,11 +8,11 @@ import time
 from corepkg.runtime.health_monitor import (
     HealthMonitor,
     HealthMonitorConfig,
-    HealthStatus,
     PeerHealthConfig,
     PeerHealthStatus,
     PhiAccrualMonitor,
 )
+from corepkg.runtime.health_status import HealthStatus
 from tests.unit.corepkg._asserts import (
     expect_equal,
     expect_false,
@@ -308,7 +308,7 @@ class _TestHealthMonitorPeerStatus:
 class _TestHealthStatus:
     @staticmethod
     def test_health_status_values() -> None:
-        from corepkg.runtime.health_monitor import HealthStatus as HS
+        from corepkg.runtime.health_status import HealthStatus as HS
 
         expect_is(HS.ALIVE, HS.ALIVE, "ALIVE 是 ALIVE")
         expect_is(HS.SUSPICIOUS, HS.SUSPICIOUS, "SUSPICIOUS 是 SUSPICIOUS")
