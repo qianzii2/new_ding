@@ -10,8 +10,6 @@
 | `runtime/` | 运行时抽象（EventBus / Peer / Source / Handler / Sender / Matching），不含 SDK | ★★★ |
 | `crosscutting/` | 横切关注点 — Pillar + Container + Router + Plugin | ★★☆ |
 | `orchestration/` | Saga / Workflow 编排 | ★★☆ |
-| `storage/` | 存储适配层（EnvelopeStorageAdapter） | ★★☆ |
-| `serialization.py` | msgspec 序列化抽象 | ★★★ |
 | `_accel/` | 加速层单例 | ★★☆ |
 
 ## contracts/ — 纯数据结构
@@ -25,7 +23,6 @@ rule.py                 Rule (Protocol) + RegexRule / KeywordRule / AllRule / An
                         MsgKindRule / SourceRule / TypeRule
 semantic.py             SemanticTopic, TopicRegistry, topic_from_type(), topic_from_event()
 commands.py             Command (Protocol), CommandBus, CommandRaised, CancelOrder
-serialization.py        EnvelopeSerializer, SerializationFormat
 prolog_rule.py          PrologRule — Prolog 知识规则
 prolog_adapter.py       PrologEngine — SWI-Prolog 推理引擎
 acceleration.py          corecore 加速层兼容入口
@@ -39,7 +36,7 @@ matching.py             HandlerGroup — collect_intents() + dispatch() + HOP_LI
 sender.py               Sender + apply_intents() + CircuitBreaker / CircuitBreakerRegistry
 event.py                EventBus — subscribe / publish / dispatch
 events.py               事件: HandlerFailed / IntentRaised / MessageDelivered / PeerDied /
-                        PeerHealthChanged / PeerRestarted / AuditLogRaised
+                        PeerHealthChanged / AuditLogRaised
 peer.py                 PeerRegistry; BotInstance/ErpInstance/DingtalkToken 懒加载
 source.py               Source (ABC) + StubSource / StubSink
 ports.py                CoreChannel + 10 个 Capability / EventStream / Storage / Cache / CrawlerClient (Protocol)
@@ -73,13 +70,6 @@ step.py                 Step + StepStatus — 状态机
 workflow.py             @workflow 装饰器 + Workflow
 saga.py                 Saga — 编排器，SagaStatus，逆序补偿
 compensation.py         compensation_order() 工具
-```
-
-## storage/ — 存储适配层
-
-```
-envelope_storage.py      EnvelopeStorageAdapter — 包装 Storage 协议
-__init__.py             Storage 协议导出
 ```
 
 ## 公共 API 入口

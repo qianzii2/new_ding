@@ -38,7 +38,6 @@ flowchart LR
 | 概念               | 文件位置                        | 作用                                   |
 | ---------------- | --------------------------- | ------------------------------------ |
 | **Envelope**     | `contracts/envelope.py` | 统一消息包装（type/text/source/sender_id） |
-| **Envelope (Rust)** | `corecore/src/envelope.rs` | 存储/序列化模型（serde_json，与 corecore 对齐） |
 | **Rule**         | `contracts/rule.py`         | 匹配规则（6种基础 + 2种组合）                    |
 | **Intent**       | `contracts/intent/`        | 意图声明（send_text/send_card 等 33 种 Intent） |
 | **Handler**      | `runtime/handler.py`        | `@handler` 装饰的业务处理函数                 |
@@ -60,7 +59,6 @@ flowchart LR
 corepkg/
 ├── contracts/          # 数据结构定义（不变契约）
 │   ├── envelope.py     # Envelope / SourceRef / Target / MsgKind
-│   ├── envelope_corecore.py # Envelope 适配层（Rust 存储模型，无 Python 回退）
 │   ├── rule.py         # 6种规则 + AllRule/AnyRule 组合
 │   ├── intent/         # Intent 族（send_text/send_card/… 33 种，按 capability 拆分）
 │   ├── commands.py     # 命令定义
@@ -816,37 +814,10 @@ async def call_api():
 - **Registry 支持**：通过 `CircuitBreakerRegistry` 管理多个熔断器
 - **必选 Rust 后端**：corecore 未编译时会抛 `RuntimeError`
 
-#### Envelope（消息信封）
-```python
-from corepkg.contracts.envelope_corecore import Envelope, from_dict
-
-# 创建信封（Rust 版本字段名使用 snake_case：type_）
-env = Envelope(
-    type_="dingtalk.message",  # 注意是 type_，不是 type
-    msg_kind="text",
-    text="Hello, World!",
-)
-
-# JSON 序列化/反序列化
-json_str = env.to_json()
-env2 = Envelope.from_json(json_str)
-
-# 从字典创建
-data = {"type": "dingtalk.message", "text": "Test"}
-env3 = from_dict(data)
-```
-
-关键特性：
-- **UUID v4**：使用真正的 UUID v4，而非时间戳拼接
-- **高性能序列化**：serde_json 提供比 msgspec 更快的序列化
-- **零拷贝设计**：内部使用高效的数据结构
-- **必选 Rust 后端**：corecore 未编译时调用 `from_dict` / `from_json` 会失败
-
 ### Corecore 入口说明
 
 `corepkg` 内的 envelope / idempotency / resilience / rate_limit / token_bucket 都直接基于 `corecore`（必选 Rust 依赖），**没有 Python 回退**。对应文件：
 
-- `corepkg/contracts/envelope_corecore.py`
 - `corepkg/runtime/idempotency.py`
 - `corepkg/runtime/resilience.py`
 - `corepkg/crosscutting/pillars/rate_limit.py`

@@ -6,10 +6,6 @@ handler 开头加 has_capability() 检查, 缺失则返回缺失值 (False/None 
 
 25 个 handler 是显式设计而非冗余: 各 Intent 字段差异大, 显式映射保留 IDE 补全与
 类型检查, 不做反射/``getattr(peer, "send_" + kind)`` 派发.
-
-注意: 各 ``_do_xxx`` 签名中的 ``**extra: Any`` 是历史遗留的死参数 --
-``dispatch_intent`` 只按 (peer, intent, target) 三个位置参数调用, 从不传
-extra. 属无害冗余, 未逐一删除以避免无谓的机械 churn; 未来统一重构时可一并移除.
 """
 
 from __future__ import annotations
@@ -118,7 +114,6 @@ async def _do_send_text(
     peer: Any,
     intent: SendTextIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 send_text Intent."""
     kwargs = _kind_specific_kwargs(target)
@@ -131,7 +126,6 @@ async def _do_send_image(
     peer: Any,
     intent: SendImageIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 send_image Intent."""
     kwargs = _kind_specific_kwargs(target)
@@ -142,7 +136,6 @@ async def _do_send_file(
     peer: Any,
     intent: SendFileIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 send_file Intent."""
     kwargs = _kind_specific_kwargs(target)
@@ -157,7 +150,6 @@ async def _do_send_ding(
     peer: Any,
     intent: SendDingIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 send_ding Intent."""
     if not _has_capability(peer, DingCapability, intent):
@@ -176,7 +168,6 @@ async def _do_send_card(
     peer: Any,
     intent: SendCardIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 send_card Intent."""
     if not _has_capability(peer, CardCapability, intent):
@@ -204,7 +195,6 @@ async def _do_query_read_status(
     peer: Any,
     intent: QueryReadStatusIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 query_read_status Intent."""
     if not _has_capability(peer, QueryCapability, intent):
@@ -221,7 +211,6 @@ async def _do_recall_message(
     peer: Any,
     intent: RecallMessageIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 recall_message Intent."""
     if not _has_capability(peer, RecallCapability, intent):
@@ -240,7 +229,6 @@ async def _do_update_card(
     peer: Any,
     intent: UpdateCardIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 update_card Intent."""
     if not _has_capability(peer, CardCapability, intent):
@@ -254,7 +242,6 @@ async def _do_close_card(
     peer: Any,
     intent: CloseCardIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 close_card Intent."""
     if not _has_capability(peer, CardCapability, intent):
@@ -272,7 +259,6 @@ async def _do_download_file(
     peer: Any,
     intent: DownloadFileIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 download_file Intent."""
     if not _has_capability(peer, DownloadCapability, intent):
@@ -288,7 +274,6 @@ async def _do_recall_ding(
     peer: Any,
     intent: RecallDingIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 recall_ding Intent."""
     if not _has_capability(peer, DingCapability, intent):
@@ -304,7 +289,6 @@ async def _do_batch_send_oto(
     peer: Any,
     intent: BatchSendOTOIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 batch_send_oto Intent."""
     if not _has_capability(peer, BatchCapability, intent):
@@ -318,7 +302,6 @@ async def _do_batch_recall_group(
     peer: Any,
     intent: BatchRecallGroupIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 batch_recall_group Intent."""
     if not _has_capability(peer, BatchCapability, intent):
@@ -336,7 +319,6 @@ async def _do_batch_recall_oto(
     peer: Any,
     intent: BatchRecallOTOIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 batch_recall_oto Intent."""
     if not _has_capability(peer, BatchCapability, intent):
@@ -352,7 +334,6 @@ async def _do_reply_emotion(
     peer: Any,
     intent: ReplyEmotionIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 reply_emotion Intent."""
     if not _has_capability(peer, EmotionCapability, intent):
@@ -372,7 +353,6 @@ async def _do_recall_emotion(
     peer: Any,
     intent: RecallEmotionIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 recall_emotion Intent."""
     if not _has_capability(peer, EmotionCapability, intent):
@@ -396,7 +376,6 @@ async def _do_execute_ai_skill(
     peer: Any,
     intent: ExecuteAiSkillIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 execute_ai_skill Intent."""
     if not _has_capability(peer, AICapability, intent):
@@ -414,7 +393,6 @@ async def _do_set_robot_plugin(
     peer: Any,
     intent: SetRobotPluginIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 set_robot_plugin Intent."""
     if not _has_capability(peer, PluginCapability, intent):
@@ -426,7 +404,6 @@ async def _do_query_robot_plugin(
     peer: Any,
     intent: QueryRobotPluginIntent | None = None,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 query_robot_plugin Intent."""
     if not _has_capability(peer, PluginCapability, intent):
@@ -438,7 +415,6 @@ async def _do_clear_robot_plugin(
     peer: Any,
     intent: ClearRobotPluginIntent | None = None,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 clear_robot_plugin Intent."""
     if not _has_capability(peer, PluginCapability, intent):
@@ -454,7 +430,6 @@ async def _do_add_robot_to_group(
     peer: Any,
     intent: AddRobotToGroupIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 add_robot_to_group Intent."""
     if not _has_capability(peer, GroupCapability, intent):
@@ -466,7 +441,6 @@ async def _do_get_bot_list_in_group(
     peer: Any,
     intent: GetBotListInGroupIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 get_bot_list_in_group Intent."""
     if not _has_capability(peer, GroupCapability, intent):
@@ -478,7 +452,6 @@ async def _do_query_bot_instance_in_group(
     peer: Any,
     intent: QueryBotInstanceInGroupIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 query_bot_instance_in_group Intent."""
     if not _has_capability(peer, GroupCapability, intent):
@@ -492,7 +465,6 @@ async def _do_manage_single_chat_status(
     peer: Any,
     intent: ManageSingleChatStatusIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 manage_single_chat_status Intent."""
     if not _has_capability(peer, GroupCapability, intent):
@@ -504,7 +476,6 @@ async def _do_send_ding_message(
     peer: Any,
     intent: SendDingMessageIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 send_ding_message Intent."""
     if not _has_capability(peer, GroupCapability, intent):
@@ -523,7 +494,6 @@ async def _do_query_ding_read_status(
     peer: Any,
     intent: QueryDingReadStatusIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 query_ding_read_status Intent."""
     if not _has_capability(peer, QueryCapability, intent):
@@ -539,7 +509,6 @@ async def _do_streaming_update_card(
     peer: Any,
     intent: StreamingUpdateCardIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 streaming_update_card Intent."""
     if not _has_capability(peer, CardCapability, intent):
@@ -561,7 +530,6 @@ async def _do_register_card_callback(
     peer: Any,
     intent: RegisterCardCallbackIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 register_card_callback Intent."""
     if not _has_capability(peer, CardCapability, intent):
@@ -580,7 +548,6 @@ async def _do_create_and_deliver_card(
     peer: Any,
     intent: CreateAndDeliverCardIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 create_and_deliver_card Intent."""
     if not _has_capability(peer, CardCapability, intent):
@@ -604,7 +571,6 @@ async def _do_list_card_templates(
     peer: Any,
     intent: ListCardTemplatesIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 list_card_templates Intent."""
     if not _has_capability(peer, CardCapability, intent):
@@ -616,7 +582,6 @@ async def _do_get_card_template(
     peer: Any,
     intent: GetCardTemplateIntent,
     target: Target | None = None,
-    **extra: Any,
 ) -> Any:
     """调度 get_card_template Intent."""
     if not _has_capability(peer, CardCapability, intent):

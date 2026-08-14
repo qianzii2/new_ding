@@ -13,7 +13,6 @@ src/
 ├── rate_limiter.rs       # 滑动窗口限流器
 ├── token_bucket.rs       # 令牌桶限流器
 ├── circuit_breaker.rs    # 异步熔断器（tokio 状态机）
-├── envelope.rs          # serde_json 序列化
 ├── envelope_builder.rs   # Envelope 构建器
 ├── intent_orchestrator.rs # Intent 编排
 ├── trace_serde.rs        # Trace 序列化
@@ -89,10 +88,6 @@ from corepkg.runtime.resilience import CircuitBreaker
 
 breaker = CircuitBreaker(name="dingtalk")
 ```
-
-### envelope.rs
-
-serde_json 序列化。
 
 ### envelope_builder.rs
 

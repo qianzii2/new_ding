@@ -368,13 +368,19 @@ class IntervalSource(SchedulerSource):
         logger.info("IntervalSource 已恢复 | tasks=%d", len(self._tasks))
 
     @override
-    async def stop(self) -> None:
-        """停止调度源."""
-        # 取消所有运行中的任务
-        for task_handle in self._running_tasks.values():
+    async def stop(self, timeout: float = 5.0) -> None:
+        """停止调度源, 取消并等待所有运行中的 fire task.
+
+        与 TickSource.stop 语义一致: fire task 是被 create_task 派生的独立
+        协程, 必须显式回收, 否则跨事件循环生命周期泄漏.
+        """
+        pending = list(self._running_tasks.values())
+        for task_handle in pending:
             task_handle.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         self._running_tasks.clear()
-        await super().stop()
+        await super().stop(timeout=timeout)
 
 
 __all__ = ["IntervalSource", "IntervalTask", "IntervalTriggerSpec"]

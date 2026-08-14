@@ -13,7 +13,6 @@
 | `rule.py` | `Rule` Protocol + `RegexRule`/`KeywordRule`/`AllRule`/`AnyRule`/`MsgKindRule`/`SourceRule`/`TypeRule` |
 | `semantic.py` | `SemanticTopic`、`TopicRegistry`、`topic_from_type()`、`topic_from_event()` |
 | `commands.py` | `Command`、`CommandBus`、`CommandRaised`、`CancelOrder` |
-| `serialization.py` | `EnvelopeSerializer`、`SerializationFormat` |
 | `prolog_rule.py` | `PrologRule`（可选） |
 | `prolog_adapter.py` | `PrologEngine`（可选） |
 | `acceleration.py` | corecore 加速层兼容入口 |

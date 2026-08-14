@@ -16,11 +16,7 @@ import msgspec
 if TYPE_CHECKING:
     from corepkg.contracts.intent import Intent
 
-# HealthStatus 是 StrEnum, 值 == 名字 (如 "ALIVE"), 与之前字段 ``str``
-# 在 JSON 序列化字节级一致. 改成 enum 后类型检查更严格, 但因为
-# PeerHealthChanged 从未被生产代码 publish, 也无 consumer 做 str 解码,
-# 改类型是安全的 (只有单元测试在构造/解事件时用到, 见 test_events.py).
-from corepkg.runtime.health_monitor import HealthStatus
+from corepkg.runtime.health_status import HealthStatus
 
 
 class HandlerFailed(msgspec.Struct, frozen=True, kw_only=True):

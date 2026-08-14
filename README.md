@@ -77,8 +77,6 @@ new_ding/
 │   ├── crosscutting/    #   Container + Pillar Protocol + Plugin
 │   │   └── pillars/     #   rate_limit / token_bucket / otel_trace / topic_router
 │   ├── orchestration/   #   Workflow + Saga + Step
-│   ├── storage/         #   EnvelopeStorageAdapter
-│   ├── serialization.py #   msgspec 序列化抽象
 │   └── _accel/         #   加速层单例
 │
 ├── corecore/            # 必选 Rust 扩展
@@ -89,7 +87,6 @@ new_ding/
 │       ├── rate_limiter.rs      # 滑动窗口
 │       ├── token_bucket.rs      # 令牌桶
 │       ├── circuit_breaker.rs   # tokio 异步状态机
-│       ├── envelope.rs          # serde_json 序列化
 │       ├── envelope_builder.rs  # Envelope 构建器
 │       ├── intent_orchestrator.rs # Intent 编排
 │       ├── trace_serde.rs       # Trace 序列化

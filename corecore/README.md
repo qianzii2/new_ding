@@ -14,7 +14,6 @@ Corecore 以 Rust 实现了 `corepkg` 中若干性能关键模块。**没有 Pyt
 | `rate_limiter.rs` | 滑动窗口限流器 |
 | `token_bucket.rs` | 令牌桶限流器 |
 | `circuit_breaker.rs` | 基于 tokio 的异步状态机 |
-| `envelope.rs` | serde_json 序列化 |
 | `envelope_builder.rs` | Envelope 构建器 |
 | `intent_orchestrator.rs` | Intent 编排 |
 | `trace_serde.rs` | Trace 序列化 |
@@ -33,7 +32,6 @@ corecore/
 │   ├── rate_limiter.rs       # 滑动窗口
 │   ├── token_bucket.rs       # 令牌桶
 │   ├── circuit_breaker.rs    # tokio 异步状态机
-│   ├── envelope.rs           # serde_json 序列化
 │   ├── envelope_builder.rs   # Envelope 构建器
 │   ├── intent_orchestrator.rs # Intent 编排
 │   ├── trace_serde.rs        # Trace 序列化

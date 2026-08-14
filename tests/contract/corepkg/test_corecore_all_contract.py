@@ -39,10 +39,12 @@ class TestCorecoreAllContract:
 
     @staticmethod
     def test_corecore_expected_exports() -> None:
-        """验证 lib.rs 中声明的导出都在 __all__ 中."""
+        """验证 lib.rs 中声明的完整导出都在 corecore.__all__ 中."""
         import corecore
 
-        # lib.rs 中通过 add_class / wrap_pyfunction 导出的符号
+        # lib.rs 中通过 add_class / wrap_pyfunction 导出的完整符号清单,
+        # 与 corecore.__all__ 对齐. 新增/删除 Rust 导出时须同步更新此处,
+        # 否则本契约会漏检 (历史教训: 曾长期缺 HandlerMatcher 等 14 个符号).
         expected = {
             "RuleEngine",
             "MatchResult",
@@ -62,6 +64,20 @@ class TestCorecoreAllContract:
             "CircuitOpenError",
             "create_circuit_breaker",
             "create_circuit_breaker_registry",
+            "HandlerMatcher",
+            "IntentOrchestrator",
+            "FanOutPlan",
+            "TtlCache",
+            "CacheStats",
+            "create_ttl_cache",
+            "cache_stats_dict",
+            "monotonic_seconds",
+            "encode_intents",
+            "encode_send_result",
+            "TraceWriter",
+            "DingtalkMessageParser",
+            "ErpMessageParser",
+            "ParsedEnvelope",
         }
         for name in expected:
             expect_true(

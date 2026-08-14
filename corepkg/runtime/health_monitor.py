@@ -35,11 +35,12 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import msgspec
 
+from corepkg.runtime.events import HandlerFailed, PeerDied, PeerHealthChanged
+from corepkg.runtime.health_status import HealthStatus
 from corepkg.runtime.logging import get_logger
 
 # aiohttp 是可选依赖,仅在需要健康监控功能时才加载.
@@ -283,26 +284,6 @@ class _PhiAccrualMonitor:
             del self._last_heartbeat[node_id]
 
 
-# ============================================================
-# 健康状态枚举
-# ============================================================
-
-
-class HealthStatus(StrEnum):
-    """节点健康状态.
-
-    使用 ``StrEnum`` 是为了:
-    1. ``.value`` 直接是字符串,可序列化到 JSON / 日志 / 跨进程传输
-    2. 与 monitoring 侧统一类型 (HealthStatusEnum 已删除,见 ``monitoring/state.py``)
-    3. 字符串值 = 名字,避免 ``Enum`` 的 ``.value`` 是 ``auto()`` 整数需要二次转换
-    """
-
-    ALIVE = "ALIVE"  # 正常
-    SUSPICIOUS = "SUSPICIOUS"  # 可疑 (φ > 阈值的一半)
-    DEAD = "DEAD"  # 死亡 (φ > 阈值)
-    UNKNOWN = "UNKNOWN"  # 未知 (未收到过心跳)
-
-
 @dataclass(frozen=True)
 class PeerHealthStatus:
     """对端健康状态快照."""
@@ -470,13 +451,6 @@ class _HealthMonitor:
         """
         if self._bus is None:
             return []
-        # 延迟导入避免循环 (events.py 已 import health_monitor.HealthStatus).
-        from corepkg.runtime.events import (
-            HandlerFailed,
-            PeerDied,
-            PeerHealthChanged,
-        )
-
         subscriptions: list[Any] = []
         # 同一事件类型多次 subscribe 在 EventBus.subscribe 内部去重 (按 handler 身份),
         # 但本 helper 在 start() 中只调一次, 不会重复.
@@ -853,8 +827,6 @@ class _HealthMonitor:
 
         if old_status != status:
             if self._bus is not None:
-                from corepkg.runtime.events import PeerHealthChanged
-
                 self._bus.dispatch(
                     PeerHealthChanged(
                         peer_name=peer.name,
