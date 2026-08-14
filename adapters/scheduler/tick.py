@@ -231,17 +231,21 @@ class TickSource(SchedulerSource):
     async def stop(self, timeout: float = 5.0) -> None:
         """停止调度源, 取消并等待所有未完成的 fire task.
 
-        与 IntervalSource.stop 语义一致: fire task 是被 create_task 派生的
-        独立协程, 不随主循环 task 一起取消, 必须显式回收, 否则跨事件循环
-        生命周期泄漏.
+        fire task 是被 create_task 派生的独立协程, 不随主循环 task 一起取消,
+        必须显式回收, 否则跨事件循环生命周期泄漏.
+
+        顺序 (勿反): 先 ``super().stop()`` 停主循环 (设 STOPPED + cancel 主
+        loop task), 再回收 fire task. 若反序 (先回收 fire 再停主循环), 两者
+        之间的 await 窗口内主循环仍可能触发新 fire, 新 task 逃过 ``pending``
+        快照而被泄漏.
         """
+        await super().stop(timeout=timeout)
         pending = list(self._fire_tasks)
         for task in pending:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
         self._fire_tasks.clear()
-        await super().stop(timeout=timeout)
 
     async def _fire_tick_async(self, tick: TickSpec) -> None:
         """异步触发 tick."""
@@ -249,6 +253,8 @@ class TickSource(SchedulerSource):
             await self._notify_before_fire(tick.id)
             env = self._build_envelope(tick)
             if self._dispatch is not None:
+                # inspect.isawaitable 是必要兼容 (勿删): fire_now 的测试/调用方
+                # 可能传同步 dispatch 函数 (返回 None), 直接 await 会 TypeError.
                 result = self._dispatch(env)
                 if inspect.isawaitable(result):
                     await result
@@ -306,6 +312,7 @@ class TickSource(SchedulerSource):
         await self._notify_before_fire(tick.id)
         env = self._build_envelope(tick)
         try:
+            # inspect.isawaitable 是必要兼容 (勿删): 见 _fire_tick_async 注释.
             result = self._dispatch(env)
             if inspect.isawaitable(result):
                 await result

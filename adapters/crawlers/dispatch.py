@@ -14,23 +14,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypeVar, override
 
+import msgspec
 import polars as pl
 import requests
-
-
-# 使用 msgspec (C 实现) 解析 JSON，比标准库 json 快 2-10x
-
-
-def _parse_dispatch_json(json_text: str, fetched_at: str) -> pl.DataFrame:
-    """使用 msgspec (C 实现) 解析 JSON 响应为 DataFrame."""
-    import msgspec
-
-    data = msgspec.json.decode(json_text)
-    rows = data.get("data", []) if isinstance(data, dict) else []
-    if not rows:
-        return pl.DataFrame()
-    return pl.DataFrame(rows).with_columns(pl.lit(fetched_at).alias("_fetched_at"))
-
 
 from adapters.crawlers.base import (
     BaseCrawler,
@@ -44,6 +30,16 @@ if TYPE_CHECKING:
     from adapters.crawlers.base.browser_instance import BrowserInstance
 
 _T = TypeVar("_T")
+
+
+def _parse_dispatch_json(json_text: str, fetched_at: str) -> pl.DataFrame:
+    """使用 msgspec (C 实现) 解析 JSON 响应为 DataFrame."""
+    data = msgspec.json.decode(json_text)
+    rows = data.get("data", []) if isinstance(data, dict) else []
+    if not rows:
+        return pl.DataFrame()
+    return pl.DataFrame(rows).with_columns(pl.lit(fetched_at).alias("_fetched_at"))
+
 
 _logger = get_logger(__name__)
 
