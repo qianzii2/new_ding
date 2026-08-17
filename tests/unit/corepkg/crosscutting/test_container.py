@@ -123,9 +123,9 @@ class _TestContainerBasics:
     @staticmethod
     def test_default_container_has_defaults() -> None:
         container = Container()
-        expect_equal(type(container.bus).__name__, "_EventBus", "默认创建 EventBus")
-        expect_equal(type(container.peers).__name__, "_PeerRegistry", "默认创建 PeerRegistry")
-        expect_equal(type(container.handlers).__name__, "_HandlerGroup", "默认创建 HandlerGroup")
+        expect_equal(type(container.bus).__name__, "EventBus", "默认创建 EventBus")
+        expect_equal(type(container.peers).__name__, "PeerRegistry", "默认创建 PeerRegistry")
+        expect_equal(type(container.handlers).__name__, "HandlerGroup", "默认创建 HandlerGroup")
         expect_equal(container.deps, {}, "默认 deps 为空字典")
         expect_none(container.trace, "trace 默认为 None")
         expect_none(container.guard, "guard 默认为 None")

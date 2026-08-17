@@ -43,7 +43,7 @@ ClassifierFn = Callable[
 ]
 
 
-class _RegexClassifier:
+class RegexClassifier:
     """基于 env.text 的关键词分类器.
 
     - 命中 topic 的 keywords 子串 -> 返回 (topic, 1.0)
@@ -88,9 +88,6 @@ class _RegexClassifier:
                     topic = SemanticTopic(kind="intent", version=1, action=action)
                     return topic, 1.0
         return None, 0.0
-
-
-RegexClassifier = _RegexClassifier
 
 
 __all__ = ["ClassifierFn", "IntentClassifier", "RegexClassifier"]

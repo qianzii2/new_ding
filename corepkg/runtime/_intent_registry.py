@@ -32,7 +32,7 @@ def _register(cls: type, handler: IntentHandler) -> None:
     _REGISTRY[cls] = handler
 
 
-class _Register:
+class Register:
     """可调用对象: 支持装饰器形式 ``@register(XxxIntent)`` 和函数形式 ``register(XxxIntent)(handler)``."""
 
     def __init__(self, cls: type) -> None:
@@ -44,7 +44,7 @@ class _Register:
 
 
 # 导出为可调用类, 使 ``@register(IntentClass)`` 和 ``register(IntentClass)(handler)`` 均可用
-register = _Register  # type: ignore[assignment,misc]
+register = Register  # type: ignore[assignment,misc]
 
 
 async def dispatch_intent(
@@ -65,4 +65,15 @@ async def dispatch_intent(
     return True
 
 
-__all__ = ["dispatch_intent", "register", "IntentHandler"]
+__all__ = ["dispatch_intent", "register", "IntentHandler", "init_registry"]
+
+
+def init_registry() -> None:
+    """触发所有 @register 装饰器执行, 注册 Intent handler 到分发表.
+
+    必须在 sender.py 模块加载时调用一次, 确保 31 个 Intent handler
+    全部注册到 dispatch_intent 分发表. 历史实现使用副作用导入
+    ``from corepkg.runtime import _intent_handlers  # noqa: F401``
+    隐式触发, 现改为显式函数调用以消除隐式依赖.
+    """
+    from corepkg.runtime import _intent_handlers  # noqa: F401

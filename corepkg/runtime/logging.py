@@ -111,9 +111,36 @@ def _module_override_for(logger_name: str) -> int | None:
 
 _LogCategory = Literal["main", "dispatch", "handler", "saga", "sender"]
 
+# 按最长前缀匹配的路由表: logger 名以某前缀开头时路由到对应分类文件.
+# 注意: 这里用 startswith 而非 substring 匹配, 避免 "sender" 误匹配
+# "message_handler_saga" 等包含子串的 logger 名. 未命中任何前缀时
+# 回退到 "main".
+_CATEGORY_ROUTES: list[tuple[str, _LogCategory]] = [
+    # 精确前缀 (越长越靠前，做最长前缀匹配)
+    ("corepkg.orchestration.saga", "saga"),
+    ("saga", "saga"),  # 简短名称兼容 (原 substring 匹配行为)
+    ("corepkg.runtime.sender", "sender"),
+    ("corepkg.runtime.peer", "sender"),
+    ("adapters.messaging", "sender"),
+    ("sender", "sender"),  # 简短名称兼容
+    ("corepkg.runtime.matching", "handler"),
+    ("corepkg.runtime.handler", "handler"),
+    ("app.handlers", "handler"),  # 必须在 "app." 之前
+    ("features.", "handler"),
+    ("dispatch_workflow", "dispatch"),  # 简短名称兼容
+    ("corepkg.runtime.", "dispatch"),
+    ("corepkg.crosscutting.", "dispatch"),
+    ("corepkg.", "dispatch"),
+    ("app.", "dispatch"),
+    ("adapters.", "dispatch"),
+]
+
 
 def _infer_category(name: str) -> _LogCategory:
     """从 logger 名称推断日志类别.
+
+    使用显式前缀映射表, 按列表顺序做最长前缀匹配 (前缀越长越靠前).
+    未命中任何前缀时回退到 "main".
 
     Args:
         name: logger 名称.
@@ -121,15 +148,10 @@ def _infer_category(name: str) -> _LogCategory:
     Returns:
         日志类别.
     """
-    lower_name = name.lower()
-    if "saga" in lower_name:
-        return "saga"
-    if "sender" in lower_name or "peer" in lower_name:
-        return "sender"
-    if "dispatch" in lower_name or "container" in lower_name:
-        return "dispatch"
-    if "handler" in lower_name or "matching" in lower_name:
-        return "handler"
+    lower = name.lower()
+    for prefix, category in _CATEGORY_ROUTES:
+        if lower.startswith(prefix):
+            return category
     return "main"
 
 

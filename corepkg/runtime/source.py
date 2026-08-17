@@ -43,7 +43,7 @@ class Source(ABC):
         """停止监听, 释放资源."""
 
 
-class _StubSink:
+class StubSink:
     """测试 sink: handler 用 send 发出后, 这里能拿到落地内容."""
 
     def __init__(self) -> None:
@@ -58,7 +58,7 @@ class _StubSink:
         self.received.clear()
 
 
-class _StubSource(Source):
+class StubSource(Source):
     """测试/调试用 source. 支持双向.
 
     生产方向: enqueue(env) -> 下次 loop tick 把 env 推给 dispatch.
@@ -227,10 +227,6 @@ class _StubSource(Source):
         sink = self._sinks.get(target) or self._default_sink
         if sink is not None:
             sink.push(env)
-
-
-StubSink = _StubSink
-StubSource = _StubSource
 
 
 __all__ = ["DispatchFn", "Source", "StubSink", "StubSource"]

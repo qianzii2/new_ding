@@ -55,7 +55,7 @@ class CommandRaised(msgspec.Struct, frozen=True, kw_only=True):
 CommandHandler = Callable[[Command], Awaitable[list[Intent]]]
 
 
-class _CommandBus:
+class CommandBus:
     """异步命令分发总线, 初始不包含任何命令处理器."""
 
     def __init__(self) -> None:
@@ -138,9 +138,6 @@ class _CommandBus:
             int: handler 数量.
         """
         return len(self._handlers)
-
-
-CommandBus = _CommandBus
 
 
 __all__ = [

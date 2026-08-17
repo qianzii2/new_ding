@@ -43,7 +43,9 @@ from corepkg.runtime.resilience import (
 DEFAULT_RETRY_CONFIG = RetryConfig()
 
 # 触发 _intent_handlers 中所有 @register(...) 装饰器执行
-from corepkg.runtime import _intent_handlers  # noqa: F401  (side-effect import)
+from corepkg.runtime._intent_registry import init_registry
+
+init_registry()
 
 from . import _orchestration as _orch
 
@@ -127,6 +129,11 @@ class Sender:
     """Handler 内部调用 send.text/image/file 记录 Intent.
 
     实际发送由 App.dispatch 在 collect_intents 后调用 apply_intents 完成.
+
+    ``text()`` / ``image()`` / ``file()`` 返回 ``SendResult()`` (空壳) 而非真实
+    发送结果, 因为此时仅记录 Intent 到内部缓冲区, 尚未执行网络 IO. 真正的
+    ``SendResult`` (含 succeeded/failed/deliveries) 由 ``apply_intents`` 在
+    fan-out 阶段产生. 调用方不应依赖这些方法的返回值判断发送是否成功.
     """
 
     def __init__(

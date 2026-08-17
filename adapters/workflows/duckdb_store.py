@@ -50,7 +50,7 @@ _FAILED_STATUSES = frozenset((
 ))
 
 
-class _DuckDbSagaStore:
+class DuckDbSagaStore:
     """基于 DuckDB 的 Saga 持久化存储,支持多 worker 并发.
 
     线程安全说明:
@@ -83,11 +83,11 @@ class _DuckDbSagaStore:
 
         # 从池获取或创建连接 (线程安全)
         with self._lock:
-            if self._path not in _DuckDbSagaStore._connections:
-                _DuckDbSagaStore._connections[self._path] = duckdb.connect(str(self._path))
-                _DuckDbSagaStore._refcounts[self._path] = 0
+            if self._path not in DuckDbSagaStore._connections:
+                DuckDbSagaStore._connections[self._path] = duckdb.connect(str(self._path))
+                DuckDbSagaStore._refcounts[self._path] = 0
                 # 初始化表结构(幂等)
-                _DuckDbSagaStore._connections[self._path].execute(
+                DuckDbSagaStore._connections[self._path].execute(
                     """
                     CREATE TABLE IF NOT EXISTS sagas (
                         saga_id      VARCHAR PRIMARY KEY,
@@ -104,10 +104,10 @@ class _DuckDbSagaStore:
                     "CREATE INDEX IF NOT EXISTS idx_sagas_updated_at ON sagas(updated_at)",
                     "CREATE INDEX IF NOT EXISTS idx_sagas_last_status ON sagas(last_status)",
                 ]:
-                    _DuckDbSagaStore._connections[self._path].execute(idx_sql)
+                    DuckDbSagaStore._connections[self._path].execute(idx_sql)
 
-            self._con = _DuckDbSagaStore._connections[self._path]
-            _DuckDbSagaStore._refcounts[self._path] += 1
+            self._con = DuckDbSagaStore._connections[self._path]
+            DuckDbSagaStore._refcounts[self._path] += 1
         self._hooks: list[SagaStoreHook] = hooks or []
 
     def _execute(self, query: str, params: list[Any] | None = None) -> duckdb.DuckDBPyRelation:
@@ -126,15 +126,15 @@ class _DuckDbSagaStore:
     def close(self) -> None:
         """关闭连接(仅引用计数归零时才真正关闭,线程安全)."""
         with self._lock:
-            refcount = _DuckDbSagaStore._refcounts.get(self._path, 0)
+            refcount = DuckDbSagaStore._refcounts.get(self._path, 0)
             if refcount <= 1:
                 # 最后一个实例,关闭连接
-                con = _DuckDbSagaStore._connections.pop(self._path, None)
+                con = DuckDbSagaStore._connections.pop(self._path, None)
                 if con is not None:
                     con.close()
-                _DuckDbSagaStore._refcounts.pop(self._path, None)
+                DuckDbSagaStore._refcounts.pop(self._path, None)
             else:
-                _DuckDbSagaStore._refcounts[self._path] = refcount - 1
+                DuckDbSagaStore._refcounts[self._path] = refcount - 1
 
     async def __aenter__(self) -> _DuckDbSagaStore:
         """异步上下文管理器入口."""
@@ -418,7 +418,7 @@ class _DuckDbSagaStore:
         return len(rows)
 
 
-DuckDbSagaStore = _DuckDbSagaStore
+
 
 
 __all__ = ["DuckDbSagaStore"]

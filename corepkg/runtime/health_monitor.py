@@ -115,7 +115,7 @@ class HealthMonitorConfig:
 # ============================================================
 
 
-class _PhiAccrualMonitor:
+class PhiAccrualMonitor:
     """Phi Accrual 故障检测器.
 
     原理:
@@ -302,7 +302,7 @@ class PeerHealthStatus:
 # ============================================================
 
 
-class _HealthMonitor:
+class HealthMonitor:
     """节点健康监控器.
 
     功能:
@@ -868,7 +868,7 @@ class _HealthMonitor:
 
         # 1. 执行重启命令
         if peer.restart_command:
-            await _HealthMonitor._run_restart(peer)
+            await HealthMonitor._run_restart(peer)
         else:
             logger.warning(
                 "对端未配置重启命令 | name=%s",
@@ -1027,15 +1027,6 @@ def create_health_monitor_from_config(
         on_dead=on_dead,
         lifecycle_getter=lifecycle_getter,
     )
-
-
-HealthMonitor = _HealthMonitor
-PhiAccrualMonitor = _PhiAccrualMonitor
-
-
-# ============================================================
-# 便捷构造器
-# ============================================================
 
 
 __all__ = [

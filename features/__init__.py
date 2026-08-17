@@ -15,6 +15,7 @@
 from features.order.handlers import help as order_help
 from features.order.handlers import issue as order_issue
 from features.order.handlers import query as order_query
+from features.order.handlers import submit as order_submit
 from features.order.model import Order, OrderRepository, OrderStatus
 from features.order.repository import InMemoryOrderRepository
 from features.order.services import OrderService
@@ -46,6 +47,7 @@ __all__ = [
     "order_help",
     "order_issue",
     "order_query",
+    "order_submit",
     "schedule_oncall",
     "schedule_swap",
     "schedule_urgent",

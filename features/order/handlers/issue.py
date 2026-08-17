@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from corepkg.contracts.intent import Intent, send_text
-from features.shared import RegexRule, Target, handler, text
+from features.shared import RegexRule, Target, handler
 
 if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
@@ -36,7 +36,6 @@ def order_issue(env: Envelope, send: Sender) -> list[Intent]:
         list[Intent]: 转接客服消息.
     """
     # 装饰器 regex 已保证匹配,直接处理
-    text(env)
     result = "您的订单问题已转接客服处理, 请稍候."
     return [send_text(result)]
 

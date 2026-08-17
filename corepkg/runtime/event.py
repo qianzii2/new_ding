@@ -56,7 +56,7 @@ class Subscription:
             handlers.remove(self._handler)
 
 
-class _EventBus:
+class EventBus:
     """进程内事件总线.
 
     dispatch (fire-and-forget) 需要一个后台 task group 承载. 由于 anyio 的
@@ -73,8 +73,14 @@ class _EventBus:
     def __init__(self) -> None:
         self._subs: dict[type, list[Handler[Any]]] = defaultdict(list)
         self._task_group: anyio.abc.TaskGroup | None = None
+        # 注意: _host_task 类型当前绑定 asyncio.Task (非 anyio 抽象).
+        # 原因: anyio 不提供裸后台任务 spawn API, 且 trio 后端的
+        # TaskGroup/CancelScope 要求 __aenter__/__aexit__ 在同一 task 内,
+        # 而 App.start()/App.stop() 可能跨 task (信号处理器/测试).
+        # 若未来切换到 trio 后端, 需将 _host_loop 改为 trio 原生方式.
         self._host_task: asyncio.Task[None] | None = None
         self._stop_signal: anyio.Event | None = None
+        self._ready_event: anyio.Event | None = None  # host task 就绪信号
 
     async def start(self) -> None:
         """启动后台派发宿主 task, 供 dispatch 使用.
@@ -86,11 +92,10 @@ class _EventBus:
         """
         if self._host_task is None:
             self._stop_signal = anyio.Event()
+            self._ready_event = anyio.Event()
             self._host_task = asyncio.create_task(self._host_loop())
-            # 等宿主 task 建立 task group; 若宿主在就绪前崩溃 (如 create_task_group
-            # __aenter__ 失败), 及时抛出而非永久挂起.
-            while self._task_group is None and not self._host_task.done():
-                await anyio.sleep(0)
+            # 等待宿主 task 建立 task group; 用 Event 替代轮询 (anyio.sleep(0)).
+            await self._ready_event.wait()
             if self._task_group is None:
                 # 宿主在就绪前退出 (异常或异常返回). 取出异常重新抛出.
                 exc = self._host_task.exception()
@@ -109,6 +114,10 @@ class _EventBus:
         try:
             async with anyio.create_task_group() as tg:
                 self._task_group = tg
+                # 通知 start() 宿主 task 已就绪
+                ready = self._ready_event
+                if ready is not None:
+                    ready.set()
                 stop_signal = self._stop_signal
                 if stop_signal is None:
                     return
@@ -128,6 +137,7 @@ class _EventBus:
         if self._stop_signal is not None:
             self._stop_signal.set()
             self._stop_signal = None
+        self._ready_event = None  # 清理就绪信号, 与 _stop_signal 对称
         # host 正常退出: 收到 stop_signal 后 task group 取消未完成 dispatch 任务并等待.
         # 若 host 被取消 (CancelledError) 是正常关闭信号, 吞掉; 其它异常记录日志.
         try:
@@ -237,9 +247,6 @@ class _EventBus:
                 type(exc).__name__,
                 exc,
             )
-
-
-EventBus = _EventBus
 
 
 __all__ = ["EventBus", "Subscription"]

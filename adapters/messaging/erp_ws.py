@@ -21,7 +21,7 @@ from corepkg.runtime.logging import get_logger
 logger = get_logger(__name__)
 
 
-class _ErpInstance:
+class ErpInstance:
     """Erp peer: 用 ws client 发, 收消息由 ErpClientSource 负责.
 
     B.5 重构后: 仅实现 CoreChannel 方法.
@@ -147,9 +147,6 @@ class _ErpInstance:
             except Exception as exc:
                 logger.debug("erp=%s 关闭连接异常 | %s: %s", self.name, type(exc).__name__, exc)
             self._ws = None
-
-
-ErpInstance = _ErpInstance
 
 
 __all__ = ["ErpInstance"]

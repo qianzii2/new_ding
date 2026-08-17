@@ -13,10 +13,10 @@ Protocol:
     - erp_client.py      : ErpClientSource — 主动连接 ERP
     - erp_server.py      : ErpServerSource — 被动接收 ERP
 
-注: ``adapters/messaging/dingtalk_bot.py`` 仅是 B.4 拆包前的兼容 facade,
-re-export ``BotInstance`` / ``_BotInstance``. 真正的实现在 ``dingtalk_bot/`` 包下
+注: ``adapters/messaging/dingtalk_bot.py`` 是 B.4 拆包前的兼容 facade,
+现已删除. 真正的实现在 ``dingtalk_bot/`` 包下
 (``_base.py`` 骨架 + 9 个 Capability Mixin). 新代码直接
-``from adapters.messaging import BotInstance`` 即可, 不要再走 file 路径.
+``from adapters.messaging import BotInstance`` 即可.
 """
 
 from adapters.messaging.dingtalk_bot import BotInstance

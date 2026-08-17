@@ -216,7 +216,7 @@ def _compile_rules_to_dnf(rules: Sequence[Any]) -> list[list[dict[str, Any]]]:
     return result
 
 
-class _HandlerGroup:
+class HandlerGroup:
     """handler 注册表, 提供 dispatch 与 collect_intents 两种调度模式.
 
     - ``collect_intents``: App 生产路径, 返回 ``list[Intent]``.
@@ -406,7 +406,7 @@ class _HandlerGroup:
             )
 
             if spec.block:
-                outcome = await _HandlerGroup._invoke(spec, env, peers, deps, match)
+                outcome = await HandlerGroup._invoke(spec, env, peers, deps, match)
                 outcomes.append(outcome)
                 return outcomes
             non_block_matches.append((spec, match))
@@ -416,7 +416,7 @@ class _HandlerGroup:
 
             async def _invoke_one(index: int, spec: HandlerSpec, match: Any) -> None:
                 try:
-                    results[index] = await _HandlerGroup._invoke(spec, env, peers, deps, match)
+                    results[index] = await HandlerGroup._invoke(spec, env, peers, deps, match)
                 except BaseException as exc:  # noqa: BLE001 - 保持与 gather(return_exceptions=True) 等价
                     results[index] = exc
 
@@ -481,7 +481,7 @@ class _HandlerGroup:
             )
             return []
 
-        env = await _HandlerGroup._maybe_classify(classifier, env)
+        env = await HandlerGroup._maybe_classify(classifier, env)
 
         # 短路: topic_router.resolve([]) 返回空列表 -> 无允许的 handler.
         # 同时把 ``allowed`` (允许的 handler 集合) 传给 Rust 路径, 让 Rust
@@ -710,9 +710,6 @@ class _HandlerGroup:
                 env.type,
             )
             return HandlerOutcome(spec.name, matched=True, error=exc, send_result=None)
-
-
-HandlerGroup = _HandlerGroup
 
 
 __all__ = ["HOP_LIMIT", "HandlerGroup"]

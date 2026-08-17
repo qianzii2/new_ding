@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 
 # 命中但无捕获组时返回的占位 Match (空正则匹配空串, re.Match 不可变, 可安全共享).
 # 生产匹配走 corecore Rust 引擎 (返回 _MatchProxy), 此占位仅服务 Rule 协议与测试.
+# 设计原因: Rule.matches() 返回 re.Match | None, 其中 None 表示"未命中", 而
+# 命中但无捕获组时需要区分两个语义, 所以用此占位对象而非 None. 生产路径中
+# _collect_intents_rust 对无捕获组的 spec 不写入 match (保留 env.match 原值),
+# 与此处 Python Rule 路径的 _EMPTY_MATCH 语义不同但互不干扰.
 _EMPTY_MATCH: re.Match[str] = re.match(r".*", "")
 
 
@@ -36,7 +40,7 @@ class Rule(ABC):
         """
 
 
-class _SourceRule(Rule):
+class SourceRule(Rule):
     """按 source.kind / source.name 过滤.
 
     两者都可选, 都未设时永远命中.
@@ -74,7 +78,7 @@ class _SourceRule(Rule):
         return _EMPTY_MATCH  # 命中无捕获
 
 
-class _MsgKindRule(Rule):
+class MsgKindRule(Rule):
     """按消息类型过滤.
 
     Args:
@@ -105,7 +109,7 @@ class _MsgKindRule(Rule):
         return None
 
 
-class _TypeRule(Rule):
+class TypeRule(Rule):
     """按 envelope.type 字符串 pattern 匹配.
 
     支持 `*` / `erp.*` / `order.**`.
@@ -143,7 +147,7 @@ class _TypeRule(Rule):
         return self._matcher.match(env.type or "")
 
 
-class _RegexRule(Rule):
+class RegexRule(Rule):
     """按 env.text 匹配正则, 捕获组可用.
 
     Args:
@@ -167,7 +171,7 @@ class _RegexRule(Rule):
         return self._compiled.search(env.text or "")
 
 
-class _KeywordRule(Rule):
+class KeywordRule(Rule):
     """包含任一关键词即命中.
 
     Args:
@@ -205,7 +209,7 @@ class _KeywordRule(Rule):
         return None
 
 
-class _AllRule(Rule):
+class AllRule(Rule):
     """AND 组合.
 
     Args:
@@ -242,7 +246,7 @@ class _AllRule(Rule):
         return first_match
 
 
-class _AnyRule(Rule):
+class AnyRule(Rule):
     """OR 组合.
 
     Args:
@@ -274,15 +278,6 @@ class _AnyRule(Rule):
             if m is not None:
                 return m
         return None
-
-
-AllRule = _AllRule
-AnyRule = _AnyRule
-KeywordRule = _KeywordRule
-MsgKindRule = _MsgKindRule
-RegexRule = _RegexRule
-SourceRule = _SourceRule
-TypeRule = _TypeRule
 
 
 __all__ = [

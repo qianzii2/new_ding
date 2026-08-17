@@ -25,7 +25,7 @@ from alibabacloud_tea_openapi import (  # ruff: ignore[module-import-not-at-top-
 )
 
 
-class _DingtalkToken:
+class DingtalkToken:
     """Access Token 管理,带线程安全与指数退避."""
 
     def __init__(self, *, app_key: str, app_secret: str, early_expire_s: int = 200) -> None:
@@ -80,9 +80,6 @@ class _DingtalkToken:
                 self._token = resp.body.access_token
                 self._expire_at = now + expire_s - self._early_expire_s
                 return
-
-
-DingtalkToken = _DingtalkToken
 
 
 __all__ = ["DingtalkToken"]

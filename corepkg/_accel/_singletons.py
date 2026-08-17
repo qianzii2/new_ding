@@ -87,12 +87,18 @@ def get_trace_writer(root: str) -> Any:
 
 
 def clear_caches() -> None:
-    """清空所有单例缓存 (仅用于测试)."""
+    """清空所有单例缓存 (仅用于测试).
+
+    与 ``get_*`` 函数共用 ``_LOCK``, 避免与正在创建单例的线程产生竞态.
+    虽然生产环境从不调用此函数 (仅在测试 teardown 中使用), 但保持锁一致性
+    可防止未来并发测试场景下的隐蔽竞态.
+    """
     global _MATCH_ENGINE, _ORCHESTRATOR, _TRACE_SERIALIZER
-    _MATCH_ENGINE = None
-    _ORCHESTRATOR = None
-    _TRACE_SERIALIZER = None
-    _TRACE_WRITERS.clear()
+    with _LOCK:
+        _MATCH_ENGINE = None
+        _ORCHESTRATOR = None
+        _TRACE_SERIALIZER = None
+        _TRACE_WRITERS.clear()
 
 
 __all__ = [

@@ -48,6 +48,9 @@ class RememberIntent(Intent, frozen=True, kw_only=True):
     需要真正持久化, 应仿照 ``AuditLogIntent`` 发布事件 (如 ``RememberRaised``)
     由订阅方落盘, 或在 ``apply_intents`` 注入 Cache 后端; 在此之前不要把
     remember 当作"已实现的缓存写入".
+
+    TODO: 要么实现缓存写入副作用 (通过 EventBus 发布 RememberRaised 事件),
+    要么在下一主版本中移除 RememberIntent 及相关工厂函数 remember().
     """
 
     kind: Literal["remember"] = "remember"  # type: ignore[assignment]

@@ -37,7 +37,7 @@ class OrderResult:
     sender: str
 
 
-class _OrderUseCase:
+class OrderUseCase:
     """订单用例 - 接收 sender 用于回复文案的 @."""
 
     def __init__(self, repository: OrderRepository) -> None:
@@ -97,9 +97,6 @@ class _OrderUseCase:
         from corepkg.contracts.intent import send_text
 
         return [send_text(f"订单 {order_id} 提交成功: {product} x{qty}")]
-
-
-OrderUseCase = _OrderUseCase
 
 
 __all__ = ["OrderResult", "OrderUseCase"]

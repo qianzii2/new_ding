@@ -9,7 +9,7 @@ from features.schedule.model import Schedule, ScheduleRepository, ScheduleType
 from features.schedule.services import ScheduleService
 
 
-class _InMemoryScheduleRepository(ScheduleRepository):
+class InMemoryScheduleRepository(ScheduleRepository):
     """内存实现排班仓储."""
 
     def __init__(self) -> None:
@@ -47,7 +47,7 @@ class _InMemoryScheduleRepository(ScheduleRepository):
         return True
 
 
-InMemoryScheduleRepository = _InMemoryScheduleRepository
+
 
 
 __all__ = ["InMemoryScheduleRepository"]

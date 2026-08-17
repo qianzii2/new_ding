@@ -85,7 +85,7 @@ class CardCallbackReceived(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class PeerHealthChanged(msgspec.Struct, frozen=True, kw_only=True):
-    """对端健康状态变更时发布..
+    """对端健康状态变更时发布.
 
     用于告警,监控等.
 
@@ -94,9 +94,9 @@ class PeerHealthChanged(msgspec.Struct, frozen=True, kw_only=True):
     字节级兼容 (写入/读出仍是 "ALIVE" / "DEAD" 等字面量), 但消费者拿到
     的是 enum 实例而非裸字符串, 避免散落 ``== "ALIVE"`` 拼写错误.
 
-    注意: 本事件类型从未被生产路径发布 (``health_monitor._check_peer``
-    只更新 ``PeerHealthStatus`` 快照, 不发事件), 保留它仅为支持未来扩展
-    与单测 roundtrip 验证. 等真实发布方落地后, 字段类型仍然是稳定契约.
+    发布方: ``health_monitor._check_peer`` 在检测到对端 ping 状态变更时
+    (ALIVE/SUSPICIOUS/DEAD) 通过 ``self._bus.dispatch`` 发布. 同时
+    ``_install_event_bus_hooks`` 订阅本事件用于 SSE 桥接.
     """
 
     peer_name: str

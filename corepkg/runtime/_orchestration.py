@@ -18,6 +18,7 @@ import anyio
 from typing import TYPE_CHECKING, Any
 
 from corepkg.runtime.logging import get_logger
+from corepkg.runtime.resilience import CircuitOpenError
 
 if TYPE_CHECKING:
     from corepkg.contracts.intent import Intent
@@ -63,7 +64,7 @@ async def _send_one_with_resilience(
 ) -> Any:
     """带熔断+重试地执行单条 Intent; 隔离最终失败."""
     from corepkg.runtime.resilience import with_retry
-    from corepkg.runtime.sender import DeliveryResult
+    from corepkg.runtime.sender import DeliveryResult, IntentExecutionError
 
     try:
 
@@ -72,15 +73,14 @@ async def _send_one_with_resilience(
 
         return await with_retry(_do_send, config=cfg, circuit_breaker=breaker)
     except Exception as exc:
-        exc_name = type(exc).__name__
-        if exc_name == "CircuitOpenError":
+        if isinstance(exc, CircuitOpenError):
             logger.warning(
                 "CircuitBreaker 打开, 拒绝发送 | target=%s | breaker=%s",
                 target_name,
                 breaker.name,
             )
             return DeliveryResult(intent=intent, success=False, error="circuit_open")
-        if exc_name == "IntentExecutionError":
+        if isinstance(exc, IntentExecutionError):
             logger.warning(
                 "Intent 重试耗尽仍失败 | target=%s | kind=%s | error=%s",
                 target_name,

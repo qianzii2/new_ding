@@ -73,14 +73,14 @@ python main.py --config configs/app.yaml
 new_ding/
 ├── corepkg/              # Platform — 纯数据结构 + 运行时抽象
 │   ├── contracts/        #   Envelope / Rule / Intent / SemanticTopic / Command
-│   ├── runtime/         #   EventBus / Handler / Matching / Sender / Source / Peer
-│   ├── crosscutting/    #   Container + Pillar Protocol + Plugin
-│   │   └── pillars/     #   rate_limit / token_bucket / otel_trace / topic_router
-│   ├── orchestration/   #   Workflow + Saga + Step
-│   └── _accel/         #   加速层单例
+│   ├── runtime/          #   EventBus / Handler / Matching / Sender / Source / Peer
+│   ├── crosscutting/     #   Container + Pillar Protocol + Plugin
+│   │   └── pillars/      #   rate_limit / token_bucket / otel_trace / topic_router
+│   ├── orchestration/    #   Workflow + Saga + Step
+│   └── _accel/           #   加速层单例
 │
-├── corecore/            # 必选 Rust 扩展
-│   └── src/             #   PyO3 模块入口
+├── corecore/             # 必选 Rust 扩展
+│   └── src/              #   PyO3 模块入口
 │       ├── rule_engine.rs       # AC 自动机 + LRU
 │       ├── handler_matcher.rs   # handler 匹配
 │       ├── idempotency.rs       # parking_lot + DashMap
@@ -91,23 +91,30 @@ new_ding/
 │       ├── intent_orchestrator.rs # Intent 编排
 │       ├── trace_serde.rs       # Trace 序列化
 │       ├── ttl_cache.rs         # LRU + TTL
-│       └── utils/              # LRU + 时钟
+│       └── utils/               # LRU + 时钟
 │
-├── adapters/            # Adapters — 协议实现层
-│   ├── crawlers/       #   Playwright 爬虫
-│   │   └── base/       #   BaseCrawler / BrowserInstance / PagePool / LifecycleManager
-│   ├── database/       #   MySQL / PostgreSQL 客户端
-│   ├── messaging/      #   钉钉 Bot / Stream / ERP WebSocket
-│   ├── scheduler/       #   Tick / Interval + 持久化 + 指标
-│   ├── storage/         #   MemoryCache / TtlCache / JsonFileStorage / SnapshotStore
-│   ├── workflows/       #   SagaStore + SagaHistory + SagaNotifier
-│   └── audit/          #   审计日志文件落盘
+├── adapters/             # Adapters — 协议实现层
+│   ├── crawlers/         #   Playwright 爬虫
+│   │   └── base/         #   BaseCrawler / BrowserInstance / PagePool / LifecycleManager
+│   ├── database/         #   MySQL / PostgreSQL 客户端
+│   ├── messaging/        #   钉钉 Bot / Stream / ERP WebSocket
+│   ├── scheduler/        #   Tick / Interval + 持久化 + 指标
+│   ├── storage/          #   MemoryCache / TtlCache / JsonFileStorage / SnapshotStore
+│   ├── workflows/        #   SagaStore + SagaHistory + SagaNotifier
+│   └── audit/            #   审计日志文件落盘
 │
-├── app/                # App — 装配入口
-├── features/           # Features — 业务代码
-│   ├── order/          #   订单（query / submit / issue / help）
-│   ├── schedule/       #   排班（oncall / urgent / swap）
-│   └── shared.py       #   共享工具
+├── app/                  # App — 装配入口
+│   ├── _container.py     #   App 容器实现
+│   ├── _msgspec_serializer.py # 序列化辅助
+│   ├── config_loader.py  #   YAML 配置加载
+│   ├── errors.py         #   公开错误类型
+│   ├── factories.py      #   依赖工厂函数
+│   └── schemas.py        #   Pydantic schema 校验
+├── features/             # Features — 业务代码
+│   ├── order/            #   订单（query / submit / issue / help）
+│   ├── schedule/         #   排班（oncall / urgent / swap）
+│   ├── shared.py         #   共享工具
+│   └── semantic.py       #   业务语义定义
 ├── monitoring/         # Streamlit 实时监控面板
 ├── watchdog/           # Go 进程看门狗
 ├── tests/              # 测试

@@ -88,6 +88,11 @@ class SagaNotifier:
         self._notify_text = notify_text
         self._sub: Subscription | None = None
 
+    @property
+    def channel(self) -> str:
+        """通知渠道名称."""
+        return self._channel
+
     def subscribe(self) -> None:
         """订阅 SagaCompleted 事件."""
         if self._sub is not None:
@@ -287,7 +292,7 @@ class SagaNotifierGroup:
             logger.debug(
                 "SagaNotifierGroup: notifier added without policy, "
                 "will notify on all events | channel=%s",
-                notifier._channel,
+                notifier.channel,
             )
         self._notifiers.append((notifier, policy))
 

@@ -50,12 +50,7 @@ class DbResult:
             rows = df.to_dicts() if hasattr(df, "to_dicts") else list(df.iter_rows(named=True))
         except Exception:
             # 兜底：列迭代，避免硬失败
-            import polars as pl  # noqa: PLC0415
-
-            if not isinstance(df, pl.DataFrame):
-                rows = []
-            else:
-                rows = df.to_dicts()
+            rows = []
         return cls(rows=rows, columns=columns)
 
 
@@ -335,6 +330,8 @@ class DbClient(ABC):
 
         # LIMIT/OFFSET 必须用整型字面量 (PostgreSQL/MySQL 协议), 强转
         # + clamp 避免调用方传负数/超界.
+        # 注意: sql 来自调用方传入, 假定为受信任的开发期配置而非用户输入;
+        # 若未来 sql 来源包含用户输入, 必须在此加参数化/SQL 白名单校验.
         lim = max(0, int(page_size))
         off = max(0, offset)
         paged_sql = f"{sql} LIMIT {lim} OFFSET {off}"

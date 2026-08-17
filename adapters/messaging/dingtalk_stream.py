@@ -31,7 +31,7 @@ _TIMESTAMP_DIGITS_MICROS: int = 16
 _MSG_DELAY_THRESHOLD: float = 30.0
 
 
-class _DingtalkStreamSource(Source):
+class DingtalkStreamSource(Source):
     """单 bot 实例一个 Source.
 
     DingTalkStreamClient 是同步阻塞 API,在独立线程跑,callback 内部
@@ -61,7 +61,7 @@ class _DingtalkStreamSource(Source):
 
     @override
     async def start(self, dispatch: DispatchFn) -> None:
-        self._queue = asyncio.Queue(maxsize=1024)
+        self._queue = asyncio.Queue(maxsize=1024)  # asyncio.Queue 在 Python 3.8+ 线程安全
         self._loop = asyncio.get_running_loop()
         self._consumer_task = asyncio.create_task(self._consume(dispatch))
         self._stop_event.clear()
@@ -354,9 +354,6 @@ def _msg_kind(s: str) -> MsgKind:
         return MsgKind(s)
     except ValueError:
         return MsgKind.UNKNOWN
-
-
-DingtalkStreamSource = _DingtalkStreamSource
 
 
 __all__ = ["DingtalkStreamSource"]

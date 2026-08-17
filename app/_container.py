@@ -52,11 +52,6 @@ from corepkg.runtime.health_monitor import (
 )
 from corepkg.runtime.idempotency import InMemoryIdempotencyCache
 from corepkg.runtime.logging import get_logger
-from corepkg.runtime.resilience import (
-    CircuitBreakerConfig,
-    CircuitBreakerRegistry,
-    RetryConfig,
-)
 from corepkg.runtime.sender import apply_intents
 from corepkg.runtime.trace import TraceContext
 
@@ -174,7 +169,7 @@ class AppLifecycle(Enum):
         return self.name
 
 
-class _App:
+class App:
     """应用容器, 编排 source + peer + handler + deps.."""
 
     def __init__(
@@ -244,9 +239,15 @@ class _App:
         self._lifecycle: AppLifecycle = AppLifecycle.STOPPED
         # resilience 配置 (即使 use_resilience=False 也初始化为 None)
         self.use_resilience = use_resilience
-        self._circuit_breakers: CircuitBreakerRegistry | None = None
-        self._retry_config: RetryConfig | None = None
+        self._circuit_breakers: "CircuitBreakerRegistry | None" = None
+        self._retry_config: "RetryConfig | None" = None
         if use_resilience:
+            from corepkg.runtime.resilience import (
+                CircuitBreakerConfig,
+                CircuitBreakerRegistry,
+                RetryConfig,
+            )
+
             self._circuit_breakers = CircuitBreakerRegistry(
                 config=CircuitBreakerConfig(
                     failure_threshold=circuit_failure_threshold,
@@ -335,7 +336,7 @@ class _App:
             logger.info("audit sink installed | dir=%s", audit_sink_dir)
 
     @classmethod
-    def from_config(cls, config: AppConfig) -> _App:
+    def from_config(cls, config: AppConfig) -> App:
         """从 AppConfig 创建 App.
 
         这是推荐的创建方式, 比直接传 20+ 参数更清晰::
@@ -659,6 +660,9 @@ class _App:
                 )
         # 关闭 fire-and-forget 事件派发的后台 task group (取消并等待未完成任务).
         await self.bus.stop()
+        # 关闭审计 sink 文件句柄 (确保缓冲数据落盘).
+        if self._audit_sink is not None:
+            await self._audit_sink.close()
         # 全部清理完成后才标记 STOPPED,此时 /health/ready 仍可响应(事件循环还活着),
         # 但 watchdog 可通过 /health/live 判断进程是否还在.
         self._lifecycle = AppLifecycle.STOPPED
@@ -1061,9 +1065,6 @@ class _App:
             event.peer_name,
             event.phi,
         )
-
-
-App = _App
 
 
 __all__ = [

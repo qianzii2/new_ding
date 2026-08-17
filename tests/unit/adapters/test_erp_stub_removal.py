@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from adapters.messaging.erp_ws import _ErpInstance
+from adapters.messaging.erp_ws import ErpInstance
 from corepkg.runtime.capabilities import (
     AICapability,
     BatchCapability,
@@ -31,8 +31,8 @@ from corepkg.runtime.capabilities import (
 )
 
 
-def _make_erp() -> _ErpInstance:
-    return _ErpInstance(
+def _make_erp() -> ErpInstance:
+    return ErpInstance(
         name="test_erp",
         ws_url="ws://localhost:8765",
     )

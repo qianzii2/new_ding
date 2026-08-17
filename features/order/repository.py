@@ -8,7 +8,7 @@ from typing import override
 from features.order.model import Order, OrderRepository, OrderStatus
 
 
-class _InMemoryOrderRepository(OrderRepository):
+class InMemoryOrderRepository(OrderRepository):
     """内存实现订单仓储."""
 
     def __init__(self) -> None:
@@ -53,7 +53,7 @@ class _InMemoryOrderRepository(OrderRepository):
         self._orders[order.order_id] = order
 
 
-InMemoryOrderRepository = _InMemoryOrderRepository
+
 
 
 __all__ = ["InMemoryOrderRepository"]

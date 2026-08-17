@@ -138,7 +138,7 @@ def bootstrap_telemetry(
 # =============================================================================
 
 
-class _OTelTracePillar:
+class OTelTracePillar:
     """实现 platform.runtime.ports.TracePillar.
 
     - tracer_provider=None 时使用当前全局 TracerProvider(no-op 也兼容).
@@ -366,9 +366,6 @@ def _to_otel_value(v: Any) -> str | int | bool | float:
     if isinstance(v, (str, int, bool, float)):
         return v
     return str(v)
-
-
-OTelTracePillar = _OTelTracePillar
 
 
 __all__ = ["OTelTracePillar", "bootstrap_telemetry"]

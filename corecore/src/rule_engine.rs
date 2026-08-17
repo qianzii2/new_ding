@@ -11,25 +11,7 @@ use pyo3::prelude::*;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-/// 快速 ASCII lowercase 转换
-/// 对于纯 ASCII 文本，比 std 的 to_lowercase 快 3-5x
-#[inline]
-fn fast_ascii_lowercase(input: &str) -> String {
-    let bytes = input.as_bytes();
-    // 检查是否包含非 ASCII 字符
-    let has_non_ascii = bytes.iter().any(|&b| b > 127);
-    if has_non_ascii {
-        // 包含非 ASCII 字符，回退到标准 lowercase
-        return input.to_lowercase();
-    }
-    
-    // 纯 ASCII：逐字节转换（A-Z -> a-z）
-    let mut result = String::with_capacity(bytes.len());
-    for &b in bytes {
-        result.push(if b >= b'A' && b <= b'Z' { (b + 32) as char } else { b as char });
-    }
-    result
-}
+use crate::utils::fast_ascii_lowercase;
 
 /// 单条匹配结果 — 暴露给 Python 侧。
 #[pyclass(module = "corecore", name = "MatchResult", skip_from_py_object)]

@@ -14,7 +14,7 @@ from corepkg.runtime.logging import get_logger
 logger = get_logger(__name__)
 
 
-class _TopicRouterPillar:
+class TopicRouterPillar:
     """基于 TopicRegistry 订阅关系的预筛器.
 
     设计:
@@ -50,9 +50,6 @@ class _TopicRouterPillar:
             len(subs),
         )
         return subs
-
-
-TopicRouterPillar = _TopicRouterPillar
 
 
 __all__ = ["TopicRouterPillar"]

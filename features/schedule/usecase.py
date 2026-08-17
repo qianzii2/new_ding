@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from features.schedule.model import ScheduleRepository
 
 
-class _ScheduleUseCase:
+class ScheduleUseCase:
     """排班用例."""
 
     def __init__(self, repository: ScheduleRepository) -> None:
@@ -67,7 +67,7 @@ class _ScheduleUseCase:
         return f"[紧急]{description}\n值班: {staff}"
 
 
-ScheduleUseCase = _ScheduleUseCase
+
 
 
 __all__ = ["ScheduleUseCase"]

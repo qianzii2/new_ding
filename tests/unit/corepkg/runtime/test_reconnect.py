@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from corepkg.runtime.reconnect import ReconnectFSM
+from corepkg.runtime.reconnect import ReconnectFSM, ReconnectState
 from tests.unit.corepkg.asserts import expect_equal, expect_in, expect_le, expect_true
 
 
@@ -43,7 +43,7 @@ class _TestReconnectFSMState:
     def test_fsm_initial_state_connecting() -> None:
         fsm = ReconnectFSM()
         expect_equal(
-            fsm.state, ReconnectFSM.STATE_CONNECTING, "fsm.state == ReconnectFSM.STATE_CONNECTING"
+            fsm.state, ReconnectState.CONNECTING, "fsm.state == ReconnectState.CONNECTING"
         )
 
     @staticmethod
@@ -70,7 +70,7 @@ class _TestReconnectFSMConnect:
 
         await fsm.run(connect, on_connected)
         expect_equal(
-            fsm.state, ReconnectFSM.STATE_STOPPED, "fsm.state == ReconnectFSM.STATE_STOPPED"
+            fsm.state, ReconnectState.STOPPED, "fsm.state == ReconnectState.STOPPED"
         )
 
     @staticmethod
@@ -157,7 +157,7 @@ class _TestReconnectFSMStop:
 
         await fsm.run(connect, on_connected)
         expect_equal(
-            fsm.state, ReconnectFSM.STATE_STOPPED, "fsm.state == ReconnectFSM.STATE_STOPPED"
+            fsm.state, ReconnectState.STOPPED, "fsm.state == ReconnectState.STOPPED"
         )
 
 

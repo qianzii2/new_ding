@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from corepkg.runtime.ports import CoreChannel
 
 
-class _PeerRegistry:
+class PeerRegistry:
     """peer 注册表.
 
     Args:
@@ -48,6 +48,11 @@ class _PeerRegistry:
     def get(self, name: str) -> CoreChannel:
         """获取 peer.
 
+        注意: 与 BotInstanceRegistry.get 接口不同 —— 本方法在未找到时抛
+        KeyError (而非返回 None). 这是因为 sender.apply_intents 的调用方
+        依赖 try/except KeyError 做错误处理, 改为返回 None 会破坏该契约.
+        BotInstanceRegistry 是内部单例, 接口不同是刻意为之, 不要强行统一.
+
         Args:
             name: peer 名称.
 
@@ -71,7 +76,7 @@ class _PeerRegistry:
         return dict(self._peers)
 
 
-class _BotInstanceRegistry:
+class BotInstanceRegistry:
     """BotInstance 注册表（单例）, 用于 StreamClient 注入.
 
     **与 PeerRegistry 的区别 (避免混淆)**:
@@ -85,13 +90,13 @@ class _BotInstanceRegistry:
     是同一个对象的不同索引, 职责不同. 不要尝试合并它们.
     """
 
-    _instance: "_BotInstanceRegistry | None" = None
+    _instance: "BotInstanceRegistry | None" = None
 
     def __init__(self) -> None:
         self._bots: dict[str, Any] = {}
 
     @classmethod
-    def instance(cls) -> "_BotInstanceRegistry":
+    def instance(cls) -> "BotInstanceRegistry":
         if cls._instance is None:
             cls._instance = cls()
         return cls._instance
@@ -107,11 +112,6 @@ class _BotInstanceRegistry:
 
     def all(self) -> dict[str, Any]:
         return dict(self._bots)
-
-
-BotInstanceRegistry = _BotInstanceRegistry
-
-PeerRegistry = _PeerRegistry
 
 
 __all__ = ["BotInstanceRegistry", "PeerRegistry"]

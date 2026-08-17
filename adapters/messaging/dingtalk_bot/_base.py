@@ -59,6 +59,9 @@ class _BotInstance:
     # Ruff S105 提示这是"硬编码密码",但它是测试 fixture 的常量值,不是真实凭据.
     _TEST_APP_SECRET = "test-only-app-secret"  # pragma: allowlist secret
 
+    # 类属性声明仅用于类型检查器, 运行时由 __init__ 中 self.name = name 覆盖.
+    # 默认值 "" 在 BotInstance 多继承路径中永远不会被使用 (__init__ 中 name 是必传参数),
+    # 但若未来子类不调用 super().__init__ 则 name 会是空字符串.
     name: str = ""
 
     def __init__(

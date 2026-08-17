@@ -25,7 +25,7 @@ _FAILED_STATUSES = frozenset((
 ))
 
 
-class _MemorySagaStore:
+class MemorySagaStore:
     """基于内存 dict 的 Saga 存储(非持久化)."""
 
     def __init__(self) -> None:
@@ -225,7 +225,7 @@ class _MemorySagaStore:
         return len(to_delete)
 
 
-MemorySagaStore = _MemorySagaStore
+
 
 
 __all__ = ["MemorySagaStore"]

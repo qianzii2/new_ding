@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from enum import StrEnum
 from secrets import SystemRandom
 from typing import Any
 
@@ -28,7 +29,15 @@ ConnectFn = Callable[[], Awaitable[Any]]
 OnConnectedFn = Callable[[Any], Awaitable[None]]
 
 
-class _ReconnectFSM:
+class ReconnectState(StrEnum):
+    """ReconnectFSM 状态枚举."""
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    BACKOFF = "backoff"
+    STOPPED = "stopped"
+
+
+class ReconnectFSM:
     """CONNECTING -> CONNECTED -> BACKOFF -> CONNECTING | STOPPED.
 
     Args:
@@ -36,11 +45,6 @@ class _ReconnectFSM:
         max_delay: 最大退避秒数.
         jitter: 抖动比例 (0~1).
     """
-
-    STATE_CONNECTING = "connecting"
-    STATE_CONNECTED = "connected"
-    STATE_BACKOFF = "backoff"
-    STATE_STOPPED = "stopped"
 
     def __init__(
         self,
@@ -52,7 +56,7 @@ class _ReconnectFSM:
         self.base_delay = base_delay
         self.max_delay = max_delay
         self.jitter = jitter
-        self.state = self.STATE_CONNECTING
+        self.state = ReconnectState.CONNECTING
         self._stopped = False
         self._current_delay = base_delay
 
@@ -73,7 +77,7 @@ class _ReconnectFSM:
         """
         delay = self.base_delay
         while not self._stopped:
-            self.state = self.STATE_CONNECTING
+            self.state = ReconnectState.CONNECTING
             try:
                 ws = await connect_fn()
             except (OSError, RuntimeError, TimeoutError) as exc:
@@ -87,7 +91,7 @@ class _ReconnectFSM:
                 self._current_delay = delay
                 continue
 
-            self.state = self.STATE_CONNECTED
+            self.state = ReconnectState.CONNECTED
             delay = self.base_delay
             self._current_delay = delay
             try:
@@ -102,7 +106,7 @@ class _ReconnectFSM:
                 delay = min(delay * 2, self.max_delay)
                 self._current_delay = delay
 
-        self.state = self.STATE_STOPPED
+        self.state = ReconnectState.STOPPED
 
     async def _sleep_backoff(self, base: float) -> None:
         """带 jitter 的退避 sleep, 统一走 anyio.sleep.
@@ -119,7 +123,7 @@ class _ReconnectFSM:
         """
         if self._stopped:
             return
-        self.state = self.STATE_BACKOFF
+        self.state = ReconnectState.BACKOFF
         # clamp base 防止上游传入超界值
         safe_base = min(max(0.0, base), self.max_delay)
         jitter = safe_base * self.jitter
@@ -129,7 +133,4 @@ class _ReconnectFSM:
         await anyio.sleep(sleep_for)
 
 
-ReconnectFSM = _ReconnectFSM
-
-
-__all__ = ["ReconnectFSM"]
+__all__ = ["ReconnectFSM", "ReconnectState"]

@@ -85,7 +85,7 @@ def topic_from_event(event_action: str) -> SemanticTopic:
     return SemanticTopic(kind="event", version=1, action=event_action)
 
 
-class _TopicRegistry:
+class TopicRegistry:
     """全局 topic 注册表. plugin 可动态注册新 action.
 
     PR-1 仅暴露基础 CRUD; PR-2 才会被 Container / HandlerGroup 消费.
@@ -157,9 +157,6 @@ class _TopicRegistry:
     def clear(self) -> None:
         """清空所有订阅. 测试用."""
         self._handlers.clear()
-
-
-TopicRegistry = _TopicRegistry
 
 
 __all__ = [

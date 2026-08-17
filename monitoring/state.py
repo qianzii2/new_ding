@@ -56,7 +56,13 @@ def _coerce_status(value: object) -> HealthStatus:
 
 
 class StateManager:
-    """状态管理器 - 封装 session_state."""
+    """状态管理器 - 封装 session_state.
+
+    所有方法都是 @staticmethod 因为 Streamlit 的 st.session_state 是线程局部
+    的全局状态, 不需要实例化. 这不是"无状态工具类"的误用, 而是 Streamlit 框架
+    的约定 —— 每个 session 有独立的 st.session_state, StateManager 只是提供
+    类型安全的读写接口, 不持有任何自身状态.
+    """
 
     _KEY = "_monitoring_state"
 

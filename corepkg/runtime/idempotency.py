@@ -99,12 +99,18 @@ class InMemoryIdempotencyCache:
         if result.claimed:
             self._generations[key] = result.generation
             return True
-        self._generations[key] = result.generation
+        # 未 claim 成功: 不写入 _generations, 避免泄漏.
+        # 历史 bug: 之前无论 claimed 与否都写入 _generations[key],
+        # 导致 complete()/release() 永远不会被调用时 key 永久残留.
         return False
 
     def complete(self, key: str) -> None:
-        """将已占用 key 标记为成功完成."""
-        generation = self._generations.get(key)
+        """将已占用 key 标记为成功完成.
+        
+        使用 pop 而非 get 以确保 _generations 字典不会无限增长.
+        历史 bug: 之前用 get 不删除, 导致每个 completed key 永久残留.
+        """
+        generation = self._generations.pop(key, None)
         if generation is None:
             return
         self._store.complete(key, generation)

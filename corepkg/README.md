@@ -23,8 +23,6 @@ rule.py                 Rule (Protocol) + RegexRule / KeywordRule / AllRule / An
                         MsgKindRule / SourceRule / TypeRule
 semantic.py             SemanticTopic, TopicRegistry, topic_from_type(), topic_from_event()
 commands.py             Command (Protocol), CommandBus, CommandRaised, CancelOrder
-prolog_rule.py          PrologRule — Prolog 知识规则
-prolog_adapter.py       PrologEngine — SWI-Prolog 推理引擎
 acceleration.py          corecore 加速层兼容入口
 ```
 

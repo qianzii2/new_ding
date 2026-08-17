@@ -169,6 +169,10 @@ class SchedulerSource(Source):
         """
         self.name = name
         self._state = self.State.STOPPED
+        # 注意: _task 类型当前绑定 asyncio.Task (非 anyio 抽象).
+        # 原因: anyio 不提供裸后台任务 spawn API, SchedulerSource 需要在
+        # start() 中用 asyncio.create_task 派生后台循环. 若未来切换到 trio
+        # 后端, 需将 _loop 改为 trio 原生方式.
         self._task: asyncio.Task[None] | None = None
         self._dispatch: DispatchFn | None = None
 

@@ -256,15 +256,15 @@ class DataCollector:
 
         match = re.match(pattern, line)
         if match:
-            message = match.group(6).strip()
-            tail = match.group(7).strip() if match.group(7) else ""
+            # 日志格式: timestamp [LEVEL] [thread] [filename:lineno] [trace_id] name: message
+            # 组号:    1           2        3        4                  5          6     7
             return {
                 "timestamp": match.group(1),
                 "level": match.group(2),
                 "thread": match.group(3),
-                "trace_id": match.group(4),
-                "logger": match.group(5),
-                "message": f"{message}: {tail}" if tail else message,
+                "trace_id": match.group(5),  # 历史 bug: 曾误取 group(4) (filename:lineno)
+                "logger": match.group(6),    # 历史 bug: 曾误取 group(5) (trace_id)
+                "message": (match.group(7) or "").strip(),
             }
 
         simple_pattern = r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}[^ ]*)\s*\[([A-Z]+)\]\s*(.*)$"

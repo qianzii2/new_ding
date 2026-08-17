@@ -34,20 +34,3 @@ class _AllCapabilities(
 ):
     """所有 Capability 的合并 Mixin (BotInstance 多继承时用)."""
     pass
-
-
-__all__ = [
-    "_AICapabilityMixin",
-    "_AllCapabilities",
-    "_BatchCapabilityMixin",
-    "_CardAdvancedCapabilityMixin",
-    "_CardCapabilityMixin",
-    "_DingCapabilityMixin",
-    "_DownloadCapabilityMixin",
-    "_EmotionCapabilityMixin",
-    "_GroupCapabilityMixin",
-    "_PluginCapabilityMixin",
-    "_QueryCapabilityMixin",
-    "_RecallCapabilityMixin",
-    "_TextCapabilityMixin",
-]

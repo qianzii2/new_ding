@@ -24,7 +24,7 @@ from .erp_client import build_erp_envelope
 logger = get_logger(__name__)
 
 
-class _ErpServerSource(Source):
+class ErpServerSource(Source):
     """用 FastAPI 起 WS 端点 /ws/{client_id}.."""
 
     def __init__(
@@ -144,7 +144,7 @@ class _ErpServerSource(Source):
         self._stop_event = None
 
 
-ErpServerSource = _ErpServerSource
+
 
 
 __all__ = ["ErpServerSource"]

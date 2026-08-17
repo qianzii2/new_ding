@@ -104,7 +104,7 @@ class DispatchTrace(msgspec.Struct, frozen=True, kw_only=True):
 # =============================================================================
 
 
-class _TraceStore:
+class TraceStore:
     """TracePillar 默认实现.
 
     支持采样策略:
@@ -335,9 +335,6 @@ class _TraceStore:
             fp.write_text(trace.to_json(), encoding="utf-8")
         except OSError as exc2:
             logger.warning("trace 回退落盘也失败 | %s | %s", trace.trace_id, exc2)
-
-
-TraceStore = _TraceStore
 
 
 __all__ = ["DispatchTrace", "TraceStore"]

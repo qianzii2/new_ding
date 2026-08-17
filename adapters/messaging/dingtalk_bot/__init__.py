@@ -35,4 +35,4 @@ class BotInstance(_BotInstance, _AllCapabilities):
     pass
 
 
-__all__ = ["BotInstance", "_BotInstance", "_AllCapabilities"]
+__all__ = ["BotInstance"]

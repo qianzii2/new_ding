@@ -12,11 +12,10 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from adapters.messaging.dingtalk_bot import BotInstance
-from adapters.messaging.dingtalk_stream import DingtalkStreamSource
-from adapters.messaging.erp_client import ErpClientSource
-from adapters.messaging.erp_server import ErpServerSource
-from adapters.messaging.erp_ws import ErpInstance
+# 注意: SDK 依赖 (BotInstance, DingtalkStreamSource, ErpInstance 等) 已改为
+# 在各使用函数内部延迟导入, 与 app/__init__ 的 __getattr__ 懒加载策略一致.
+# 这样在 SDK 未安装时, import app.config_loader 不会失败, 只有实际调用
+# 相关函数时才触发 ImportError.
 from adapters.scheduler.tick import TickSource, TickSpec
 from app import App
 from app.errors import ConfigLoadError
@@ -70,6 +69,8 @@ def _bot_instance(**kw: Any) -> Any:
     Returns:
         BotInstance 实例.
     """
+    from adapters.messaging.dingtalk_bot import BotInstance
+
     return BotInstance(**kw)
 
 
@@ -82,6 +83,8 @@ def _erp_instance(**kw: Any) -> Any:
     Returns:
         ErpInstance 实例.
     """
+    from adapters.messaging.erp_ws import ErpInstance
+
     return ErpInstance(**kw)
 
 
@@ -213,6 +216,8 @@ def _source_from_schema(spec: SourceSpec) -> Any:
     """
     kind = spec.kind
     if kind == "dingtalk":
+        from adapters.messaging.dingtalk_stream import DingtalkStreamSource
+
         if not isinstance(spec, DingtalkSourceSpec):
             msg = f"期望 DingtalkSourceSpec,实际为 {type(spec).__name__}"
             raise TypeError(msg)
@@ -222,11 +227,15 @@ def _source_from_schema(spec: SourceSpec) -> Any:
             app_secret=spec.app_secret,
         )
     if kind == "erp_server":
+        from adapters.messaging.erp_server import ErpServerSource
+
         if not isinstance(spec, ErpServerSourceSpec):
             msg = f"期望 ErpServerSourceSpec,实际为 {type(spec).__name__}"
             raise TypeError(msg)
         return ErpServerSource(bind_host=spec.bind_host, port=spec.port)
     if kind == "erp_client":
+        from adapters.messaging.erp_client import ErpClientSource
+
         if not isinstance(spec, ErpClientSourceSpec):
             msg = f"期望 ErpClientSourceSpec,实际为 {type(spec).__name__}"
             raise TypeError(msg)
@@ -426,6 +435,8 @@ def _build_app_from_config(cfg: AppYamlConfig, path: str) -> App:
         ConfigLoadError: 注册依赖失败时抛出.
     """
     app = App()
+
+    from adapters.messaging.dingtalk_bot import BotInstance
 
     for peer_spec in cfg.peers:
         peer = _peer_from_schema(peer_spec)

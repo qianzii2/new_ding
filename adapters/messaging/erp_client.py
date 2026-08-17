@@ -58,7 +58,7 @@ def build_erp_envelope(
     )
 
 
-class _ErpClientSource(Source):
+class ErpClientSource(Source):
     """用 websockets.connect 主动连 ERP.ws_url 中的 host:port 决定连接.
 
     本地 name 注册时声明,作为受信任 source.name.
@@ -148,7 +148,7 @@ class _ErpClientSource(Source):
         self._dispatch = None
 
 
-ErpClientSource = _ErpClientSource
+
 
 
 __all__ = ["ErpClientSource", "build_erp_envelope"]
