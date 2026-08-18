@@ -154,7 +154,7 @@ impl PyTtlCache {
     #[pyo3(signature = (key, default=None))]
     fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
         // 命中检查 + 过期判断都在锁内
-        let (exists, value) = {
+        let (exists, value, evicted_value) = {
             let mut guard = self.inner.lock();
             let expires_at = match guard.expires.get(key).copied() {
                 Some(t) => t,
@@ -167,10 +167,10 @@ impl PyTtlCache {
                 // 过期 → 驱逐（用 remove_entry 统一维护 key_list/key_to_idx；
                 // 曾只 pop lru + remove expires，导致 keys() 返回已删 key、
                 // 同 key 再 set 时 key_list 产生孤儿条目、key_to_idx 残留悬空下标）
-                Self::remove_entry(&mut guard, key);
+                let evicted = Self::remove_entry(&mut guard, key).map(|e| e.value);
                 guard.stats.evictions_ttl += 1;
                 guard.stats.misses += 1;
-                (false, py.None())
+                (false, py.None(), evicted)
             } else {
                 if let Some(entry) = guard.lru.get_mut(key) {
                     entry.access_count += 1;
@@ -178,11 +178,19 @@ impl PyTtlCache {
                 }
                 guard.stats.hits += 1;
                 let value = guard.lru.peek(key).map(|e| e.value.clone_ref(py));
-                (true, value.unwrap_or_else(|| py.None()))
+                (true, value.unwrap_or_else(|| py.None()), None)
             }
         };
 
         if !exists {
+            // TTL 过期驱逐: 触发 on_evict hook (reason="ttl"), 与 Python _PythonCache 对齐.
+            if let Some(value_ref) = evicted_value {
+                for hook in &self.hooks_evict {
+                    if let Ok(method) = hook.getattr(py, "on_evict") {
+                        let _ = method.call1(py, (key, &value_ref, "ttl"));
+                    }
+                }
+            }
             return Ok(default.unwrap_or_else(|| py.None()));
         }
 
@@ -235,7 +243,7 @@ impl PyTtlCache {
         };
 
         // 单锁全程：合并 evict + put 到一个 critical section。
-        let evicted_keys: Vec<String> = {
+        let evicted: Vec<(String, Py<PyAny>, &'static str)> = {
             let mut guard = self.inner.lock();
             let ttl = if ttl_secs > 0.0 {
                 Duration::from_secs_f64(ttl_secs)
@@ -251,17 +259,22 @@ impl PyTtlCache {
 
             // 仅当是新 key 且容量将超限时才驱逐（曾无条件驱逐，导致 set 一个
             // 已存在的 key 也会误删最旧条目）
-            let mut evicted_keys: Vec<String> = Vec::new();
+            let mut evicted: Vec<(String, Py<PyAny>, &'static str)> = Vec::new();
             if is_new {
                 if guard.lru.len() + 1 >= guard.max_size.get() {
-                    Self::evict_expired_inner(&mut guard, now);
+                    evicted.extend(Self::evict_expired_inner(&mut guard, now));
                 }
-                // LRU 驱逐（收集被驱逐的 key, hook 处理在锁外做）
+                // LRU 驱逐（收集被驱逐的 (key, value, reason), hook 处理在锁外做）。
+                // 历史 bug: 曾只收集 key、丢弃 entry, 锁外再 lru.peek(key) 取
+                // value, 但 key 已被 pop_lru 移除, peek 恒返回 None, 导致
+                // on_evict hook 永远拿不到被驱逐条目的 value。现在 pop 时就把
+                // entry.value 一并保留, 锁外直接使用; TTL 驱逐与 LRU 驱逐统一
+                // 走 on_evict hook, 与 Python _PythonCache 语义对齐.
                 while guard.lru.len() >= guard.max_size.get() {
-                    if let Some((evicted_key, _evicted_entry)) = guard.lru.pop_lru() {
+                    if let Some((evicted_key, evicted_entry)) = guard.lru.pop_lru() {
                         Self::remove_indexes(&mut guard, &evicted_key);
                         guard.stats.evictions_lru += 1;
-                        evicted_keys.push(evicted_key);
+                        evicted.push((evicted_key, evicted_entry.value, "lru"));
                     } else {
                         break;
                     }
@@ -285,21 +298,15 @@ impl PyTtlCache {
                 guard.key_to_idx.insert(key_out, new_idx);
             }
             guard.stats.sets += 1;
-            evicted_keys
+            evicted
         };
 
         // evict hooks 在锁外调用（仍然持有 GIL，但锁已释放）
-        if !self.hooks_evict.is_empty() && !evicted_keys.is_empty() {
-            for key_for_hook in &evicted_keys {
-                let value_ref = {
-                    let guard = self.inner.lock();
-                    guard.lru.peek(key_for_hook).map(|e| e.value.clone_ref(py))
-                };
-                if let Some(value_ref) = value_ref {
-                    for hook in &self.hooks_evict {
-                        if let Ok(method) = hook.getattr(py, "on_evict") {
-                            let _ = method.call1(py, (key_for_hook.as_str(), &value_ref, "lru"));
-                        }
+        if !self.hooks_evict.is_empty() && !evicted.is_empty() {
+            for (key_for_hook, value_ref, reason) in &evicted {
+                for hook in &self.hooks_evict {
+                    if let Ok(method) = hook.getattr(py, "on_evict") {
+                        let _ = method.call1(py, (key_for_hook.as_str(), value_ref, *reason));
                     }
                 }
             }
@@ -408,27 +415,37 @@ impl PyTtlCache {
         }
     }
 
-    /// 从 CacheInner 中移除 key 的所有痕迹（lru + 三处索引）。返回 true 若 key 存在。
-    fn remove_entry(inner: &mut CacheInner, key: &str) -> bool {
-        if inner.lru.pop(key).is_none() {
-            return false;
-        }
+    /// 从 CacheInner 中移除 key 的所有痕迹（lru + 三处索引）。
+    /// 返回被移除的 CacheEntry（含 value），供调用方触发 evict hook；key 不存在返回 None。
+    fn remove_entry(inner: &mut CacheInner, key: &str) -> Option<CacheEntry> {
+        let entry = inner.lru.pop(key)?;
         Self::remove_indexes(inner, key);
-        true
+        Some(entry)
     }
 
-    fn evict_expired_inner(inner: &mut CacheInner, now: Instant) {
+    /// 批量驱逐过期条目，返回被驱逐的 (key, value, reason="ttl") 供锁外触发 evict hook。
+    ///
+    /// 历史 bug: 早期实现只 remove_entry + stats 计数, 从不触发 on_evict hook, 与
+    /// Python _PythonCache._evict_expired (会 _call_evict(..., "ttl")) 语义漂移。
+    /// 现统一返回 (key, value, reason), 由 set() 在锁外统一触发.
+    fn evict_expired_inner(
+        inner: &mut CacheInner,
+        now: Instant,
+    ) -> Vec<(String, Py<PyAny>, &'static str)> {
         // 复用 expires HashMap 收集过期 keys，再批量驱逐
         let expired: Vec<String> = inner
             .expires
             .iter()
             .filter_map(|(k, t)| if *t <= now { Some(k.clone()) } else { None })
             .collect();
+        let mut evicted = Vec::with_capacity(expired.len());
         for k in expired {
-            if Self::remove_entry(inner, &k) {
+            if let Some(entry) = Self::remove_entry(inner, &k) {
                 inner.stats.evictions_ttl += 1;
+                evicted.push((k, entry.value, "ttl"));
             }
         }
+        evicted
     }
 }
 

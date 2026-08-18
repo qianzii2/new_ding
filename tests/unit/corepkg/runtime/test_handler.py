@@ -175,6 +175,49 @@ class _TestCallHandler:
                 spec_from(fn).fn, env=env, send=send, deps={}, declared_deps=spec_from(fn).deps
             )
 
+    @staticmethod
+    async def test_class_form_instance_method() -> None:
+        """类形式(实例方法) handler 必须能被 call_handler 正确调用.
+
+        历史 bug: _build_class_handler 生成的闭包第一个参数是 self, 但
+        call_handler 用 fn(env, send) 调用, 导致 self=env / env=send 错位、
+        send 缺失, 类形式 handler 真实 dispatch 时必抛 TypeError。本测试
+        锚定该回归, 防止再次出现"只测 spec_from 元数据、不测调用路径"的失守.
+        """
+
+        @handler(rules=[KeywordRule("hi")])
+        class H:
+            def __init__(self) -> None:
+                self.called = False
+
+            async def handle(self, env: Envelope, send: Any, *, x: Any) -> str:
+                self.called = True
+                return f"{env.text}:{x}"
+
+        env = _env(text="hi")
+        send = Sender(handler_targets=(), env=env, peers=PeerRegistry())
+        spec = spec_from(H)
+        result = await call_handler(
+            spec.fn, env=env, send=send, deps={"x": 7}, declared_deps=spec.deps
+        )
+        expect_equal(result, "hi:7", '类形式实例方法 handler 返回值 == "hi:7"')
+
+    @staticmethod
+    async def test_class_form_staticmethod() -> None:
+        """类形式(staticmethod) handler 必须能被 call_handler 正确调用."""
+
+        @handler(rules=[KeywordRule("hi")])
+        class H:
+            @staticmethod
+            async def handle(env: Envelope, send: Any) -> str:
+                return f"static:{env.text}"
+
+        env = _env(text="hi")
+        send = Sender(handler_targets=(), env=env, peers=PeerRegistry())
+        spec = spec_from(H)
+        result = await call_handler(spec.fn, env=env, send=send, deps={}, declared_deps=spec.deps)
+        expect_equal(result, "static:hi", '类形式 staticmethod handler 返回值 == "static:hi"')
+
 
 # ---------------------------------------------------------------------------
 # Sender
@@ -243,9 +286,8 @@ class _TestSenderDispatch:
             return True
 
         bot.send_text = fake_send  # type: ignore[assignment]
-        # text() 现在只记录 Intent,不实际发送
-        result = await s.text("hello")
-        expect_equal(result.succeeded, 0, "result.succeeded == 0")
+        # text() 只记录 Intent, 不实际发送 (返回 None)
+        await s.text("hello")
         expect_equal(len(s.intents()), 1, "len(s.intents()) == 1")
         # apply_intents 实际发送
         result = await apply_intents(s.intents(), peers=peers)

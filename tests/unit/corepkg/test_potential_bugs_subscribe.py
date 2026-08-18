@@ -1,26 +1,25 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """subscribe / unsubscribe 对称性 + dedup 契约回归测试.
 
-观察到的潜在 bug:
+这些测试锚定的是**已修复**的 subscribe 相关 bug (修复后保留为回归测试):
 
-1. ``EventBus.subscribe`` 不去重 — 同一 handler 重复注册后, publish 时会被
-   调用多次. ``Subscription.unsubscribe`` 调 ``list.remove`` 移除**第一个**
-   匹配项, 所以**多次** unsubscribe 才能彻底清除. 行为不对称, 极易踩坑.
+1. ``EventBus.subscribe`` 去重 — 同一 handler 重复注册只触发一次;
+   ``Subscription.unsubscribe`` 幂等, 一次即可清除.
 
-2. ``TopicRegistry.subscribe`` 同样不 dedup — 同一 topic 下同一 handler
-   多次注册, 后续分发会触发多次回调.
+2. ``TopicRegistry.subscribe`` 去重 — 同一 topic 下同一 handler 多次注册
+   只保留一个订阅者.
 
-3. ``CommandBus.subscribe`` **不报错地覆盖**前一个 handler — 第二次
-   subscribe 同 cmd_type 会静默替换, 调用方无感知.
+3. ``CommandBus.subscribe`` 重复注册**显式抛 ValueError**, 防止静默覆盖.
+
+历史注记: 早期这些测试描述的是"观察到的潜在 bug"(不去重/静默覆盖), 当时
+实现确有这些缺陷; 现已修复, 本文件退化为回归测试. 若未来实现再次回归
+(重复触发/静默覆盖), 这些测试会失败 — 这是有意保留的哨兵.
 
 Tests:
 - :class:`TestEventBusSubscribeDedup` — EventBus 不重复触发同一 handler
 - :class:`TestEventBusUnsubscribeIdempotent` — unsubscribe 幂等
 - :class:`TestTopicRegistrySubscribeDedup` — TopicRegistry 不重复触发
 - :class:`TestCommandBusSubscribeIsExplicit` — CommandBus 二次 subscribe 应报错
-
-如果当前实现行为不匹配 (重复触发), 测试会失败. 这是**发现 bug** 的信号.
-修代码时把失败测试改 ``xfail`` 标记; 修完拿掉. 重点是**让 bug 暴露**.
 """
 
 from __future__ import annotations
@@ -173,11 +172,11 @@ class TestTopicRegistrySubscribeDedup:
             reg.subscribe(topic, handler)
 
         subs = reg.subscribers(topic)
-        # dedup 后应只有 1 个, 当前实现会保留 3 个 -> 暴露 bug
+        # 去重后应只有 1 个订阅者
         expect_equal(
             len(subs),
             1,
-            f"dedup 后 subscribers 应 = 1, 实际 = {len(subs)} (bug 暴露: 多次注册未去重)",
+            f"dedup 后 subscribers 应 = 1, 实际 = {len(subs)}",
         )
 
 
@@ -201,8 +200,7 @@ class TestCommandBusSubscribeIsExplicit:
             return []
 
         bus.subscribe(_SampleCommand, handler1)
-        # 二次 subscribe 同 cmd_type, 当前实现: 静默覆盖 handler1.
-        # 期望: 抛 ValueError (或类似) 提示调用方.
+        # 二次 subscribe 同 cmd_type 应抛 ValueError (实现已修复为显式报错)
         expect_raises(ValueError, bus.subscribe, _SampleCommand, handler2)
 
     @staticmethod

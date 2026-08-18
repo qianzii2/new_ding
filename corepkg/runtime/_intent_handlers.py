@@ -1,10 +1,10 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
 """Intent handler 注册表.
 
-按 capability 分组定义 25 个 ``_do_xxx`` handler, 每个需要特定 Capability 的
+按 capability 分组定义 31 个 ``_do_xxx`` handler, 每个需要特定 Capability 的
 handler 开头加 has_capability() 检查, 缺失则返回缺失值 (False/None 而非 NotImplemented).
 
-25 个 handler 是显式设计而非冗余: 各 Intent 字段差异大, 显式映射保留 IDE 补全与
+31 个 handler 是显式设计而非冗余: 各 Intent 字段差异大, 显式映射保留 IDE 补全与
 类型检查, 不做反射/``getattr(peer, "send_" + kind)`` 派发.
 """
 

@@ -101,6 +101,10 @@ class HandlerSignatureError(TypeError):
         "first_param_env": "handler {fn!r} 第一个参数必须是 env 或 _env",
         "second_param_send": "handler {fn!r} 第二个参数必须是 send 或 _send",
         "missing_handle": "handler 类 {cls_arg!r} 缺少 handle 方法",
+        "class_not_noarg_constructible": (
+            "handler 类 {cls_arg!r} 必须支持无参构造 (cls()); 依赖请经 handle 的 "
+            "kw-only 参数注入, 而非 __init__ 参数. 构造失败: {error}"
+        ),
         "deps_not_kwonly": "handler {fn!r} 声明了依赖 {missing!r},但关键字专用参数为: {kw_only!r}",
         "deps_mismatch": (
             "handler {fn!r} 声明的 deps={declared!r} 与签名推导的 {inferred!r} 不一致;"
@@ -233,9 +237,9 @@ def _resolve_callable(
             raise HandlerSignatureError(missing_handle_code, cls_arg=cls)
         method = cls.handle
         if inspect.iscoroutinefunction(method):
-            return _build_class_handler(cls, method)
+            return _build_class_handler(cls)
         # 同步 handle 也支持:包装为 awaitable.
-        return _build_class_handler(cls, method, sync=True)
+        return _build_class_handler(cls, sync=True)
     if inspect.iscoroutinefunction(target):
         return target, False, inspect.signature(target)
     # 同步函数形式:同样包装为 awaitable.
@@ -262,7 +266,6 @@ def _build_function_handler(
 
 def _build_class_handler(
     cls: Any,
-    method: Any,
     *,
     sync: bool = False,
 ) -> tuple[Callable[..., Awaitable[Any]], bool, inspect.Signature]:
@@ -270,13 +273,18 @@ def _build_class_handler(
 
     支持 ``@staticmethod`` 和实例方法,同时支持同步和异步的 ``handle`` 方法体.
 
+    实例方法形式在此处 ``cls()`` 无参实例化并闭包捕获 (装饰时创建、模块级单例),
+    staticmethod 形式直接绑定 —— 闭包签名统一为 ``(env, send, **kwargs)``.
+    handler 类依赖注入契约: 依赖经 ``handle`` 的 kw-only 参数注入, 故类必须无参
+    构造; 历史 bug 曾因闭包首参是未绑定的 self 导致参数错位, 勿再引入.
+
     Returns:
         (绑定的 awaitable, 是否类形式标志, 去掉 self 的签名).
     """
     # ``getattr_static`` 区分 staticmethod 和实例方法.
     raw_attr = inspect.getattr_static(cls, "handle")
     actually_static = isinstance(raw_attr, staticmethod)
-    underlying = raw_attr.__func__ if actually_static else method
+    underlying = raw_attr.__func__ if actually_static else raw_attr
     method_sig = inspect.signature(underlying)
     params = list(method_sig.parameters.values())
 
@@ -284,7 +292,6 @@ def _build_class_handler(
         if sync:
 
             async def bound_static_sync(
-                _self: Any,
                 env: Envelope,
                 send: Sender,
                 **kwargs: Any,
@@ -296,7 +303,6 @@ def _build_class_handler(
         else:
 
             async def bound_static_async(
-                _self: Any,
                 env: Envelope,
                 send: Sender,
                 **kwargs: Any,
@@ -304,30 +310,41 @@ def _build_class_handler(
                 return await underlying(env, send, **kwargs)
 
             bound = bound_static_async
-    elif sync:
-
-        async def bound_inst_sync(
-            self: Any,
-            env: Envelope,
-            send: Sender,
-            **kwargs: Any,
-        ) -> Any:
-            await anyio.sleep(0)
-            return underlying(self, env, send, **kwargs)
-
-        bound = bound_inst_sync
-        params = params[1:]
     else:
+        # 实例方法: 无参实例化并闭包捕获, 使闭包签名对齐 (env, send, **kwargs).
+        # 无参构造是 handler 类的契约: 依赖经 handle 的 kw-only 注入, 而非 __init__.
+        try:
+            instance = cls()
+        except TypeError as exc:
+            # 仅捕获 TypeError (无参构造契约违反, 如 __init__ 需要参数);
+            # 其它异常 (ConnectionError 等) 是真正的运行时错误, 让其自然传播,
+            # 不要包装成"无参构造"误导.
+            raise HandlerSignatureError(
+                "class_not_noarg_constructible",
+                cls_arg=cls.__name__,
+                error=f"{type(exc).__name__}: {exc}",
+            ) from exc
+        if sync:
 
-        async def bound_inst_async(
-            self: Any,
-            env: Envelope,
-            send: Sender,
-            **kwargs: Any,
-        ) -> Any:
-            return await underlying(self, env, send, **kwargs)
+            async def bound_inst_sync(
+                env: Envelope,
+                send: Sender,
+                **kwargs: Any,
+            ) -> Any:
+                await anyio.sleep(0)
+                return underlying(instance, env, send, **kwargs)
 
-        bound = bound_inst_async
+            bound = bound_inst_sync
+        else:
+
+            async def bound_inst_async(
+                env: Envelope,
+                send: Sender,
+                **kwargs: Any,
+            ) -> Any:
+                return await underlying(instance, env, send, **kwargs)
+
+            bound = bound_inst_async
         params = params[1:]
 
     bound.__handler_owner__ = cls  # type: ignore[attr-defined]

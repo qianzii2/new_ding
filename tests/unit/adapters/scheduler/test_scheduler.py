@@ -11,15 +11,13 @@ import pytest
 
 from adapters.scheduler.base import (
     CalendarSpec,
-    DailyTriggerSpec,
     IntervalTriggerSpec,
     SchedulerSource,
-    TriggerMode,
 )
 from adapters.scheduler.interval import IntervalSource
 from adapters.scheduler.manager import SchedulerManager
 from adapters.scheduler.metrics import SchedulerMetricsCollector
-from adapters.scheduler.persistence import SchedulerPersistence, SchedulerState
+from adapters.scheduler.persistence import SchedulerPersistence
 from adapters.scheduler.tick import TickSource, TickSpec
 
 
@@ -101,17 +99,6 @@ class _TestIntervalTriggerSpec:
             env_type="system.heartbeat",
         )
         assert spec.interval_seconds == 300
-
-    @staticmethod
-    def test_interval_with_jitter() -> None:
-        """测试带抖动的间隔规格."""
-        spec = IntervalTriggerSpec(
-            id="report",
-            interval_seconds=3600,
-            jitter_seconds=60,
-            env_type="job.report",
-        )
-        assert spec.jitter_seconds == 60
 
 
 class _TestTickSource:

@@ -1,5 +1,5 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Intent 包: 按 capability 拆分 33 个 Intent 类 + 70+ 工厂函数 + stamp_intent.
+"""Intent 包: 按 capability 拆分 34 个 Intent 类 + 34 个工厂函数 + stamp_intent.
 
 ``AnyIntent`` 联合类型在 ``TYPE_CHECKING`` 块拼装,
 避免子模块之间互相反向 import 形成循环;

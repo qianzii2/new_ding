@@ -485,5 +485,7 @@ class _BotInstance:
             return False
 
 
-# Backward-compat: 顶层模块 import _BotInstance 时可从 _base 拿到
-__all__ = ["_BotInstance", "_MAX_CONTENT_LENGTH", "_file_kind"]
+# Backward-compat: 顶层模块 import _BotInstance 时可从 _base 拿到.
+# _MAX_CONTENT_LENGTH / _file_kind 是内部工具 (被 _text.py 显式 import),
+# 不应出现在 __all__ 里, 收紧避免内部符号泄漏.
+__all__ = ["_BotInstance"]

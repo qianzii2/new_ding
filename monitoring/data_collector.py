@@ -4,7 +4,11 @@
 PR #2 monitoring SSE 迁移:
 - ``consume_sse_events`` 是主路径 (从 ``app.event_stream_url`` 长连接读取事件)
 - ``collect_once`` 使用 SSE 采样; 历史 ``parse_events_from_logs`` 日志 parse
-  fallback 已删除 (原计划下个 release 删除, SSE 已成为唯一主路径).
+  fallback 已删除 (SSE 已成为事件采集的唯一主路径).
+
+注意: ``read_recent_logs`` / ``tail_logs`` / ``_parse_log_line`` 仍保留, 供
+``monitoring/pages/_logs.py`` 页面展示日志文件内容使用, 与"事件采集"无关 ——
+不要误以为这些也是应删除的 fallback.
 """
 
 import asyncio
@@ -366,9 +370,10 @@ class DataCollector:
         except asyncio.TimeoutError:
             logger.debug("SSE 采样超时 (正常行为: 期间无新事件) | timeout=%.1fs", timeout_s)
         except (aiohttp.ClientError, OSError) as exc:
-            # 历史 legacy 日志 parse fallback 已删除; SSE 连接失败时仅记录告警,
-            # 不再回退到日志 parse (该路径已废弃). 监控页面可据此提示用户检查
-            # app.event_stream_url / SSE 连接.
+            # 事件采集的 legacy 日志 parse fallback (parse_events_from_logs) 已删除;
+            # SSE 连接失败时仅记录告警, 不再回退 (日志文件的展示由 _logs.py 走
+            # read_recent_logs 独立完成, 与本处事件采集无关). 监控页面可据此提示
+            # 用户检查 app.event_stream_url / SSE 连接.
             logger.warning(
                 "SSE 连接失败 (无日志 parse 回退) | %s: %s",
                 type(exc).__name__,

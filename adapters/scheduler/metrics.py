@@ -13,8 +13,7 @@
 from __future__ import annotations
 
 import asyncio
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -38,25 +37,12 @@ class TriggerMetrics:
     consecutive_failures: int = 0
     max_consecutive_failures: int = 0
 
-    # 延迟追踪
-    _last_trigger_time: float = field(default=time.time, repr=False)
-
     @property
     def success_rate(self) -> float:
         """成功率."""
         if self.total_fires == 0:
             return 0.0
         return self.successful_fires / self.total_fires
-
-    @property
-    def avg_trigger_latency_ms(self) -> float:
-        """平均触发延迟(毫秒).
-
-        注意:当前为占位实现,始终返回 0.0。
-        如需实现,应在 record_fire 时记录触发时间戳,
-        在调度层面计算预期时间与实际触发时间的差值。
-        """
-        return 0.0  # 简化实现
 
     @property
     def is_healthy(self) -> bool:
@@ -310,36 +296,36 @@ class SchedulerMetricsCollector:
 
         # 调度器级别指标
         metrics = self.get_metrics()
-        lines.append(f'# HELP scheduler_uptime_seconds Scheduler uptime')
-        lines.append(f'# TYPE scheduler_uptime_seconds gauge')
+        lines.append('# HELP scheduler_uptime_seconds Scheduler uptime')
+        lines.append('# TYPE scheduler_uptime_seconds gauge')
         lines.append(f'scheduler_uptime_seconds{{source="{self._source_name}"}} {metrics["uptime_seconds"]:.2f}')
 
-        lines.append(f'# HELP scheduler_tasks_total Total number of tasks')
-        lines.append(f'# TYPE scheduler_tasks_total gauge')
+        lines.append('# HELP scheduler_tasks_total Total number of tasks')
+        lines.append('# TYPE scheduler_tasks_total gauge')
         lines.append(f'scheduler_tasks_total{{source="{self._source_name}"}} {metrics["total_tasks"]}')
 
-        lines.append(f'# HELP scheduler_fires_total Total number of fires')
-        lines.append(f'# TYPE scheduler_fires_total counter')
+        lines.append('# HELP scheduler_fires_total Total number of fires')
+        lines.append('# TYPE scheduler_fires_total counter')
         lines.append(f'scheduler_fires_total{{source="{self._source_name}"}} {metrics["total_fires"]}')
 
-        lines.append(f'# HELP scheduler_fires_success_total Successful fires')
-        lines.append(f'# TYPE scheduler_fires_success_total counter')
+        lines.append('# HELP scheduler_fires_success_total Successful fires')
+        lines.append('# TYPE scheduler_fires_success_total counter')
         lines.append(f'scheduler_fires_success_total{{source="{self._source_name}"}} {metrics["total_success"]}')
 
-        lines.append(f'# HELP scheduler_fires_failure_total Failed fires')
-        lines.append(f'# TYPE scheduler_fires_failure_total counter')
+        lines.append('# HELP scheduler_fires_failure_total Failed fires')
+        lines.append('# TYPE scheduler_fires_failure_total counter')
         lines.append(f'scheduler_fires_failure_total{{source="{self._source_name}"}} {metrics["total_failures"]}')
 
         # 任务级别指标
         for task_id, task_metrics in self._tasks.items():
-            lines.append(f'# HELP scheduler_task_fires_total Task fire count')
-            lines.append(f'# TYPE scheduler_task_fires_total counter')
+            lines.append('# HELP scheduler_task_fires_total Task fire count')
+            lines.append('# TYPE scheduler_task_fires_total counter')
             lines.append(
                 f'scheduler_task_fires_total{{source="{self._source_name}",task="{task_id}"}} {task_metrics.total_fires}'
             )
 
-            lines.append(f'# HELP scheduler_task_consecutive_failures Consecutive failures')
-            lines.append(f'# TYPE scheduler_task_consecutive_failures gauge')
+            lines.append('# HELP scheduler_task_consecutive_failures Consecutive failures')
+            lines.append('# TYPE scheduler_task_consecutive_failures gauge')
             lines.append(
                 f'scheduler_task_consecutive_failures{{source="{self._source_name}",task="{task_id}"}} {task_metrics.consecutive_failures}'
             )

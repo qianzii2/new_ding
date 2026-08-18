@@ -7,7 +7,6 @@ import asyncio
 import importlib
 import os
 import signal
-import sys
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -258,6 +257,8 @@ class App:
                 max_attempts=retry_max_attempts,
                 base_delay=retry_base_delay,
             )
+        # 可注入的 apply_intents (默认走真实实现), 替代 sys.modules 反射后门.
+        self._apply_intents_fn = apply_intents
         # 健康监控
         self.use_health_monitor = use_health_monitor
         self._health_monitor: HealthMonitor | None = None
@@ -939,16 +940,10 @@ class App:
         Returns:
             应用结果.
         """
-        sender_module = sys.modules.get("corepkg.runtime.sender")
-        # 允许测试通过 ``corepkg.runtime.sender.apply_intents = fake`` 注入替身;
-        # 拿不到模块或属性时退回默认实现, 不影响生产路径.
-        #
-        # 替身合约: 必须返回 ``SendResult`` 形态, 含 ``succeeded / failed / errors / deliveries``
-        # 四个字段; 这是 ``_emit_message_delivered_events`` 消费的契约. 缺口任一字段
-        # 会让 ``MessageDelivered`` 事件失语. 改动合约请同步更新 ``corepkg.runtime.sender``
-        # 的 SentResult dataclass 与本注释.
-        apply = getattr(sender_module, "apply_intents", apply_intents)
-        result = await apply(
+        # 走 self._apply_intents_fn 而非 sys.modules 反射, 测试 monkeypatch 时直接
+        # 设置 app._apply_intents_fn = fake 即可, 不再需要戳模块级属性.
+        # 替身合约: 必须返回 ``SendResult`` 形态, 含 ``succeeded / failed / errors / deliveries``.
+        result = await self._apply_intents_fn(
             intents,
             peers=self.peers,
             default_targets=(),

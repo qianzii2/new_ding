@@ -1,6 +1,11 @@
 # watchdog — Go 进程看门狗
 
-> 独立运行的 Go 二进制，职责单一：探测 Python App 的 `/health/ready`，在 Python 崩溃时重启。
+> 独立运行的 Go 二进制，职责单一：探测 Python App 的 `/health/live`，在 Python 崩溃时重启。
+>
+> 注意 (勿误改): watchdog 探的是 `/health/live`（进程存活），**不是** `/health/ready`。
+> 若探 `/health/ready`，Python 正常 `stop()` 后 ready 端点会返回 503，watchdog 会把
+> 正常的优雅停机误判为崩溃并重启——这是历史文档误写，代码 (`runLoop` 里 `probe.CheckLive`)
+> 才是对的，此处已更正文档。
 
 ## 目录结构
 
@@ -26,7 +31,7 @@ watchdog/
 ```
 NSSM / systemd
     ↓
-watchdog.exe  (:8080/health，每 5s GET /health/ready)
+watchdog.exe  (:8080/health，每 5s GET /health/live)
     ↓
 Python App  (:8081/health/live, :8081/health/ready)
 ```

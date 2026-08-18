@@ -13,8 +13,6 @@ from typing import Any, Never
 
 import pytest
 
-import app as app_module
-import corepkg.runtime.sender as sender_module
 from app import App
 from corepkg.contracts.commands import CancelOrder
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
@@ -111,21 +109,13 @@ class _TestHandlerFailedDispatch:
             return SendResult(succeeded=len(intents), failed=0, errors={})
 
         await app.start()
-        # 替换运行时模块中的 apply_intents
-        original_apply = sender_module.apply_intents
-        sender_module.apply_intents = fake_apply
-        # app 模块中也有引用,同步替换
-
-        original_app_apply = getattr(app_module, "apply_intents", None)
-        app_module.apply_intents = fake_apply
+        # 替换 app 的可注入 apply_intents (替代旧 sys.modules 反射后门)
+        original_apply = app._apply_intents_fn
+        app._apply_intents_fn = fake_apply
         try:
             await app.dispatch(env)
         finally:
-            sender_module.apply_intents = original_apply
-            if original_app_apply is not None:
-                app_module.apply_intents = original_app_apply
-            elif hasattr(app_module, "apply_intents"):
-                del app_module.apply_intents
+            app._apply_intents_fn = original_apply
         await app.stop()
 
         kinds = [i.kind for i in captured.get("intents", [])]

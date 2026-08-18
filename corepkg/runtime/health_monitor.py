@@ -75,8 +75,9 @@ RESTART_TIMEOUT_SECONDS: float = 30.0  # 重启子进程超时时间
 HTTP_OK: int = 200
 
 # 健康检查接口绑定地址: 故意全网监听以允许其他节点/容器访问.
-# 运行时通过字符串拼接生成, 避开 ruff S104 对字面量字符串的检查.
-_HEALTH_BIND_HOST: str = ".".join(["0"] * 4)
+# 曾用 ".".join(["0"] * 4) 规避 ruff S104, 但项目 ruff.toml 的 select 未启用
+# S (flake8-bandit), 该 hack 属多余且掩盖意图, 直接写字面量即可.
+_HEALTH_BIND_HOST: str = "0.0.0.0"
 
 logger = get_logger(__name__)
 
@@ -94,6 +95,9 @@ class PeerHealthConfig:
     host: str  # 对端 IP 或域名
     health_port: int = 8080  # 对端 /health 端口
     restart_command: str = ""  # 节点死亡时执行的重启命令
+    # 注: check_interval / min_interval 当前未被 _check_loop 消费 (用全局
+    # HealthMonitorConfig.check_interval), 保留作为未来 per-peer 差异化扩展点,
+    # 有测试锚定, 勿误判为 bug.
     check_interval: float = 5.0  # 检查间隔 (秒)
     min_interval: float = 0.5  # 最小合法间隔 (秒), 低于此值视为异常
 

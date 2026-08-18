@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from adapters.crawlers.base.config import MetricsConfig
+from adapters._prometheus import format_prometheus
 
 
 # =============================================================================
@@ -147,31 +148,8 @@ class MetricsCollector:
         return summary
 
     def to_prometheus(self) -> str:
-        """导出 Prometheus 格式文本.
-
-        Returns:
-            Prometheus 文本格式的指标
-        """
-        lines: list[str] = []
-
-        for key, value in sorted(self._counters.items()):
-            metric_name = key.split("{")[0] if "{" in key else key
-            labels_str = key[key.find("{") : key.find("}") + 1] if "{" in key else ""
-            lines.append(f"{metric_name}{labels_str} {value}")
-
-        for key, stats in sorted(self._histograms.items()):
-            metric_name = key.split("{")[0] if "{" in key else key
-            labels_str = key[key.find("{") : key.find("}") + 1] if "{" in key else ""
-            if stats:
-                lines.append(f"{metric_name}_count{labels_str} {len(stats)}")
-                lines.append(f"{metric_name}_sum{labels_str} {sum(stats)}")
-
-        for key, value in sorted(self._gauges.items()):
-            metric_name = key.split("{")[0] if "{" in key else key
-            labels_str = key[key.find("{") : key.find("}") + 1] if "{" in key else ""
-            lines.append(f"{metric_name}{labels_str} {value}")
-
-        return "\n".join(lines)
+        """导出 Prometheus 格式文本."""
+        return format_prometheus(self._counters, self._histograms, self._gauges)
 
     def reset(self) -> None:
         """重置所有指标."""

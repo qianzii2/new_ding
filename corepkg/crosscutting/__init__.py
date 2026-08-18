@@ -6,7 +6,7 @@
 布局:
 |- pillar.py — 所有 Pillar Protocol + Container 组合根
 |- trace_store.py — 默认 TracePillar 实现(进程内 JSONL 落盘)
-|- router.py — IntentClassifier Protocol + RegexClassifier + LLMRouterStub
+|- router.py — IntentClassifier Protocol + RegexClassifier (LLMRouterStub 已删除)
 |- plugin.py — PluginManifest + load_plugin / install_plugin
 |- pillars/ — 具体的 pillar 实现(topic_router / rate_limit / otel_trace)
 """

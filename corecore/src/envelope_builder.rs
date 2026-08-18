@@ -1,6 +1,9 @@
 //! Envelope Builder -- 高性能 Dingtalk/ERP message 解析器.
 //!
 //! pyo3 0.22 API: 使用 Bound<'_, PyDict> 作为参数类型.
+//!
+//! 注: 本模块尚未接入生产路径 (生产仍走纯 Python), 仅由契约测试锚定; 接线前须
+//! 保证与 Python 实现语义一致 (尤其 dingtalk 的 reply_to 复合编码), 勿误删.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;

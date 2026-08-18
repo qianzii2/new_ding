@@ -132,8 +132,6 @@ class IntervalTriggerSpec(TriggerSpec):
     """固定间隔触发规格."""
 
     interval_seconds: float = 60.0
-    # 注意:jitter_seconds 字段保留但当前实现已禁用,仅作 API 兼容
-    jitter_seconds: float = 0.0
     # 连续失败后的退避倍数(默认 2x,最大退避 30 分钟)
     backoff_multiplier: float = 2.0
     max_backoff_seconds: float = 1800.0

@@ -31,7 +31,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 import duckdb
 import threading
@@ -136,8 +136,13 @@ class DuckDbSagaStore:
             else:
                 DuckDbSagaStore._refcounts[self._path] = refcount - 1
 
-    async def __aenter__(self) -> _DuckDbSagaStore:
-        """异步上下文管理器入口."""
+    async def __aenter__(self) -> Self:
+        """异步上下文管理器入口.
+
+        历史 typo: 返回注解曾写成未定义的 ``_DuckDbSagaStore`` (正确的类名是
+        ``DuckDbSagaStore``), 因 ``from __future__ import annotations`` 延迟求值
+        而侥幸不报错, 但类型检查器会 NameError. 此处改用 ``Self`` 对齐.
+        """
         return self
 
     async def __aexit__(self, *_: object) -> None:

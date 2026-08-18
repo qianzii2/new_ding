@@ -118,16 +118,16 @@ _LogCategory = Literal["main", "dispatch", "handler", "saga", "sender"]
 _CATEGORY_ROUTES: list[tuple[str, _LogCategory]] = [
     # 精确前缀 (越长越靠前，做最长前缀匹配)
     ("corepkg.orchestration.saga", "saga"),
-    ("saga", "saga"),  # 简短名称兼容 (原 substring 匹配行为)
+    ("saga", "saga"),  # 简短名称兼容 (原 substring 匹配行为); 被 test_logging_advanced 锚定, 勿删
     ("corepkg.runtime.sender", "sender"),
     ("corepkg.runtime.peer", "sender"),
     ("adapters.messaging", "sender"),
-    ("sender", "sender"),  # 简短名称兼容
+    ("sender", "sender"),  # 简短名称兼容; 被 test_logging_advanced 锚定, 勿删
     ("corepkg.runtime.matching", "handler"),
     ("corepkg.runtime.handler", "handler"),
     ("app.handlers", "handler"),  # 必须在 "app." 之前
     ("features.", "handler"),
-    ("dispatch_workflow", "dispatch"),  # 简短名称兼容
+    ("dispatch_workflow", "dispatch"),  # 简短名称兼容; 被 test_logging_advanced 锚定, 勿删
     ("corepkg.runtime.", "dispatch"),
     ("corepkg.crosscutting.", "dispatch"),
     ("corepkg.", "dispatch"),

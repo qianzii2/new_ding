@@ -7,7 +7,12 @@ from monitoring.state import StateManager
 
 
 def render_page():
-    """渲染 Handler 状态页面."""
+    """渲染 Handler 状态页面.
+
+    历史注记: 这里曾有一张硬编码的"注册表" markdown 表格, 展示 order_query/help/oncall
+    三个 handler 及其优先级, 但数据是假的且已过时 (真实 handler 名是 order_help/oncall_today,
+    优先级也不对), 且没有 handler 注册表的数据通道可供 monitoring 读取, 故删除, 避免误导.
+    """
     st.subheader("Handler 状态")
 
     state = StateManager.get_all_state()
@@ -19,25 +24,12 @@ def render_page():
             name = e.data.get("handler_name", "unknown")
             failed[name] = failed.get(name, 0) + 1
 
-    col1, col2 = st.columns([1, 2])
-
-    with col1:
-        st.write("**注册表**")
-        st.markdown("""
-        | Handler | 优先级 | 规则 |
-        |---------|--------|------|
-        | order_query | 10 | RegexRule |
-        | help | 100 | RegexRule |
-        | oncall | 50 | RegexRule |
-        """)
-
-    with col2:
-        st.write(f"**统计** ({len(failed)} 个错误)")
-        if failed:
-            for name, count in failed.items():
-                st.caption(f"- {name}: {count} 次错误")
-        else:
-            st.caption("无错误")
+    st.write(f"**失败统计** ({len(failed)} 个错误)")
+    if failed:
+        for name, count in failed.items():
+            st.caption(f"- {name}: {count} 次错误")
+    else:
+        st.caption("无错误")
 
     st.divider()
 

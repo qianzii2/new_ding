@@ -130,10 +130,10 @@ class Sender:
 
     实际发送由 App.dispatch 在 collect_intents 后调用 apply_intents 完成.
 
-    ``text()`` / ``image()`` / ``file()`` 返回 ``SendResult()`` (空壳) 而非真实
-    发送结果, 因为此时仅记录 Intent 到内部缓冲区, 尚未执行网络 IO. 真正的
-    ``SendResult`` (含 succeeded/failed/deliveries) 由 ``apply_intents`` 在
-    fan-out 阶段产生. 调用方不应依赖这些方法的返回值判断发送是否成功.
+    ``text()`` / ``image()`` / ``file()`` 返回 ``None``, 因为此时仅记录 Intent
+    到内部缓冲区, 尚未执行网络 IO. 真实的 ``SendResult`` (含 succeeded / failed /
+    deliveries) 由 ``apply_intents`` 在 fan-out 阶段产生. 调用方不应依赖这些方法
+    的返回值判断发送是否成功.
     """
 
     def __init__(
@@ -181,7 +181,7 @@ class Sender:
         *,
         at: list[str] | None = None,
         is_at_all: bool = False,
-    ) -> SendResult:
+    ) -> None:
         """记录一条文本发送 Intent(待 apply_intents 时实际发送).
 
         Raises:
@@ -192,19 +192,19 @@ class Sender:
             raise NotSupportedForErpError(msg)
         for t in self._targets:
             self._record(send_text(content, target=t, at=at, is_at_all=is_at_all))
-        return SendResult()
+        return None
 
-    async def image(self, path_or_url: str) -> SendResult:
+    async def image(self, path_or_url: str) -> None:
         """记录一条图片发送 Intent(待 apply_intents 时实际发送)."""
         for t in self._targets:
             self._record(send_image(path_or_url, target=t))
-        return SendResult()
+        return None
 
-    async def file(self, path: str) -> SendResult:
+    async def file(self, path: str) -> None:
         """记录一条文件发送 Intent(待 apply_intents 时实际发送)."""
         for t in self._targets:
             self._record(send_file(path, target=t))
-        return SendResult()
+        return None
 
 
 # ============================================================
@@ -328,6 +328,12 @@ async def apply_intents(
         elif isinstance(intent, RememberIntent):
             remember_count += 1
             merged = merged.merge(SendResult(succeeded=1))
+        else:
+            logger.warning(
+                "Intent 无 target 且非审核/记忆类, 被跳过 | kind=%s | env_id=%s",
+                intent.kind,
+                intent.env_id,
+            )
 
     if audit_count > 0 and bus is not None and bus.subscriber_count(AuditLogRaised) == 0:
         logger.warning(

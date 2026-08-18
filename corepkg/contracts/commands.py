@@ -14,15 +14,17 @@ CancelOrder 是骨架示例(handler 由业务方注册); 业务方应该在 feat
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 
 import msgspec
 
-from corepkg.runtime.logging import get_logger
-
 from .intent import Intent
 
-logger = get_logger(__name__)
+# 注: contracts 层自述"不依赖 runtime", 故用标准 logging 而非
+# corepkg.runtime.logging.get_logger, 避免 contracts -> runtime 的分层违规.
+# CommandBus 的日志(debug/exception)不在 dispatch trace 链路上, 标准 logging 足够.
+logger = logging.getLogger(__name__)
 
 
 class Command(msgspec.Struct, frozen=True, kw_only=True):
