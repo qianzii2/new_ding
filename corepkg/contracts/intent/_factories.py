@@ -13,7 +13,6 @@ from ._base import Target
 from ._internal import (
     AuditLogIntent,
     RaiseCommandIntent,
-    RememberIntent,
 )
 from .ai_plugin import (
     ClearRobotPluginIntent,
@@ -113,7 +112,7 @@ def send_file(
     )
 
 
-# ----- internal (audit_log/remember/raise_command) -----
+# ----- internal (audit_log/raise_command) -----
 
 
 def audit_log(
@@ -126,30 +125,6 @@ def audit_log(
     """构造 audit_log 意图."""
     payload = {"action": action, **fields}
     return AuditLogIntent(
-        trace_id=trace_id,
-        env_id=env_id,
-        payload=payload,
-    )
-
-
-def remember(
-    key: str,
-    value: Any,
-    *,
-    ttl: int | None = None,
-    trace_id: str = "",
-    env_id: str = "",
-) -> RememberIntent:
-    """构造 remember 意图 (非发送类占位).
-
-    注意: 该 Intent 目前无副作用 -- ``apply_intents`` 仅计 ``succeeded=1``,
-    不写任何缓存 (见 ``RememberIntent`` 类注释). 需要持久化请用 ``audit_log``
-    或经 deps 注入 Cache 直接写.
-    """
-    payload: dict[str, Any] = {"key": key, "value": value}
-    if ttl is not None:
-        payload["ttl"] = ttl
-    return RememberIntent(
         trace_id=trace_id,
         env_id=env_id,
         payload=payload,
@@ -770,7 +745,6 @@ __all__ = [
     "recall_emotion",
     "recall_message",
     "register_card_callback",
-    "remember",
     "reply_emotion",
     "send_card",
     "send_ding",

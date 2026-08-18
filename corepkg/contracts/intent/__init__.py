@@ -12,8 +12,11 @@
 
 Intent 类型安全设计:
     - SendTextIntent/SendImageIntent/SendFileIntent: 具体字段 (完全类型安全)
-- AuditLogIntent/RememberIntent/RaiseCommandIntent: payload 用 dict[str, Any]
+- AuditLogIntent/RaiseCommandIntent: payload 用 dict[str, Any]
 - 工厂函数是推荐入口; 直接构造各 Intent 子类用于测试/特殊场景.
+
+.. note::
+    ``RememberIntent`` 已在 v0.9 移除 (从未产生副作用, 属误导性 API).
 
 保持向后兼容: ``from corepkg.contracts.intent import SendTextIntent`` 等
 70+ 名字全部 re-export, 调用方路径不变.
@@ -30,8 +33,6 @@ from ._internal import (
     AuditLogPayload,
     RaiseCommandIntent,
     RaiseCommandPayload,
-    RememberIntent,
-    RememberPayload,
 )
 from .send import (
     SendCardIntent,
@@ -99,7 +100,6 @@ from ._factories import (
     recall_emotion,
     recall_message,
     register_card_callback,
-    remember,
     reply_emotion,
     send_card,
     send_ding,
@@ -119,7 +119,7 @@ if TYPE_CHECKING:
         | SendImageIntent
         | SendFileIntent
         | AuditLogIntent
-        | RememberIntent
+        # | RememberIntent  — 已在 v0.9 移除
         | RaiseCommandIntent
         | SendDingIntent
         | SendCardIntent
@@ -201,8 +201,6 @@ __all__ = [
     "RecallEmotionIntent",
     "RecallMessageIntent",
     "RegisterCardCallbackIntent",
-    "RememberIntent",
-    "RememberPayload",
     "ReplyEmotionIntent",
     "SendCardIntent",
     "SendDingIntent",
@@ -237,7 +235,6 @@ __all__ = [
     "recall_emotion",
     "recall_message",
     "register_card_callback",
-    "remember",
     "reply_emotion",
     "send_card",
     "send_ding",

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from secrets import SystemRandom
@@ -102,6 +103,10 @@ class ReconnectFSM:
                     type(exc).__name__,
                     exc,
                 )
+                # 关闭异常后的 ws 连接, 防止资源泄漏.
+                # 即使 ws 已断开, close() 也是安全的 no-op.
+                with contextlib.suppress(Exception):
+                    await ws.close()
                 await self._sleep_backoff(delay)
                 delay = min(delay * 2, self.max_delay)
                 self._current_delay = delay

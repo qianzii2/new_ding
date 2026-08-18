@@ -15,7 +15,7 @@
    但 App.stop() 后 _emit 应"丢弃" (不创建 task).
 
 4. ``App._emit_message_delivered_events`` 跳过 target=None 的 Intent —
-   audit_log/remember 等无 target 不会发 MessageDelivered. 这是设计契约.
+   audit_log 等无 target 不会发 MessageDelivered. 这是设计契约.
 
 Tests:
 - :class:`TestPeerRegistryRegisterConflict` — 重复注册 raise

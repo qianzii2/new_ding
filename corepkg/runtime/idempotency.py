@@ -146,8 +146,7 @@ class InMemoryIdempotencyCache:
         self._store.force_cleanup()
 
 
-# 向后兼容别名
-IdempotencyStore = InMemoryIdempotencyCache
+# IdempotencyStore 别名已在 v0.9 移除。请直接使用 InMemoryIdempotencyCache。
 
 
 def create_store(
@@ -170,7 +169,6 @@ def create_store(
 __all__ = [
     "ClaimState",
     "IdempotencyCache",
-    "IdempotencyStore",
     "InMemoryIdempotencyCache",
     "create_store",
 ]

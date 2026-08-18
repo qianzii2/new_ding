@@ -124,7 +124,7 @@ class TestPeerRaises:
 class TestNonSendingIntents:
     @staticmethod
     async def test_audit_log_intent_does_not_call_peer() -> None:
-        """audit_log/remember/raise_command 不调用 peer,计为已处理。"""
+        """audit_log/raise_command 不调用 peer,计为已处理。"""
         peer = _OkPeer("bot")
         intents = [_audit_intent("e1"), _audit_intent("e2")]
         result = await apply_intents(intents, peers=_Registry(peer))

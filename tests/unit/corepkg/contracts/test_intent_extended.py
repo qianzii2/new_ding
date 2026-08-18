@@ -56,7 +56,6 @@ from corepkg.contracts.intent import (
     recall_message,
     register_card_callback,
     reply_emotion,
-    remember,
     send_card,
     send_ding,
     send_ding_message,

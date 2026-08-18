@@ -12,12 +12,10 @@ from corepkg.contracts.intent import (
     AuditLogIntent,
     IntentKind,
     RaiseCommandIntent,
-    RememberIntent,
     SendFileIntent,
     SendImageIntent,
     audit_log,
     raise_command,
-    remember,
     send_file,
     send_image,
 )
@@ -81,29 +79,6 @@ class TestAuditLogIntentContract:
         expect_not_none(intent.payload.get("action"), "payload.action 不应为 None")
 
 
-class TestRememberIntentContract:
-    """RememberIntent payload 契约."""
-
-    @staticmethod
-    def test_remember_via_factory() -> None:
-        """Remember factory 接受 key/value."""
-        intent = remember(key="order_id", value="12345")
-        expect_equal(intent.payload.get("key"), "order_id", "payload.key == order_id")
-        expect_equal(intent.payload.get("value"), "12345", "payload.value == 12345")
-
-    @staticmethod
-    def test_remember_ttl() -> None:
-        """Remember 接受 ttl."""
-        intent = remember(key="k", value="v", ttl=300)
-        expect_equal(intent.payload.get("ttl"), 300, "payload.ttl == 300")
-
-    @staticmethod
-    def test_remember_via_payload() -> None:
-        """RememberIntent 直接构造 with payload."""
-        intent = RememberIntent(payload={"key": "k", "value": "v"})
-        expect_equal(intent.payload.get("key"), "k", "payload.key == k")
-
-
 class TestRaiseCommandIntentContract:
     """RaiseCommandIntent payload 契约."""
 
@@ -142,7 +117,6 @@ __all__ = [
     "TestAuditLogIntentContract",
     "TestIntentKindLiteralSet",
     "TestRaiseCommandIntentContract",
-    "TestRememberIntentContract",
     "TestSendFileIntentContract",
     "TestSendImageIntentContract",
 ]

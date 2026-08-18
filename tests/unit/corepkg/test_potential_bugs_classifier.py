@@ -14,9 +14,7 @@
    ``AuditLogRaised.action=intent.payload.get("action", "")`` 读回 —
    双向契约应锁定.
 
-3. ``remember(key="x", value=y)`` 构造的 Intent, payload 结构契约.
-
-4. ``raise_command(cmd)`` 构造 RaiseCommandIntent, payload["command"] = cmd.
+3. ``raise_command(cmd)`` 构造 RaiseCommandIntent, payload["command"] = cmd.
 
 5. ``send_text("")`` 空消息: 当前实现不拦截, 会产生空消息 Intent.
    期望: 是否拦截? 这是设计选择, 测试应锁定为契约 (不拦截).
@@ -24,7 +22,7 @@
 Tests:
 - :class:`TestRegexClassifierEdgeCases` — 各种 text 输入
 - :class:`TestAuditLogIntentFactory` — payload["action"] 契约
-- :class:`TestRememberIntentFactory` — payload 结构
+- :class:`TestAuditLogIntentFactory` — payload["action"] 契约
 - :class:`TestRaiseCommandIntentFactory` — payload["command"]
 - :class:`TestSendTextFactory` — 字段契约 + 空字符串
 """
@@ -37,11 +35,9 @@ from corepkg.contracts.envelope import Envelope, MsgKind, Target
 from corepkg.contracts.intent import (
     AuditLogIntent,
     RaiseCommandIntent,
-    RememberIntent,
     SendTextIntent,
     audit_log,
     raise_command,
-    remember,
     send_text,
 )
 from corepkg.contracts.semantic import SemanticTopic
@@ -155,46 +151,6 @@ class TestAuditLogIntentFactory:
         intent = audit_log("x", trace_id="t-1", env_id="e-1")
         expect_equal(intent.trace_id, "t-1", "trace_id 应传入")
         expect_equal(intent.env_id, "e-1", "env_id 应传入")
-
-
-# ---------------------------------------------------------------------------
-# remember 工厂
-# ---------------------------------------------------------------------------
-
-
-class TestRememberIntentFactory:
-    """remember(key, value, **) 工厂函数契约."""
-
-    @staticmethod
-    def test_basic_key_value() -> None:
-        intent = remember("user.last_seen", 12345)
-        expect_isinstance(intent, RememberIntent, "应返回 RememberIntent")
-        expect_equal(intent.payload.get("key"), "user.last_seen", "key 应在 payload")
-        expect_equal(intent.payload.get("value"), 12345, "value 应在 payload")
-
-    @staticmethod
-    def test_ttl_optional() -> None:
-        intent_no_ttl = remember("k", 1)
-        intent_with_ttl = remember("k", 1, ttl=60)
-        expect_true(
-            "ttl" not in (intent_no_ttl.payload or {}),
-            "未传 ttl 时 payload 不应含 ttl",
-        )
-        expect_equal(
-            intent_with_ttl.payload.get("ttl"),
-            60,
-            "传 ttl=60 时 payload.ttl 应 = 60",
-        )
-
-    @staticmethod
-    def test_value_can_be_any_type() -> None:
-        for v in [42, "str", [1, 2], {"k": "v"}, None]:
-            intent = remember("k", v)
-            expect_equal(
-                intent.payload.get("value"),
-                v,
-                f"value={v!r} 应原样存于 payload",
-            )
 
 
 # ---------------------------------------------------------------------------

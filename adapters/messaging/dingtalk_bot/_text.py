@@ -2,6 +2,14 @@
 """_text.py - Text/Image/File Capability Mixin.
 
 B.4 重构: Capability Mixin 拆分.
+
+.. note::
+    ``_send_text_sync`` / ``_send_image_sync`` / ``_send_file_sync`` 三个方法
+    共享通道路由逻辑 (``_resolve_window`` → ``_parse_window`` → channel switch),
+    但各自 msg_key 和 body 构造不同. 曾考虑提取公共 ``_route_and_send`` 方法,
+    但三个方法的差异点 (sessionWebhook 是否支持该 msg_key, 降级路径不同,
+    URL vs 本地路径处理不同) 会使公共方法参数膨胀, 反而降低可读性.
+    因此保留显式重复, 不做抽象合并.
 """
 
 from __future__ import annotations

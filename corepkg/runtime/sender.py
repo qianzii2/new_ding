@@ -27,7 +27,6 @@ from corepkg.contracts.envelope import Target
 from corepkg.contracts.intent import (
     AuditLogIntent,
     Intent,
-    RememberIntent,
     send_file,
     send_image,
     send_text,
@@ -141,11 +140,18 @@ class Sender:
         *,
         handler_targets: Sequence[Target],
         env: Envelope,
-        peers: PeerRegistry,
         allow_echo: bool = False,
+        peers: Any = None,
     ) -> None:
+        if peers is not None:
+            import warnings
+            warnings.warn(
+                "Sender(peers=...) is deprecated and ignored. "
+                "peers was never used internally; remove it from your call site.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         self._env = env
-        self._peers = peers
         self._allow_echo = allow_echo
         self._targets = _resolve_targets(
             handler_targets=list(handler_targets),
@@ -280,7 +286,7 @@ async def apply_intents(
     - Intent.target 为 None 时使用 default_targets 第一个(若存在);
     - 多个 Intent 共享同一个 peer 时,合并到一次 fan_out;
     - 同组 Intent 用 anyio.create_task_group 并发;
-    - AuditLogIntent / RememberIntent 跳过 fan-out, 由本函数直接处理.
+    - AuditLogIntent 跳过 fan-out, 由本函数直接处理.
     """
     if not intents:
         return SendResult()
@@ -302,9 +308,9 @@ async def apply_intents(
 
     merged = SendResult()
 
-    # 处理非发送类 Intent (AuditLog / Remember), 跳过 fan-out
+    # 处理非发送类 Intent (AuditLog), 跳过 fan-out
+    # 注意: RememberIntent 已在 v0.9 移除 (从未产生副作用, 属误导性 API)
     audit_count = 0
-    remember_count = 0
     for idx in plan.skipped:
         intent = intents[idx]
         if isinstance(intent, AuditLogIntent):
@@ -325,12 +331,9 @@ async def apply_intents(
                     intent.env_id,
                 )
             merged = merged.merge(SendResult(succeeded=1))
-        elif isinstance(intent, RememberIntent):
-            remember_count += 1
-            merged = merged.merge(SendResult(succeeded=1))
         else:
             logger.warning(
-                "Intent 无 target 且非审核/记忆类, 被跳过 | kind=%s | env_id=%s",
+                "Intent 无 target 且非审核类, 被跳过 | kind=%s | env_id=%s",
                 intent.kind,
                 intent.env_id,
             )
@@ -340,8 +343,6 @@ async def apply_intents(
             "audit_log 事件无任何订阅方,审计可观测性失效 | count=%d",
             audit_count,
         )
-    if remember_count > 0:
-        logger.debug("remember Intent 跳过 fan-out | count=%d", remember_count)
 
     # fan-out 发送类 Intent
     for _kind, target_name, idx_list in plan.grouped:

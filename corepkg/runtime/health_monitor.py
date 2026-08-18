@@ -348,13 +348,16 @@ class HealthMonitor:
         self._check_task: asyncio.Task[None] | None = None
         self._server_task: asyncio.Task[None] | None = None
         self._server_shutdown: asyncio.Event | None = None
-        # SSE 订阅者: 列表里的每个 subscriber 是一个 asyncio.Queue, 在事件来时入队.
-        # 使用 list + lock 而不是 set, 因为 list.append 是 O(1) 且 lock 范围内操作简单.
+        # SSE 订阅者
         self._sse_subscribers: list[asyncio.Queue[dict[str, Any]]] = []
         self._sse_subs_lock = asyncio.Lock()
+        # 异步执行的 _handle_peer_dead 任务, stop() 时统一取消
+        self._dead_tasks: set[asyncio.Task[None]] = set()
 
         # 对端健康状态快照,供外部观察者使用
         self._peer_status: dict[str, PeerHealthStatus] = {}
+        # 正在处理死亡的对端集合, 防止短时间内重复触发.
+        self._handling_dead: set[str] = set()
 
     @property
     def sse_endpoint(self) -> str:
@@ -578,6 +581,13 @@ class HealthMonitor:
         for sub in subs:
             with contextlib.suppress(Exception):
                 sub.unsubscribe()
+        # 取消所有未完成的 _handle_peer_dead 异步任务
+        for task in list(self._dead_tasks):
+            task.cancel()
+        if self._dead_tasks:
+            await asyncio.gather(*self._dead_tasks, return_exceptions=True)
+        self._dead_tasks.clear()
+
         self._event_bus_subs = []
 
         logger.info("健康监控已停止")
@@ -858,33 +868,43 @@ class HealthMonitor:
     async def _handle_peer_dead(self, peer: PeerHealthConfig) -> None:
         """处理节点死亡事件.
 
+        重启命令和 on_dead 回调异步执行, 不阻塞健康检查循环.
+        同一 peer 在上一轮处理未完成时不会重复触发.
+
         四步流程:
-        1. 执行预配置的重启命令
-        2. 调用外部 on_dead 回调 (带重试, 最多 3 次)
+        1. 执行预配置的重启命令 (异步)
+        2. 调用外部 on_dead 回调 (带重试, 最多 3 次, 异步)
         3. 重置该节点 φ 历史, 避免持续触发死亡
         4. 若回调全部失败, 记录错误但不阻塞流程
         """
+        if peer.name in self._handling_dead:
+            return
+        self._handling_dead.add(peer.name)
+
         logger.warning(
             "对端已死亡 | name=%s | phi=%.2f | 正在执行重启",
             peer.name,
             self._phi_monitor.calculate_phi(peer.name),
         )
 
-        # 1. 执行重启命令
-        if peer.restart_command:
-            await HealthMonitor._run_restart(peer)
-        else:
-            logger.warning(
-                "对端未配置重启命令 | name=%s",
-                peer.name,
-            )
+        async def _handle() -> None:
+            try:
+                # 1. 执行重启命令
+                if peer.restart_command:
+                    await HealthMonitor._run_restart(peer)
+                else:
+                    logger.warning("对端未配置重启命令 | name=%s", peer.name)
+                # 2. 调用 on_dead 回调 (带重试)
+                if self._on_dead is not None:
+                    await self._call_on_dead_with_retry(peer)
+            finally:
+                # 3. 重置该节点的历史 (避免持续触发死亡)
+                self._phi_monitor.reset(peer.name)
+                self._handling_dead.discard(peer.name)
 
-        # 2. 调用 on_dead 回调 (带重试)
-        if self._on_dead is not None:
-            await self._call_on_dead_with_retry(peer)
-
-        # 3. 重置该节点的历史 (避免持续触发死亡)
-        self._phi_monitor.reset(peer.name)
+        task = asyncio.create_task(_handle())
+        self._dead_tasks.add(task)
+        task.add_done_callback(self._dead_tasks.discard)
 
     async def _call_on_dead_with_retry(self, peer: PeerHealthConfig) -> None:
         """带重试地调用 on_dead 回调.

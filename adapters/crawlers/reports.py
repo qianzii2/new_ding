@@ -32,6 +32,8 @@ from adapters.crawlers.base import (
 
 _logger = get_logger(__name__)
 
+# 注意: {{REPORTS_HOST}} 和 {{REPORTS_PORT}} 是部署时模板占位符,
+# 由外部部署工具替换为实际值. 不是 Python 运行时替换.
 PLATFORM_URL = "http://{{REPORTS_HOST}}:{{REPORTS_PORT}}/cem/custom/system/user/login"
 _CAPTCHA_CODE_LENGTH = 4
 
@@ -192,6 +194,7 @@ class ReportDownloader(BaseCrawler):
         await page.wait_for_selector("#proId", timeout=30000)
         await page.click("#proId")
         await page.wait_for_selector('[title="{{ORG_NAME}}"]', timeout=30000)
+        # 注意: {{ORG_NAME}} 是部署时模板占位符, 由外部部署工具替换.
         await page.click('[title="{{ORG_NAME}}"]')
 
         identity_cfg = self.identities.get(self._login_identity)

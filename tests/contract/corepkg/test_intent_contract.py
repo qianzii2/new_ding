@@ -2,7 +2,7 @@
 """Intent 的 Literal 集合边界检查.
 
 确认:
-- IntentKind 集合完整(源码契约 6 种)
+- IntentKind 集合完整(源码 32 种, remember 已在 v0.9 移除)
 - 工厂函数返回的 kind 全部落在 IntentKind 集合内
 
 属于 contract 目录的 corepkg 子目录——按被测代码模块划分,镜像 unit/core/contracts/。
@@ -18,7 +18,6 @@ from corepkg.contracts.intent import (
     IntentKind,
     audit_log,
     raise_command,
-    remember,
     send_file,
     send_image,
     send_text,
@@ -63,7 +62,6 @@ class TestIntentKindLiteralSet:
         "list_card_templates",
         "get_card_template",
         "audit_log",
-        "remember",
         "raise_command",
     })
 
@@ -85,7 +83,6 @@ class TestIntentKindLiteralSet:
             send_image("url"),
             send_file("url"),
             audit_log("event"),
-            remember("k", 1),
             raise_command(cmd={"k": "v"}),
         ]
         for i in intents:

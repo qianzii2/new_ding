@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import msgspec
 
-from corepkg._accel import get_trace_writer
+from corepkg._accel import get_trace_serializer, get_trace_writer
 from corepkg.runtime.ids import new_trace_id
 from corepkg.runtime.logging import get_logger
 
@@ -309,7 +309,6 @@ class TraceStore:
 
         try:
             # trace 对象 → JSON bytes (走 Rust encode, 避免 msgspec.to_builtins Python 遍历)
-            from corepkg._accel import get_trace_serializer
             serializer = get_trace_serializer()
             payload = serializer.encode_intents([msgspec.to_builtins(trace)])
             self._trace_writer.write(trace.trace_id, trace.env_id, payload)

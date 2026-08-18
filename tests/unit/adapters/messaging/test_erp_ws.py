@@ -105,25 +105,17 @@ class _TestErpInstance:
         mock_ws.do_send.assert_awaited_once()
 
     @staticmethod
-    async def test_send_image_must_raise_not_implemented() -> None:
-        """P0-11: send_image 必须显式抛 NotImplementedError, 不再静默发送文本.
-
-        历史行为: send_image(path) 内部调 send_text("[image] path"),
-        上游若没检测就把文本误当作图片处理. 修复后显式抛错让调用方
-        立即知道 ERP 通道暂未实现图片上传.
-        """
-        import pytest
-
+    async def test_send_image_returns_false() -> None:
+        """ERP send_image 返回 False, 不抛异常, 与 send_text 失败处理一致."""
         inst = ErpInstance(name="test_erp", ws_url="ws://127.0.0.1:9999/ws")
         mock_ws = MagicMock()
         mock_ws.send = AsyncMock()
         mock_ws.do_send = None
         inst._ws = mock_ws
 
-        with pytest.raises(NotImplementedError):
-            await inst.send_image("/path/to/image.png")
+        result = await inst.send_image("/path/to/image.png")
+        expect_false(result, "send_image 应返回 False 而非抛异常")
 
-        # 不再触发文本发送
         expect_false(
             mock_ws.send.await_count > 0
             or (mock_ws.do_send and mock_ws.do_send.await_count > 0),
@@ -131,18 +123,16 @@ class _TestErpInstance:
         )
 
     @staticmethod
-    async def test_send_file_must_raise_not_implemented() -> None:
-        """P0-11: send_file 必须显式抛 NotImplementedError."""
-        import pytest
-
+    async def test_send_file_returns_false() -> None:
+        """ERP send_file 返回 False, 不抛异常, 与 send_text 失败处理一致."""
         inst = ErpInstance(name="test_erp", ws_url="ws://127.0.0.1:9999/ws")
         mock_ws = MagicMock()
         mock_ws.send = AsyncMock()
         mock_ws.do_send = None
         inst._ws = mock_ws
 
-        with pytest.raises(NotImplementedError):
-            await inst.send_file("/path/to/doc.pdf")
+        result = await inst.send_file("/path/to/doc.pdf")
+        expect_false(result, "send_file 应返回 False 而非抛异常")
 
         expect_false(
             mock_ws.send.await_count > 0,

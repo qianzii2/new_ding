@@ -169,7 +169,12 @@ class AppLifecycle(Enum):
 
 
 class App:
-    """应用容器, 编排 source + peer + handler + deps.."""
+    """应用容器, 编排 source + peer + handler + deps.
+
+    .. note::
+        推荐使用 ``App.from_config(AppConfig(...))`` 创建实例, 而非直接传 20+ 参数.
+        ``__init__`` 保留关键字参数仅为向后兼容; 新代码应优先使用 ``AppConfig``.
+    """
 
     def __init__(
         self,
@@ -965,7 +970,7 @@ class App:
     def _emit_message_delivered_events(self, result: Any, tid: str) -> None:
         """按逐 Intent 执行明细发布 MessageDelivered 事件.
 
-        无 target 的 Intent (audit / remember / raise_command 等) 不发
+        无 target 的 Intent (audit / raise_command 等) 不发
         MessageDelivered, 因为该事件的 target_kind / target_name 字段
         是必填的; 这类非发送型 Intent 由 trace record 中的
         ``send_result`` + ``intent`` 记录兜底, 订阅方可在 trace 通道对账.

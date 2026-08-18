@@ -3,7 +3,7 @@
 
 覆盖:
 - Envelope / SourceRef / Target 的 msgspec.json encode + decode 一致性
-- Intent / SendText / AuditLog / Remember 的 roundtrip
+- Intent / SendText / AuditLog 的 roundtrip
 - SemanticTopic 的 roundtrip
 - DispatchTrace 的 roundtrip
 - ``with_match`` / ``with_hop`` / ``replace`` API 行为不变(INV-5 守护)
@@ -28,11 +28,9 @@ from corepkg.contracts.envelope import (
 from corepkg.contracts.intent import (
     AuditLogIntent,
     IntentKind,
-    RememberIntent,
     SendTextIntent,
     audit_log,
     raise_command,
-    remember,
     send_file,
     send_image,
     send_text,
@@ -126,15 +124,6 @@ class _TestIntentRoundtrip:
         expect_equal(i2.kind, "audit_log", 'i2.kind == "audit_log"')
         expect_equal(i2.payload["action"], "order.cancel", 'i2.payload["action"] == "order.cancel"')
         expect_equal(i2.payload["order_id"], "O1", 'i2.payload["order_id"] == "O1"')
-
-    @staticmethod
-    def test_remember_roundtrip() -> None:
-        i = remember("k", [1, 2, 3], ttl=60)
-        raw = msgspec.json.encode(i)
-        i2 = msgspec.json.decode(raw, type=RememberIntent)
-        expect_equal(i2.kind, "remember", 'i2.kind == "remember"')
-        expect_equal(i2.payload["ttl"], 60, 'i2.payload["ttl"] == 60')
-        expect_equal(i2.payload["value"], [1, 2, 3], 'i2.payload["value"] == [1, 2, 3]')
 
 
 class _TestSemanticTopicRoundtrip:
@@ -244,7 +233,6 @@ class _TestIntentLiteral(PR12):
         send_image("a")
         send_file("b")
         audit_log("e")
-        remember("k", 1)
         raise_command(cmd={"k": "v"})
 
     @staticmethod
@@ -259,7 +247,6 @@ class _TestIntentLiteral(PR12):
                 "send_image",
                 "send_file",
                 "audit_log",
-                "remember",
                 "raise_command",
                 "send_ding",
                 "send_card",
@@ -300,7 +287,6 @@ class _TestIntentLiteral(PR12):
         for i in [
             send_text("x"),
             audit_log("e"),
-            remember("k", 1),
         ]:
             expect_in(i.kind, allowed, f"{i.kind} in {allowed}")
 

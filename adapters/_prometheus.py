@@ -7,8 +7,6 @@ export_prometheus 方法, 消除重复的 key 解析与格式化逻辑.
 
 from __future__ import annotations
 
-from typing import Any
-
 
 def format_prometheus(
     counters: dict[str, float],

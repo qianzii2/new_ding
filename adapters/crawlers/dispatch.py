@@ -43,6 +43,8 @@ def _parse_dispatch_json(json_text: str, fetched_at: str) -> pl.DataFrame:
 
 _logger = get_logger(__name__)
 
+# 注意: {{DISPATCH_HOST}} 是部署时模板占位符, 由外部部署工具替换为实际主机地址.
+# 不是 Python 运行时替换, 也不是未完成的功能.
 BASE_URL = "http://{{DISPATCH_HOST}}"
 QUEUE_API = f"{BASE_URL}/yy/cmos-sdp/callInSkill/getSkillGroup"
 LOGIN_SKILL_API = f"{BASE_URL}/yy/cmos-sdp/agentOpera/getLoginSkillIds"

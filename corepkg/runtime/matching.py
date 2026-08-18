@@ -627,7 +627,6 @@ class HandlerGroup:
         sender = Sender(
             handler_targets=spec.send_to,
             env=env_with,
-            peers=peers,
             allow_echo=spec.allow_echo,
         )
         try:

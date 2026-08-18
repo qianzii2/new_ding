@@ -161,7 +161,7 @@ class _TestStampIntentImmutability:
 
 
 class _TestStampIntentWorksOnAllSubtypes:
-    """回填对所有 Intent 子类都能工作 (AuditLogIntent / RememberIntent / etc)."""
+    """回填对所有 Intent 子类都能工作 (AuditLogIntent / etc)."""
 
     @staticmethod
     def test_audit_log_intent_stamped() -> None:
@@ -175,7 +175,7 @@ class _TestStampIntentWorksOnAllSubtypes:
     @staticmethod
     def test_base_intent_union_stamped() -> None:
         """Intent 基类 (TypedDict-style payload) 也能被 stamp_intent 处理."""
-        intent = Intent(kind="remember")  # type: ignore[arg-type]
+        intent = Intent(kind="audit_log")  # type: ignore[arg-type]
         stamped = stamp_intent(intent, env_id="env_b", trace_id="trace_b")
         expect_equal(stamped.env_id, "env_b")
         expect_equal(stamped.trace_id, "trace_b")

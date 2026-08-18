@@ -21,7 +21,7 @@ IntentKind = Literal[
     "send_image",
     "send_file",
     "audit_log",
-    "remember",
+    # "remember" — 已在 v0.9 移除, 从未产生副作用 (仅计 succeeded=1), 属误导性 API
     "raise_command",
     "send_ding",
     "send_card",
@@ -64,7 +64,7 @@ class Intent(msgspec.Struct, frozen=True, kw_only=True):
         env_id: envelope.id 透传, 供幂等去重.
 
     子类 (send_*): 使用具体字段, 类型安全.
-    子类 (audit_log/remember/raise_command): 使用 payload dict, 字段在 TypedDict 中定义.
+    子类 (audit_log/raise_command): 使用 payload dict, 字段在 TypedDict 中定义.
     """
 
     kind: IntentKind
