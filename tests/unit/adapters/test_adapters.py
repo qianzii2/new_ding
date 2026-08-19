@@ -443,9 +443,9 @@ class _TestErpInstance:
 
         ws = DummyWs()
         vars(peer)["_ws"] = ws
-        with pytest.raises(NotImplementedError):
-            await peer.send_image("/path/x.png")
-        # 不应触发文本发送
+        # B.5 重构: send_image 返回 False 而非抛 NotImplementedError
+        result = await peer.send_image("/path/x.png")
+        assert result is False, "ERP send_image 应返回 False"
         expect_equal(
             len(ws.sent),
             0,

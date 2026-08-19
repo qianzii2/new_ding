@@ -109,10 +109,8 @@ class _TestApplyIntentsAuditDispatch:
         assert any("无任何订阅方" in r.message or "可观测性" in r.message for r in caplog.records)
 
     @staticmethod
-    async def test_remember_no_event_emitted() -> None:
-        """remember Intent 不应触发 AuditLogRaised."""
-        from corepkg.contracts.intent import RememberIntent
-
+    async def test_remember_removed_skipped_cleanly() -> None:
+        """v0.9 移除 RememberIntent 后, AuditLogIntent 仍触发事件."""
         bus = EventBus()
         await bus.start()
         received: list[AuditLogRaised] = []
@@ -123,9 +121,10 @@ class _TestApplyIntentsAuditDispatch:
 
         bus.subscribe(AuditLogRaised, collect)
 
-        intents = [
-            RememberIntent(
-                payload={"key": "k", "value": "v"},
+        # AuditLogIntent 仍应触发 AuditLogRaised
+        intents: list[Any] = [
+            AuditLogIntent(
+                payload={"action": "test", "k": "v"},
                 env_id="e",
                 trace_id="t",
             ),
@@ -139,7 +138,8 @@ class _TestApplyIntentsAuditDispatch:
         await bus.stop()
 
         assert result.succeeded == 1
-        assert received == []
+        assert len(received) == 1
+        assert received[0].action == "test"
 
 
 class _TestAuditLogFactoryEmits:
