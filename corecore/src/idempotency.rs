@@ -398,3 +398,236 @@ pub fn create_idempotency_store(
 
 // ---------- 单元测试 ----------
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_construct_valid() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        assert_eq!(store.max_size(), 100);
+        // empty store: is_empty is true
+        assert!(store.is_empty());
+        assert_eq!(store.len(), 0);
+    }
+
+    #[test]
+    fn test_construct_zero_max_size_rejected() {
+        let result = PyIdempotencyStore::new(0, 3600);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_claim_new_key_succeeds() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let result = store.claim("key1");
+        assert!(result.claimed);
+        assert!(!result.already_exists);
+        assert!(!result.was_completed);
+        assert!(result.generation > 0);
+    }
+
+    #[test]
+    fn test_claim_duplicate_rejected() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let r1 = store.claim("shared");
+        assert!(r1.claimed);
+        let r2 = store.claim("shared");
+        assert!(!r2.claimed);
+        assert!(r2.already_exists);
+        assert!(!r2.was_completed);
+    }
+
+    #[test]
+    fn test_claim_after_complete_rejected() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let r = store.claim("key1");
+        assert!(r.claimed);
+        let gen = r.generation;
+        assert!(store.complete("key1", gen));
+        let r2 = store.claim("key1");
+        assert!(!r2.claimed);
+        assert!(r2.was_completed);
+    }
+
+    #[test]
+    fn test_complete_wrong_generation_rejected() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let r = store.claim("key1");
+        assert!(r.claimed);
+        // wrong generation
+        assert!(!store.complete("key1", r.generation + 1));
+        // key still processing
+        assert!(store.is_processing("key1"));
+    }
+
+    #[test]
+    fn test_release_then_reclaim() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let r = store.claim("key1");
+        assert!(r.claimed);
+        store.release("key1", r.generation);
+        // After release, key should be claimable again
+        let r2 = store.claim("key1");
+        assert!(r2.claimed);
+        assert!(r2.generation > r.generation);
+    }
+
+    #[test]
+    fn test_release_wrong_generation_ignored() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let r = store.claim("key1");
+        assert!(r.claimed);
+        // wrong generation: should be silently ignored
+        store.release("key1", r.generation + 999);
+        // key still exists
+        assert!(store.is_seen("key1"));
+    }
+
+    #[test]
+    fn test_complete_nonexistent_noop() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        assert!(!store.complete("ghost", 1));
+    }
+
+    #[test]
+    fn test_release_nonexistent_noop() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        store.release("ghost", 1); // should not panic
+    }
+
+    #[test]
+    fn test_is_seen() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        assert!(!store.is_seen("key1"));
+        store.claim("key1");
+        assert!(store.is_seen("key1"));
+    }
+
+    #[test]
+    fn test_is_completed() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let r = store.claim("key1");
+        assert!(!store.is_completed("key1"));
+        store.complete("key1", r.generation);
+        assert!(store.is_completed("key1"));
+    }
+
+    #[test]
+    fn test_is_processing() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        assert!(!store.is_processing("key1"));
+        store.claim("key1");
+        assert!(store.is_processing("key1"));
+    }
+
+    #[test]
+    fn test_len_and_clear() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        store.claim("a");
+        store.claim("b");
+        assert_eq!(store.len(), 2);
+        store.clear();
+        assert_eq!(store.len(), 0);
+    }
+
+    #[test]
+    fn test_claim_batch() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let keys: Vec<String> = vec!["a".into(), "b".into(), "c".into()];
+        let results = store.claim_batch(keys);
+        assert_eq!(results.len(), 3);
+        for (_, claimed, gen) in &results {
+            assert!(*claimed);
+            assert!(*gen > 0);
+        }
+    }
+
+    #[test]
+    fn test_claim_batch_duplicate_rejected() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        store.claim("a");
+        let keys: Vec<String> = vec!["a".into(), "b".into()];
+        let results = store.claim_batch(keys);
+        let (ref key_a, claimed_a, _) = results[0];
+        assert_eq!(key_a, "a");
+        assert!(!claimed_a, "duplicate 'a' should be rejected");
+        let (ref key_b, claimed_b, _) = results[1];
+        assert_eq!(key_b, "b");
+        assert!(claimed_b, "new 'b' should succeed");
+    }
+
+    #[test]
+    fn test_complete_batch() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let r1 = store.claim("a");
+        let r2 = store.claim("b");
+        let count = store.complete_batch(vec![
+            ("a".into(), r1.generation),
+            ("b".into(), r2.generation),
+            ("c".into(), 999), // nonexistent
+        ]);
+        assert_eq!(count, 2);
+        assert!(store.is_completed("a"));
+        assert!(store.is_completed("b"));
+    }
+
+    #[test]
+    fn test_release_batch() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        let r1 = store.claim("a");
+        let r2 = store.claim("b");
+        store.release_batch(vec![
+            ("a".into(), r1.generation),
+            ("b".into(), r2.generation),
+        ]);
+        assert_eq!(store.len(), 0);
+    }
+
+    #[test]
+    fn test_is_seen_batch() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        store.claim("a");
+        store.claim("b");
+        let results = store.is_seen_batch(vec!["a".into(), "b".into(), "c".into()]);
+        assert!(results["a"]);
+        assert!(results["b"]);
+        assert!(!results["c"]);
+    }
+
+    #[test]
+    fn test_ttl_expired_allows_reclaim() {
+        // ttl_seconds=0 means immediate expiry
+        let store = PyIdempotencyStore::new(100, 0).unwrap();
+        let r = store.claim("key1");
+        assert!(r.claimed);
+        // TTL=0: entry is already expired, reclaim should succeed
+        let r2 = store.claim("key1");
+        assert!(r2.claimed);
+        assert!(r2.generation > r.generation);
+    }
+
+    #[test]
+    fn test_stats() {
+        let store = PyIdempotencyStore::new(100, 3600).unwrap();
+        store.claim("a");
+        store.claim("b");
+        let r = store.claim("c");
+        store.complete("c", r.generation);
+        let stats = store.stats();
+        assert!(stats["total"] >= 3);
+        assert!(stats["completed"] >= 1);
+    }
+
+    #[test]
+    fn test_force_cleanup() {
+        let store = PyIdempotencyStore::new(100, 0).unwrap(); // ttl=0
+        store.claim("a");
+        store.claim("b");
+        assert_eq!(store.len(), 2);
+        store.force_cleanup();
+        // All entries with ttl=0 should be cleaned up
+        assert_eq!(store.len(), 0);
+    }
+}
+

@@ -1,114 +1,62 @@
 # 统一执行计划 (Execution Plan)
 
-> 阶段2C产出物。合并 gap-report.md 与 test-audit.md，按优先级排序的执行计划。
+> 阶段 2C 交付物。合并 gap-report.md 和 test-audit.md。
 
----
+## 执行优先级
 
-## 一、执行排序
+### 第 0 批：毒化项清理
+无。Rust/Go 无现有测试，不存在非确定性污染。
 
-默认排序规则：
-1. **毒化项**（非确定性/顺序依赖，污染一切后续判断）
-2. **P0 缺口** + 对应重写/升级
-3. **删除与合并**（垃圾/冗余）
-4. **P1 缺口** + 重写/升级
-5. **基建抽取收尾**
+### 第 1 批：P0 缺口 — Rust 核心模块测试 (新建)
 
----
+| 编号 | 模块 | 场景 | 参照 | 类型 |
+|------|------|------|------|------|
+| E-R01 | CircuitBreaker | 状态机完整流转 + 时间窗口到期 | tokio pause | 新建 Rust #[tokio::test] |
+| E-R02 | CircuitBreaker | FFI 构造校验 + can_proceed 返回值契约 | pydantic-core | 新建 Python pytest |
+| E-R03 | SlidingWindowRateLimiter | check() 窗口边界 + 并发 | tokio pause | 新建 Rust #[tokio::test] |
+| E-R04 | TokenBucket | 补充/消耗数学 + retry_after 计算 | tokio pause | 新建 Rust #[tokio::test] |
+| E-R05 | IdempotencyStore | 并发 claim 竞态 + generation fencing | loom | 新建 Rust #[test] |
+| E-R06 | IdempotencyStore | TTL 过期 + 批量 API | 标准 | 新建 Rust #[test] |
+| E-R07 | TraceWriter | 序列化 roundtrip + flush 节流 | serde | 新建 Rust #[test] |
+| E-R08 | TtlCache | 容量驱逐 + TTL 过期 | 标准 | 新建 Rust #[test] |
 
-## 二、第1波：毒化项（确定性修复）
+### 第 2 批：P0 缺口 — Go watchdog 测试 (新建)
 
-| # | 来源 | 行动 | 文件 | 详情 |
-|---|------|------|------|------|
-| D1 | audit | 小修 | `test_envelope.py` | `test_envelope_received_at` 固定时间戳 |
-| D2 | audit | 小修 | `test_trace_audit.py` | 固定 `time.time()` 和 `datetime.now()` |
-| D3 | audit | 小修 | `test_health.py` | 固定 `time.time()` 和 `asyncio.sleep` |
-| D4 | audit | 小修 | `test_rate_limit.py` | 确保限流器使用确定性时间 |
-| D5 | audit | 小修 | `test_resilience.py` | 使用 `CircuitBreaker` 参数化而非真实时间 |
+| 编号 | 模块 | 场景 | 参照 | 类型 |
+|------|------|------|------|------|
+| E-G01 | probe | 错误分类 table-driven | K8s pkg/probe | 新建 Go test |
+| E-G02 | backoff | 退避曲线逐点验证 | go-retryablehttp | 新建 Go test |
+| E-G03 | process | 信号序列真子进程 | etcd pkg/expect | 新建 Go test |
+| E-G04 | config | 字段校验 | 标准 | 新建 Go test |
+| E-G05 | runloop | 混合 mock+真子进程 | 标准 | 新建 Go test |
 
----
+### 第 3 批：P1 缺口 (新建)
 
-## 三、第3波：P0 缺口填补与对应重写/升级
+| 编号 | 模块 | 场景 |
+|------|------|------|
+| E-H01 | HandlerMatcher | 数据驱动 fixture 匹配语义 |
+| E-H02 | Python FFI | 每个 #[pyfunction] 异常路径 |
+| E-H03 | 健康检查 | 分层语义 (ready vs live) |
 
-| # | 缺口 | 行动 | 新建/重写 | 目标文件 | 场景卡 |
-|---|------|------|-----------|----------|--------|
-| P0-01 | GAP-001 | 新建 | 新建 | `tests/unit/corepkg/orchestration/test_saga_compensation.py` | SC-001 |
-| P0-02 | GAP-001 | 升级 | test_saga.py | 补补偿逆序断言 | SC-001 |
-| P0-03 | GAP-002 | 新建 | 新建 | `tests/unit/corepkg/orchestration/test_saga_recovery.py` | SC-002 |
-| P0-04 | GAP-003 | 新建 | 新建 | `tests/unit/corepkg/runtime/test_idempotency_fence.py` | SC-003 |
-| P0-05 | GAP-004 | 新建 | 新建 | `tests/concurrency/test_idempotency_concurrent.py` | SC-004 |
-| P0-06 | GAP-005 | 新建 | 新建 | `tests/unit/corepkg/crosscutting/test_audit_integrity.py` | SC-005 |
-| P0-07 | GAP-006 | 新建 | 新建 | `tests/unit/corepkg/crosscutting/test_trace_immutability.py` | SC-006 |
-| P0-08 | GAP-007 | 新建 | 新建 | `tests/integration/test_yaml_extra_forbid.py` | SC-007 |
-| P0-09 | GAP-008 | 新建 | 新建 | `tests/integration/test_yaml_env_expansion.py` | SC-008 |
-| P0-10 | GAP-009 | 新建 | 新建 | `tests/unit/corepkg/contracts/test_envelope_roundtrip.py` | SC-009 |
-| P0-11 | GAP-010 | 新建 | 新建 | `tests/unit/app/test_serializer_cycle.py` | SC-010 |
-| P0-12 | GAP-011 | 升级 | test_trace_audit.py | 补采样率精确边界 | SC-011 |
-| P0-13 | GAP-012 | 新建 | 新建 | `tests/unit/corepkg/crosscutting/test_otel_sampling.py` | SC-012 |
+### 第 4 批：删除 (25 条)
 
----
+常量测试、getter 测试、类型继承测试 → 直接删除。每条在 test-audit.md 中标记。
 
-## 四、第4波：删除与合并
+### 第 5 批：重写 (50 条)
 
-| # | 来源 | 行动 | 详情 | 保障去向 |
-|---|------|------|------|----------|
-| DEL-01 | audit | 删除 | 恒真断言测试 | 对应行为已在 P0 新建中覆盖 |
-| DEL-02 | audit | 合并 | 重复 sender 测试 | 合并为 1 条 |
-| DEL-03 | audit | 删除 | 同义反复测试 | 无独立保障 |
+时间依赖测试：`asyncio.sleep(0.01)` → `tokio::time::pause()` 或 mock clock
+TTL 测试：`ttl_s=0` hack → 虚拟时钟快进
 
----
+### 第 6 批：升级 (60 条)
 
-## 五、第5波：P1 缺口填补与重写/升级
+RateLimiter 测试：补充 `check()` 调用测试
+TokenBucket 测试：补充 `check()` 调用测试
+批量 API 测试：补充 `claim_batch` 等
 
-| # | 缺口 | 行动 | 目标文件 | 场景卡 |
-|---|------|------|----------|--------|
-| P1-01 | GAP-020 | 新建 | `tests/unit/corepkg/runtime/test_circuit_breaker_half_open.py` | SC-020 |
-| P1-02 | GAP-021 | 新建 | 同上 | SC-021 |
-| P1-03 | GAP-022 | 升级 | `test_rate_limit.py` | SC-022 |
-| P1-04 | GAP-023 | 升级 | `test_resilience.py` | SC-023 |
-| P1-05 | GAP-024 | 新建 | `test_resilience.py` | SC-024 |
-| P1-06 | GAP-025 | 升级 | `test_health.py` | SC-025 |
-| P1-07 | GAP-026 | 升级 | `test_health.py` | SC-026 |
-| P1-08 | GAP-027 | 升级 | `test_health.py` | SC-027 |
-| P1-09 | GAP-033 | 升级 | `test_event_bus.py` | SC-033 |
-| P1-10 | GAP-034 | 新建 | `tests/unit/corepkg/contracts/test_commands.py` | SC-034 |
-| P1-11 | GAP-035 | 新建 | 同上 | SC-035 |
-| P1-12 | GAP-041 | 新建 | `tests/unit/app/test_app_lifecycle.py` | SC-041 |
+### 第 7 批：合并 (20 条)
 
----
+test_idempotency.py 与 test_idempotency_fence.py 重复项合并
 
-## 六、第6波：P2 缺口
+### 第 8 批：基建收尾
 
-| # | 缺口 | 行动 | 目标文件 |
-|---|------|------|----------|
-| P2-01 | GAP-050 | 新建 | 爬虫相关测试 |
-| P2-02 | GAP-051 | 新建 | 数据库连接测试 |
-| P2-03 | GAP-052 | 新建 | DuckDB Saga 测试 |
-| P2-04 | GAP-053 | 新建 | Scheduler 重置测试 |
-| P2-05 | GAP-055 | 新建 | 日志分类测试 |
-| P2-06 | GAP-056 | 新建 | 日志级别覆盖测试 |
-| P2-07 | GAP-057 | 升级 | test_trace_audit.py |
-
----
-
-## 七、基建抽取（收尾）
-
-| # | 基建 | 说明 |
-|---|------|------|
-| INFRA-01 | 虚拟时钟 | 基于 `freezegun` 或自定义 `TimeProvider` 统一时间注入 |
-| INFRA-02 | 网络故障注入 | 基于 `aiohttp` mock transport 或 `websockets` test server |
-| INFRA-03 | 契约兜底 fixture | 每个 mock 挂 `is_protocol_compliant` 检查 |
-| INFRA-04 | 测试 fixtures 抽取 | 从 conftest.py 提取重复的 Envelope/Peer/Handler 构造 |
-
----
-
-## 八、预估工作量
-
-| 波次 | 条目数 | 预估工时 |
-|------|--------|----------|
-| 第1波（毒化） | 5 | 2h |
-| 第3波（P0） | 13 | 16h |
-| 第4波（删除合并） | 3 | 1h |
-| 第5波（P1） | 12 | 12h |
-| 第6波（P2） | 7 | 6h |
-| 基建 | 4 | 4h |
-| **总计** | **44** | **~41h** |
+抽取公共 fixture/builder，规范化测试目录结构

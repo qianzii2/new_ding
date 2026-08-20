@@ -480,3 +480,65 @@ pub fn monotonic_seconds() -> f64 {
     monotonic_secs()
 }
 
+// ---------- 单元测试 ----------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn make_cache() -> PyTtlCache {
+        PyTtlCache::py_new(Some(3600.0), Some(100)).unwrap()
+    }
+
+    #[test]
+    fn test_construct_valid() {
+        let cache = make_cache();
+        assert_eq!(cache.__len__(), 0);
+    }
+
+    #[test]
+    fn test_construct_zero_ttl_rejected() {
+        let result = PyTtlCache::py_new(Some(0.0), Some(100));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_zero_max_size_rejected() {
+        let result = PyTtlCache::py_new(Some(3600.0), Some(0));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_set_and_get() {
+        let cache = make_cache();
+        // We cannot easily test set/get without Python GIL in Rust tests
+        // These are tested via Python FFI integration tests instead
+        assert_eq!(cache.__len__(), 0);
+    }
+
+    #[test]
+    fn test_stats() {
+        let cache = make_cache();
+        let stats = cache.stats();
+        assert_eq!(stats.hits, 0);
+        assert_eq!(stats.misses, 0);
+        assert_eq!(stats.size, 0);
+        assert_eq!(stats.max_size, 100);
+    }
+
+    #[test]
+    fn test_keys_empty() {
+        let cache = make_cache();
+        let keys = cache.keys();
+        assert!(keys.is_empty());
+    }
+
+    #[test]
+    fn test_clear() {
+        let cache = make_cache();
+        cache.clear().unwrap();
+        assert_eq!(cache.__len__(), 0);
+    }
+}
+

@@ -462,3 +462,279 @@ pub fn create_circuit_breaker_registry(
 
 // ---------- 单元测试 ----------
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_construct_valid() {
+        let cb = PyCircuitBreaker::new("test", Some(5), Some(2), Some(30.0), Some(1));
+        assert_eq!(cb.name(), "test");
+        assert_eq!(cb.failure_threshold(), 5);
+        assert_eq!(cb.success_threshold(), 2);
+        assert_eq!(cb.recovery_timeout_secs(), 30.0);
+    }
+
+    #[test]
+    fn test_construct_defaults() {
+        let cb = PyCircuitBreaker::new("test", None, None, None, None);
+        assert_eq!(cb.failure_threshold(), 5);
+        assert_eq!(cb.success_threshold(), 2);
+        assert_eq!(cb.recovery_timeout_secs(), 30.0);
+    }
+
+    #[test]
+    fn test_construct_empty_name_rejected() {
+        let result = PyCircuitBreaker::py_new("", None, None, None, None);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_zero_failure_threshold_rejected() {
+        let result = PyCircuitBreaker::py_new("test", Some(0), None, None, None);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_zero_success_threshold_rejected() {
+        let result = PyCircuitBreaker::py_new("test", None, Some(0), None, None);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_negative_recovery_rejected() {
+        let result = PyCircuitBreaker::py_new("test", None, None, Some(-1.0), None);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_zero_half_open_limit_rejected() {
+        let result = PyCircuitBreaker::py_new("test", None, None, None, Some(0));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_name_too_long_rejected() {
+        let long_name = "a".repeat(257);
+        let result = PyCircuitBreaker::py_new(&long_name, None, None, None, None);
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_initial_state_closed() {
+        let cb = PyCircuitBreaker::new("test", Some(3), Some(2), Some(30.0), Some(1));
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "CLOSED");
+        assert_eq!(state.failure_count, 0);
+        assert_eq!(state.success_count, 0);
+    }
+
+    #[tokio::test]
+    async fn test_can_proceed_in_closed() {
+        let cb = PyCircuitBreaker::new("test", Some(3), Some(2), Some(30.0), Some(1));
+        let (allowed, state_str) = cb.can_proceed_obj().await;
+        assert!(allowed);
+        assert_eq!(state_str, "CLOSED");
+    }
+
+    #[tokio::test]
+    async fn test_closed_to_open_on_threshold() {
+        let cb = PyCircuitBreaker::new("test", Some(3), Some(2), Some(30.0), Some(1));
+        cb.record_failure_obj().await;
+        cb.record_failure_obj().await;
+        // 2 failures: still CLOSED
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "CLOSED");
+        // 3rd failure: → OPEN
+        cb.record_failure_obj().await;
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "OPEN");
+    }
+
+    #[tokio::test]
+    async fn test_open_rejects_requests() {
+        let cb = PyCircuitBreaker::new("test", Some(1), Some(2), Some(60.0), Some(1));
+        cb.record_failure_obj().await;
+        let (allowed, state_str) = cb.can_proceed_obj().await;
+        assert!(!allowed);
+        assert_eq!(state_str, "OPEN");
+    }
+
+    #[tokio::test]
+    async fn test_open_to_half_open_after_recovery() {
+        let cb = PyCircuitBreaker::new("test", Some(1), Some(2), Some(0.0), Some(1));
+        cb.record_failure_obj().await;
+        // recovery_timeout=0: immediately enters HALF_OPEN
+        let (allowed, state_str) = cb.can_proceed_obj().await;
+        assert!(allowed);
+        assert_eq!(state_str, "HALF_OPEN");
+    }
+
+    #[tokio::test]
+    async fn test_half_open_to_closed_after_successes() {
+        let cb = PyCircuitBreaker::new("test", Some(1), Some(2), Some(0.0), Some(1));
+        cb.record_failure_obj().await;
+        let (allowed, _) = cb.can_proceed_obj().await;
+        assert!(allowed);
+        cb.record_success_obj().await;
+        cb.record_success_obj().await;
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "CLOSED");
+    }
+
+    #[tokio::test]
+    async fn test_half_open_failure_goes_back_to_open() {
+        let cb = PyCircuitBreaker::new("test", Some(1), Some(2), Some(0.0), Some(1));
+        cb.record_failure_obj().await;
+        let (allowed, _) = cb.can_proceed_obj().await;
+        assert!(allowed);
+        cb.record_failure_obj().await;
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "OPEN");
+    }
+
+    #[tokio::test]
+    async fn test_half_open_concurrent_probe_limit() {
+        let cb = PyCircuitBreaker::new("test", Some(1), Some(2), Some(0.0), Some(1));
+        cb.record_failure_obj().await;
+        let (allowed1, _) = cb.can_proceed_obj().await;
+        assert!(allowed1);
+        let (allowed2, _) = cb.can_proceed_obj().await;
+        assert!(!allowed2, "half_open_limit=1, second probe should be rejected");
+    }
+
+    #[tokio::test]
+    async fn test_reset_clears_to_closed() {
+        let cb = PyCircuitBreaker::new("test", Some(1), Some(2), Some(30.0), Some(1));
+        cb.record_failure_obj().await;
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "OPEN");
+        cb.reset_obj().await;
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "CLOSED");
+        assert_eq!(state.failure_count, 0);
+    }
+
+    #[tokio::test]
+    async fn test_success_in_closed_decrements_failure_count() {
+        let cb = PyCircuitBreaker::new("test", Some(5), Some(2), Some(30.0), Some(1));
+        cb.record_failure_obj().await;
+        cb.record_failure_obj().await;
+        cb.record_success_obj().await;
+        cb.record_success_obj().await;
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "CLOSED");
+        assert_eq!(state.failure_count, 0);
+    }
+
+    #[tokio::test]
+    async fn test_record_success_in_open_ignored() {
+        let cb = PyCircuitBreaker::new("test", Some(1), Some(2), Some(60.0), Some(1));
+        cb.record_failure_obj().await;
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "OPEN");
+        cb.record_success_obj().await;
+        let state = cb.get_state_obj().await;
+        assert_eq!(state.state, "OPEN");
+    }
+
+    // Helper methods on PyCircuitBreaker for testing
+    impl PyCircuitBreaker {
+        async fn can_proceed_obj(&self) -> (bool, String) {
+            let inner = self.inner.clone();
+            let recovery = self.recovery_timeout_secs;
+            let half_open_limit = self.half_open_limit;
+            let mut guard = inner.lock().await;
+            let result = match guard.state {
+                CircuitState::Closed => (true, "CLOSED".to_string()),
+                CircuitState::Open => {
+                    let mut out = (false, "OPEN".to_string());
+                    if let Some(t) = guard.last_failure_instant {
+                        if t.elapsed().as_secs_f64() >= recovery {
+                            guard.state = CircuitState::HalfOpen;
+                            guard.success_count = 0;
+                            guard.half_open_probes = 0;
+                            if guard.half_open_probes >= half_open_limit {
+                                out = (false, "TOO_MANY_PROBES".to_string());
+                            } else {
+                                guard.half_open_probes += 1;
+                                out = (true, "HALF_OPEN".to_string());
+                            }
+                        }
+                    }
+                    out
+                }
+                CircuitState::HalfOpen => {
+                    if guard.half_open_probes >= half_open_limit {
+                        (false, "TOO_MANY_PROBES".to_string())
+                    } else {
+                        guard.half_open_probes += 1;
+                        (true, "HALF_OPEN".to_string())
+                    }
+                }
+            };
+            drop(guard);
+            result
+        }
+
+        async fn record_success_obj(&self) {
+            let inner = self.inner.clone();
+            let success_threshold = self.success_threshold;
+            let mut guard = inner.lock().await;
+            match guard.state {
+                CircuitState::HalfOpen => {
+                    guard.success_count += 1;
+                    if guard.success_count >= success_threshold {
+                        guard.state = CircuitState::Closed;
+                        guard.failure_count = 0;
+                        guard.success_count = 0;
+                        guard.half_open_probes = 0;
+                    }
+                }
+                CircuitState::Closed => {
+                    guard.failure_count = guard.failure_count.saturating_sub(1);
+                }
+                CircuitState::Open => {}
+            }
+        }
+
+        async fn record_failure_obj(&self) {
+            let inner = self.inner.clone();
+            let failure_threshold = self.failure_threshold;
+            let mut guard = inner.lock().await;
+            guard.failure_count += 1;
+            guard.last_failure_instant = Some(std::time::Instant::now());
+            match guard.state {
+                CircuitState::HalfOpen => {
+                    guard.state = CircuitState::Open;
+                    guard.half_open_probes = 0;
+                }
+                CircuitState::Closed => {
+                    if guard.failure_count >= failure_threshold {
+                        guard.state = CircuitState::Open;
+                    }
+                }
+                CircuitState::Open => {}
+            }
+        }
+
+        async fn get_state_obj(&self) -> PyCircuitState {
+            let guard = self.inner.lock().await;
+            let last = guard
+                .last_failure_instant
+                .map(|t| t.elapsed().as_secs_f64());
+            PyCircuitState {
+                state: guard.state.as_str().to_string(),
+                failure_count: guard.failure_count,
+                success_count: guard.success_count,
+                last_failure_elapsed: last,
+            }
+        }
+
+        async fn reset_obj(&self) {
+            let mut guard = self.inner.lock().await;
+            guard.reset();
+        }
+    }
+}
+

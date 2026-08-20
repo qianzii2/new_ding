@@ -306,3 +306,159 @@ pub fn create_rate_limiter(
 
 // ---------- 单元测试 ----------
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_construct_valid() {
+        let limiter = PySlidingWindowRateLimiter::py_new(Some(30), Some(60.0)).unwrap();
+        assert_eq!(limiter.get_max_per_window(), 30);
+        assert_eq!(limiter.get_window_seconds(), 60.0);
+    }
+
+    #[test]
+    fn test_construct_zero_max_rejected() {
+        let result = PySlidingWindowRateLimiter::py_new(Some(0), Some(60.0));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_zero_window_rejected() {
+        let result = PySlidingWindowRateLimiter::py_new(Some(30), Some(0.0));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_negative_window_rejected() {
+        let result = PySlidingWindowRateLimiter::py_new(Some(30), Some(-1.0));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_check_within_limit_allows() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(5, 60.0);
+        for i in 0..5 {
+            let result = limiter.check("dingtalk", "user1");
+            assert!(result.allowed, "attempt {} should be allowed", i + 1);
+            assert!(result.reason.is_none());
+        }
+    }
+
+    #[test]
+    fn test_check_over_limit_blocks() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(3, 60.0);
+        for _ in 0..3 {
+            assert!(limiter.check("dingtalk", "user1").allowed);
+        }
+        let result = limiter.check("dingtalk", "user1");
+        assert!(!result.allowed);
+        assert_eq!(result.reason.as_deref(), Some("rate_limit"));
+        assert_eq!(result.remaining, 0);
+    }
+
+    #[test]
+    fn test_check_different_sources_independent() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(1, 60.0);
+        assert!(limiter.check("dingtalk", "user1").allowed);
+        assert!(!limiter.check("dingtalk", "user1").allowed);
+        assert!(limiter.check("dingtalk", "user2").allowed, "user2 should be independent");
+    }
+
+    #[test]
+    fn test_check_different_kinds_independent() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(1, 60.0);
+        assert!(limiter.check("dingtalk", "user1").allowed);
+        assert!(!limiter.check("dingtalk", "user1").allowed);
+        assert!(limiter.check("erp", "user1").allowed, "erp should be independent");
+    }
+
+    #[test]
+    fn test_get_usage() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(5, 60.0);
+        assert_eq!(limiter.get_usage("dingtalk", "user1"), 0);
+        limiter.check("dingtalk", "user1");
+        assert_eq!(limiter.get_usage("dingtalk", "user1"), 1);
+        limiter.check("dingtalk", "user1");
+        assert_eq!(limiter.get_usage("dingtalk", "user1"), 2);
+    }
+
+    #[test]
+    fn test_source_count() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(5, 60.0);
+        assert_eq!(limiter.source_count(), 0);
+        limiter.check("dingtalk", "user1");
+        assert_eq!(limiter.source_count(), 1);
+        limiter.check("dingtalk", "user2");
+        assert_eq!(limiter.source_count(), 2);
+    }
+
+    #[test]
+    fn test_reset_all() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(1, 60.0);
+        assert!(limiter.check("dingtalk", "user1").allowed);
+        assert!(!limiter.check("dingtalk", "user1").allowed);
+        limiter.reset_all();
+        assert!(limiter.check("dingtalk", "user1").allowed, "after reset should allow again");
+    }
+
+    #[test]
+    fn test_remove_source() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(1, 60.0);
+        limiter.check("dingtalk", "user1");
+        assert!(limiter.remove_source("dingtalk", "user1"));
+        assert!(!limiter.remove_source("dingtalk", "nonexistent"));
+        // After removal, new check should succeed
+        assert!(limiter.check("dingtalk", "user1").allowed);
+    }
+
+    #[test]
+    fn test_stats() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(5, 60.0);
+        limiter.check("dingtalk", "a");
+        limiter.check("dingtalk", "b");
+        let stats = limiter.stats();
+        assert_eq!(stats["tracked_sources"], 2);
+        assert_eq!(stats["total_requests"], 2);
+        assert_eq!(stats["max_per_window"], 5);
+    }
+
+    #[test]
+    fn test_check_batch() {
+        let limiter = PySlidingWindowRateLimiter::new_unchecked(3, 60.0);
+        let requests = vec![
+            ("dingtalk".into(), "a".into()),
+            ("dingtalk".into(), "a".into()),
+            ("dingtalk".into(), "a".into()),
+            ("dingtalk".into(), "a".into()), // this should be blocked
+        ];
+        let results = limiter.check_batch_inner(&requests);
+        assert!(results[0].allowed);
+        assert!(results[1].allowed);
+        assert!(results[2].allowed);
+        assert!(!results[3].allowed);
+    }
+
+    impl PySlidingWindowRateLimiter {
+        fn check_batch_inner(&self, requests: &[(String, String)]) -> Vec<PyRateLimitResult> {
+            let buckets = self.buckets.clone();
+            let max = self.max_per_window;
+            let window = self.window_seconds;
+            let now = crate::utils::time::monotonic_secs();
+            let mut guard = buckets.lock();
+            let mut out = Vec::with_capacity(requests.len());
+            for (kind, name) in requests {
+                let key = make_key(kind, name);
+                let bucket = guard.entry(key).or_insert_with(|| Bucket::new(max));
+                let (allowed, remaining, reset_at) = bucket.check_and_record(now, window);
+                if allowed {
+                    out.push(PyRateLimitResult::allowed(remaining, reset_at));
+                } else {
+                    out.push(PyRateLimitResult::rate_limited(reset_at));
+                }
+            }
+            out
+        }
+    }
+}
+

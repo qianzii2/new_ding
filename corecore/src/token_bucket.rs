@@ -269,3 +269,116 @@ pub fn create_token_bucket(
 
 // ---------- 单元测试 ----------
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_construct_valid() {
+        let limiter = PyTokenBucketRateLimiter::py_new(Some(0.5), Some(30)).unwrap();
+        assert_eq!(limiter.get_rate(), 0.5);
+        assert_eq!(limiter.get_capacity(), 30);
+    }
+
+    #[test]
+    fn test_construct_zero_rate_rejected() {
+        let result = PyTokenBucketRateLimiter::py_new(Some(0.0), Some(30));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_zero_capacity_rejected() {
+        let result = PyTokenBucketRateLimiter::py_new(Some(1.0), Some(0));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_construct_negative_rate_rejected() {
+        let result = PyTokenBucketRateLimiter::py_new(Some(-1.0), Some(30));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_check_within_capacity_allows() {
+        let limiter = PyTokenBucketRateLimiter::new_unchecked(1000.0, 5);
+        for i in 0..5 {
+            let result = limiter.check("dingtalk", "user1");
+            assert!(result.allowed, "attempt {} should be allowed", i + 1);
+            assert!(result.reason.is_none());
+        }
+    }
+
+    #[test]
+    fn test_check_over_capacity_blocks() {
+        let limiter = PyTokenBucketRateLimiter::new_unchecked(1000.0, 3);
+        for _ in 0..3 {
+            assert!(limiter.check("dingtalk", "user1").allowed);
+        }
+        let result = limiter.check("dingtalk", "user1");
+        assert!(!result.allowed);
+        assert_eq!(result.reason.as_deref(), Some("rate_limit"));
+        assert_eq!(result.remaining, 0);
+        assert!(result.retry_after.is_some());
+    }
+
+    #[test]
+    fn test_check_different_sources_independent() {
+        let limiter = PyTokenBucketRateLimiter::new_unchecked(1000.0, 1);
+        assert!(limiter.check("dingtalk", "user1").allowed);
+        assert!(!limiter.check("dingtalk", "user1").allowed);
+        assert!(limiter.check("dingtalk", "user2").allowed, "user2 should be independent");
+    }
+
+    #[test]
+    fn test_get_usage_returns_remaining_tokens() {
+        let limiter = PyTokenBucketRateLimiter::new_unchecked(1000.0, 10);
+        assert_eq!(limiter.get_usage("dingtalk", "user1"), 10);
+        limiter.check("dingtalk", "user1");
+        assert_eq!(limiter.get_usage("dingtalk", "user1"), 9);
+    }
+
+    #[test]
+    fn test_source_count() {
+        let limiter = PyTokenBucketRateLimiter::new_unchecked(1000.0, 5);
+        assert_eq!(limiter.source_count(), 0);
+        limiter.check("dingtalk", "user1");
+        assert_eq!(limiter.source_count(), 1);
+    }
+
+    #[test]
+    fn test_reset_all() {
+        let limiter = PyTokenBucketRateLimiter::new_unchecked(1000.0, 1);
+        assert!(limiter.check("dingtalk", "user1").allowed);
+        assert!(!limiter.check("dingtalk", "user1").allowed);
+        limiter.reset_all();
+        assert!(limiter.check("dingtalk", "user1").allowed, "after reset should allow again");
+    }
+
+    #[test]
+    fn test_remove_source() {
+        let limiter = PyTokenBucketRateLimiter::new_unchecked(1000.0, 1);
+        limiter.check("dingtalk", "user1");
+        assert!(limiter.remove_source("dingtalk", "user1"));
+        assert!(!limiter.remove_source("dingtalk", "nonexistent"));
+        assert!(limiter.check("dingtalk", "user1").allowed);
+    }
+
+    #[test]
+    fn test_token_refill_over_time() {
+        // rate=10 tokens/sec, capacity=10
+        let limiter = PyTokenBucketRateLimiter::new_unchecked(10.0, 10);
+        // Consume all tokens
+        for _ in 0..10 {
+            assert!(limiter.check("dingtalk", "user1").allowed);
+        }
+        // Bucket should be empty now
+        let result = limiter.check("dingtalk", "user1");
+        assert!(!result.allowed);
+        assert!(result.retry_after.is_some());
+        // retry_after should be approximately 0.1s (1 token / 10 tokens/sec)
+        let retry = result.retry_after.unwrap();
+        assert!(retry > 0.0);
+        assert!(retry < 1.0);
+    }
+}
+

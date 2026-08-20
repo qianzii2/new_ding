@@ -413,3 +413,47 @@ impl PyRuleEngine {
     }
 
     #[inline]
+    pub(crate) fn eval_hits(
+        &self,
+        text: &str,
+        type_str: &str,
+        msg_kind: Option<&str>,
+        source_kind: Option<&str>,
+        source_name: Option<&str>,
+    ) -> Vec<bool> {
+        let n = self.rules.len();
+        let mut hits = self.result_buffer.clone();
+        hits.resize(n, false);
+        hits.fill(false);
+        let needs_lowercase = self.needs_lowercase;
+        let lowered: std::borrow::Cow<str> = if needs_lowercase {
+            std::borrow::Cow::Owned(crate::utils::fast_ascii_lowercase(text))
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
+        let has_source = source_kind.is_some() || source_name.is_some();
+        for (i, rule) in self.rules.iter().enumerate() {
+            hits[i] = match rule.rule_type {
+                RuleType::Keyword | RuleType::Regex => rule.is_match_text(&lowered, text),
+                RuleType::Type => rule.is_match_type(type_str),
+                RuleType::Source => {
+                    if !has_source {
+                        false
+                    } else {
+                        rule.is_match_source(source_kind, source_name)
+                    }
+                }
+                RuleType::MsgKind => {
+                    msg_kind.map(|k| rule.is_match_msg_kind(k)).unwrap_or(false)
+                }
+            };
+        }
+        hits
+    }
+}
+
+
+#[pyfunction]
+pub fn create_rule_engine() -> PyRuleEngine {
+    PyRuleEngine::new(10_000)
+}
