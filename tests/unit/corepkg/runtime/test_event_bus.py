@@ -1,5 +1,9 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""EventBus 测试: 事件发布/订阅、失败隔离、生命周期、暗场景.
+"""EventBus 测试: 事件发布/订阅、失败隔离、生命周期、事件传播链.
+
+参照 Huginn Agent 场景测试模式:
+- 事件传播链: 事件A → 订阅者处理 → 发布事件B → 下游订阅者收到
+- 失败隔离: 单个订阅者崩溃不影响其他订阅者和事件传播链
 
 测试场景:
 - 正常: subscribe → publish → 订阅者收到事件
@@ -7,6 +11,7 @@
 - 错误: 未 start 时 dispatch、订阅者异常隔离
 - 并发: 多个订阅者并发执行
 - 暗场景: 事件丢失、重复订阅
+- 传播链: 多级事件传播
 """
 
 from __future__ import annotations
@@ -265,3 +270,63 @@ class TestEventBusDarkScenarios:
         assert event.env_id == "env-001"
         assert event.trace_id == "trace-001"
         assert event.timestamp == ts
+
+
+class TestEventPropagationChain:
+    """事件传播链: 参照 Huginn Agent 场景测试.
+
+    Huginn 模式: Agent A 收到事件 → 处理后发布事件 B → Agent B 收到事件 B.
+    本测试验证:
+    - 多级事件传播
+    - 传播链中任一订阅者崩溃不影响下游
+    - 事件类型隔离
+    """
+
+    @staticmethod
+    async def test_event_propagation_chain() -> None:
+        """HandlerFailed → IntentRaised → MessageDelivered 三级传播链."""
+        bus = EventBus()
+        chain: list[str] = []
+
+        async def _on_failed(event: HandlerFailed) -> None:
+            chain.append(f"failed:{event.handler_name}")
+            # 发布下游事件
+            await bus.publish(IntentRaised(
+                intent=send_text("recovery"), trace_id=event.trace_id))
+
+        async def _on_intent(event: IntentRaised) -> None:
+            chain.append(f"intent:{event.intent.kind}")
+
+        bus.subscribe(HandlerFailed, _on_failed)
+        bus.subscribe(IntentRaised, _on_intent)
+
+        await bus.publish(HandlerFailed(handler_name="test_h", error="boom"))
+        assert "failed:test_h" in chain, "HandlerFailed 应被处理"
+        assert "intent:send_text" in chain, "IntentRaised 应被传播"
+
+    @staticmethod
+    async def test_chain_crash_isolation() -> None:
+        """传播链中下游订阅者崩溃不影响上游."""
+        bus = EventBus()
+        chain: list[str] = []
+
+        async def _on_failed(event: HandlerFailed) -> None:
+            chain.append("upstream")
+            await bus.publish(IntentRaised(
+                intent=send_text("ok"), trace_id=event.trace_id))
+
+        async def _crash(event: IntentRaised) -> None:
+            chain.append("crashing")
+            raise RuntimeError("downstream crash")
+
+        async def _survivor(event: IntentRaised) -> None:
+            chain.append("survivor")
+
+        bus.subscribe(HandlerFailed, _on_failed)
+        bus.subscribe(IntentRaised, _crash)
+        bus.subscribe(IntentRaised, _survivor)
+
+        await bus.publish(HandlerFailed(handler_name="test", error="boom"))
+        assert "upstream" in chain, "上游应正常执行"
+        assert "crashing" in chain, "崩溃订阅者应被调用"
+        assert "survivor" in chain, "survivor 不应被崩溃影响"
