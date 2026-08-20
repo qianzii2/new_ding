@@ -95,7 +95,7 @@ app:
 
     @staticmethod
     def test_unknown_field_rejected(tmp_path: Path) -> None:
-        """未知字段被 extra='forbid' 拒绝."""
+        """未知字段被 extra='forbid' 拒绝, 错误信息包含字段路径."""
         yaml_content = """
 app:
   peers: []
@@ -107,8 +107,35 @@ app:
         yaml_file.write_text(yaml_content, encoding="utf-8")
 
         from app.config_loader import load_app_from_yaml
-        with pytest.raises(ConfigLoadError):
+        with pytest.raises(ConfigLoadError) as exc_info:
             load_app_from_yaml(str(yaml_file))
+        # 结构化断言: 错误消息包含字段路径 unknown_field
+        assert "unknown_field" in str(exc_info.value), (
+            f"错误消息应包含字段路径 unknown_field, 实际: {exc_info.value}"
+        )
+
+    @staticmethod
+    def test_unknown_field_rejected_structured(tmp_path: Path) -> None:
+        """未知字段被 extra='forbid' 拒绝, 验证结构化错误路径."""
+        yaml_content = """
+app:
+  peers: []
+  sources: []
+  handlers: []
+  unknown_field: true
+"""
+        yaml_file = tmp_path / "test.yaml"
+        yaml_file.write_text(yaml_content, encoding="utf-8")
+
+        from app.config_loader import load_app_from_yaml
+        try:
+            load_app_from_yaml(str(yaml_file))
+            pytest.fail("应抛出 ConfigLoadError")
+        except ConfigLoadError as e:
+            # ConfigLoadError 包装了 ValidationError
+            assert "unknown_field" in str(e), (
+                f"错误消息应包含字段路径, 实际: {e}"
+            )
 
     @staticmethod
     def test_file_not_found() -> None:

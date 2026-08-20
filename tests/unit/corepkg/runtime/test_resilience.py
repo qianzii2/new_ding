@@ -164,6 +164,26 @@ class TestStateMachine:
         await assert_cb_rejects(cb)
 
     @staticmethod
+    async def test_half_open_concurrent_probe_limit() -> None:
+        """HALF_OPEN 状态并发探针受 half_open_limit 限制 (参照 Resilience4j)."""
+        # half_open_limit=1: 仅允许1个探针通过
+        cb = _make_cb(failure_threshold=1, recovery_timeout_secs=0.0, half_open_limit=1)
+        await cb.record_failure()  # → OPEN
+        # 第一个 can_proceed 触发 HALF_OPEN 转换并允许
+        assert await cb.can_proceed(), "第一个探针应被放行"
+        # 第二个 can_proceed 应被拒绝 (half_open_probes >= limit)
+        assert not await cb.can_proceed(), "达到 half_open_limit 后必须拒绝"
+
+    @staticmethod
+    async def test_half_open_concurrent_probe_limit_5() -> None:
+        """half_open_limit=5 时允许5个并发探针."""
+        cb = _make_cb(failure_threshold=1, recovery_timeout_secs=0.0, half_open_limit=5)
+        await cb.record_failure()  # → OPEN
+        for _ in range(5):
+            assert await cb.can_proceed(), "前5个探针应被放行"
+        assert not await cb.can_proceed(), "第6个探针应被拒绝"
+
+    @staticmethod
     async def test_reset_clears_to_closed() -> None:
         """reset() 后回到 CLOSED, 清除所有计数器."""
         cb = _make_cb(failure_threshold=3)

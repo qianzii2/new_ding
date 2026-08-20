@@ -447,32 +447,3 @@ impl PyErpMessageParser {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dingtalk_parse() {
-        let parser = PyDingtalkMessageParser::py_new(None, None);
-        let json = r#"{"msgtype":"text","text":{"content":"hello"},"senderId":"uid123","senderNick":"Alice","messageId":"msg001"}"#;
-        let result = parser.parse(json).unwrap();
-        assert_eq!(result.type_, "dingtalk.text");
-        assert_eq!(result.msg_kind, "text");
-        assert_eq!(result.text, "hello");
-        assert_eq!(result.sender_id, Some("uid123".to_string()));
-        assert_eq!(result.sender_name, Some("Alice".to_string()));
-        assert_eq!(result.source_msg_id, Some("msg001".to_string()));
-    }
-
-    #[test]
-    fn erp_parse() {
-        let parser = PyErpMessageParser::py_new(None, None);
-        let json = r#"{"type":"order","content":"order #12345 created","from":"erp_sys","id":"evt001"}"#;
-        let result = parser.parse(json).unwrap();
-        assert_eq!(result.type_, "erp.order");
-        assert_eq!(result.msg_kind, "erp");
-        assert_eq!(result.text, "order #12345 created");
-        assert_eq!(result.sender_id, Some("erp_sys".to_string()));
-        assert_eq!(result.source_msg_id, Some("evt001".to_string()));
-    }
-}

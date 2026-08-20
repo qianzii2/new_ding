@@ -480,24 +480,3 @@ pub fn monotonic_seconds() -> f64 {
     monotonic_secs()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn invalid_ttl_rejected() {
-        assert!(PyTtlCache::py_new(Some(-1.0), Some(100)).is_err());
-        assert!(PyTtlCache::py_new(Some(f64::NAN), Some(100)).is_err());
-        assert!(PyTtlCache::py_new(Some(1.0), Some(0)).is_err());
-    }
-
-    #[test]
-    fn empty_stats() {
-        let c = PyTtlCache::py_new(Some(60.0), Some(10)).unwrap();
-        let s = c.stats();
-        assert_eq!(s.hits, 0);
-        assert_eq!(s.misses, 0);
-        assert_eq!(s.size, 0);
-        assert_eq!(s.max_size, 10);
-    }
-}

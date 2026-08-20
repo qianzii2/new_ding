@@ -21,55 +21,50 @@ class TestSenderIntentCollection:
     """Sender 记录 Intent 到缓冲区."""
 
     @staticmethod
-    def test_sender_text_records_intent() -> None:
+    async def test_sender_text_records_intent() -> None:
         """Sender.text() 记录 SendTextIntent."""
         env = Envelope(type="test", text="hello")
         sender = Sender(
             handler_targets=[Target(kind="bot", name="bot1")],
             env=env,
         )
-        # text() 是 async, 但只记录 intent
-        import asyncio
-        asyncio.run(sender.text("hello world"))
+        await sender.text("hello world")
         intents = sender.intents()
         assert len(intents) == 1
         assert intents[0].kind == "send_text"
         assert intents[0].text == "hello world"
 
     @staticmethod
-    def test_sender_image_records_intent() -> None:
+    async def test_sender_image_records_intent() -> None:
         """Sender.image() 记录 SendImageIntent."""
-        import asyncio
         env = Envelope(type="test")
         sender = Sender(
             handler_targets=[Target(kind="bot", name="bot1")],
             env=env,
         )
-        asyncio.run(sender.image("https://example.com/img.png"))
+        await sender.image("https://example.com/img.png")
         intents = sender.intents()
         assert len(intents) == 1
         assert intents[0].kind == "send_image"
         assert intents[0].path_or_url == "https://example.com/img.png"
 
     @staticmethod
-    def test_sender_file_records_intent() -> None:
+    async def test_sender_file_records_intent() -> None:
         """Sender.file() 记录 SendFileIntent."""
-        import asyncio
         env = Envelope(type="test")
         sender = Sender(
             handler_targets=[Target(kind="bot", name="bot1")],
             env=env,
         )
-        asyncio.run(sender.file("/tmp/report.pdf"))
+        await sender.file("/tmp/report.pdf")
         intents = sender.intents()
         assert len(intents) == 1
         assert intents[0].kind == "send_file"
         assert intents[0].path == "/tmp/report.pdf"
 
     @staticmethod
-    def test_sender_multiple_targets() -> None:
+    async def test_sender_multiple_targets() -> None:
         """多个 targets 时, 每个 target 生成一个 Intent."""
-        import asyncio
         env = Envelope(type="test")
         sender = Sender(
             handler_targets=[
@@ -78,22 +73,21 @@ class TestSenderIntentCollection:
             ],
             env=env,
         )
-        asyncio.run(sender.text("hello"))
+        await sender.text("hello")
         intents = sender.intents()
         assert len(intents) == 2
         assert intents[0].target.name == "bot1"
         assert intents[1].target.name == "bot2"
 
     @staticmethod
-    def test_sender_intents_is_copy() -> None:
+    async def test_sender_intents_is_copy() -> None:
         """Sender.intents() 返回拷贝, 修改不影响内部."""
-        import asyncio
         env = Envelope(type="test")
         sender = Sender(
             handler_targets=[Target(kind="bot", name="bot1")],
             env=env,
         )
-        asyncio.run(sender.text("hello"))
+        await sender.text("hello")
         intents = sender.intents()
         intents.clear()  # 修改拷贝
         assert len(sender.intents()) == 1, "修改拷贝不影响内部累积"
@@ -116,36 +110,33 @@ class TestSenderDarkScenarios:
     """Sender 暗场景."""
 
     @staticmethod
-    def test_erp_target_rejects_at() -> None:
+    async def test_erp_target_rejects_at() -> None:
         """ERP target 上调用 at 参数抛出 NotSupportedForErpError."""
-        import asyncio
         env = Envelope(type="test")
         sender = Sender(
             handler_targets=[Target(kind="erp", name="erp1")],
             env=env,
         )
         with pytest.raises(NotSupportedForErpError):
-            asyncio.run(sender.text("hello", at=["user1"]))
+            await sender.text("hello", at=["user1"])
 
     @staticmethod
-    def test_erp_target_rejects_is_at_all() -> None:
+    async def test_erp_target_rejects_is_at_all() -> None:
         """ERP target 上调用 is_at_all 抛出 NotSupportedForErpError."""
-        import asyncio
         env = Envelope(type="test")
         sender = Sender(
             handler_targets=[Target(kind="erp", name="erp1")],
             env=env,
         )
         with pytest.raises(NotSupportedForErpError):
-            asyncio.run(sender.text("hello", is_at_all=True))
+            await sender.text("hello", is_at_all=True)
 
     @staticmethod
-    def test_empty_handler_targets() -> None:
+    async def test_empty_handler_targets() -> None:
         """空 handler_targets 时, intents() 返回空列表."""
-        import asyncio
         env = Envelope(type="test")
         sender = Sender(handler_targets=[], env=env)
-        asyncio.run(sender.text("hello"))
+        await sender.text("hello")
         intents = sender.intents()
         assert len(intents) == 0
 

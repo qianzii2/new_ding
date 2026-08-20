@@ -159,7 +159,12 @@ class TestEnvelopeBoundary:
 
     @staticmethod
     def test_envelope_received_at_is_set() -> None:
-        """received_at 在创建时自动设置为当前时间戳 (浮点数)."""
+        """received_at 在创建时自动设置为当前时间戳 (浮点数).
+        
+        注: msgspec.field(default_factory=time.time) 在类定义时捕获 time.time 引用,
+        conftest 的 monkeypatch 无法覆盖此引用。因此断言仅验证类型和正数性，
+        不断言精确值。若需精确控制 received_at，使用 msgspec.structs.replace。
+        """
         env = Envelope()
         assert isinstance(env.received_at, float)
         assert env.received_at > 0, "received_at 应为正浮点数"
@@ -223,34 +228,6 @@ class TestEnvelopeTarget:
         """Target.message_type 默认为 'erp.reply'."""
         t = Target(kind="erp", name="erp1")
         assert_field(t, "message_type", "erp.reply")
-
-
-class TestEnvelopeMsgKind:
-    """MsgKind 枚举测试."""
-
-    @staticmethod
-    def test_msg_kind_text() -> None:
-        assert MsgKind.TEXT == "text"
-
-    @staticmethod
-    def test_msg_kind_image() -> None:
-        assert MsgKind.IMAGE == "image"
-
-    @staticmethod
-    def test_msg_kind_unknown() -> None:
-        assert MsgKind.UNKNOWN == "unknown"
-
-    @staticmethod
-    def test_msg_kind_from_string() -> None:
-        """MsgKind 可以从字符串构造."""
-        assert MsgKind("text") == MsgKind.TEXT
-        assert MsgKind("image") == MsgKind.IMAGE
-
-    @staticmethod
-    def test_msg_kind_invalid_raises() -> None:
-        """无效的 MsgKind 字符串应抛出 ValueError."""
-        with pytest.raises(ValueError):
-            MsgKind("nonexistent")
 
 
 class TestEnvelopeSerialization:

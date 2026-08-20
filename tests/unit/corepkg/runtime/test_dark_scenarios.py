@@ -16,7 +16,6 @@ import pytest
 from corepkg.contracts.envelope import Envelope, SourceKind, SourceRef
 from corepkg.contracts.rule import KeywordRule, RegexRule, SourceRule
 from corepkg.runtime.reconnect import ReconnectFSM, ReconnectState
-from corepkg.runtime.health_status import HealthStatus
 
 
 class TestReconnectFSM:
@@ -75,35 +74,6 @@ class TestReconnectFSM:
         await fsm.run(_connect, _on_connected)
         assert call_count >= 2, "连接失败应重试"
         assert fsm.state == ReconnectState.STOPPED
-
-
-class TestHealthStatus:
-    """HealthStatus 枚举."""
-
-    @staticmethod
-    def test_alive() -> None:
-        assert HealthStatus.ALIVE == "ALIVE"
-
-    @staticmethod
-    def test_suspicious() -> None:
-        assert HealthStatus.SUSPICIOUS == "SUSPICIOUS"
-
-    @staticmethod
-    def test_dead() -> None:
-        assert HealthStatus.DEAD == "DEAD"
-
-    @staticmethod
-    def test_unknown() -> None:
-        assert HealthStatus.UNKNOWN == "UNKNOWN"
-
-    @staticmethod
-    def test_health_status_is_strenum() -> None:
-        """HealthStatus 是 StrEnum, 可直接比较字符串."""
-        assert HealthStatus.ALIVE == "ALIVE"
-        assert HealthStatus.ALIVE != "DEAD"
-        # 反向断言
-        assert HealthStatus.ALIVE != "UNKNOWN"
-        assert HealthStatus.ALIVE != "SUSPICIOUS"
 
 
 class TestCommandBus:

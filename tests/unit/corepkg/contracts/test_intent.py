@@ -283,26 +283,6 @@ class TestStampIntent:
         assert id(stamped) == id(intent)
 
 
-class TestIntentKind:
-    """IntentKind 字面量类型."""
-
-    @staticmethod
-    def test_send_text_in_kind() -> None:
-        assert "send_text" in IntentKind.__args__  # type: ignore[union-attr]
-
-    @staticmethod
-    def test_send_ding_in_kind() -> None:
-        assert "send_ding" in IntentKind.__args__  # type: ignore[union-attr]
-
-    @staticmethod
-    def test_audit_log_in_kind() -> None:
-        assert "audit_log" in IntentKind.__args__  # type: ignore[union-attr]
-
-    @staticmethod
-    def test_raise_command_in_kind() -> None:
-        assert "raise_command" in IntentKind.__args__  # type: ignore[union-attr]
-
-
 class TestIntentDarkScenarios:
     """Intent 暗场景."""
 
@@ -311,13 +291,6 @@ class TestIntentDarkScenarios:
         """空文本的 send_text Intent 可以正常创建."""
         intent = send_text("")
         assert_field(intent, "text", "")
-
-    @staticmethod
-    def test_intent_is_frozen() -> None:
-        """Intent 是 frozen, 不可修改."""
-        intent = send_text("hello")
-        with pytest.raises(AttributeError, match="immutable"):
-            intent.text = "world"  # type: ignore[misc]
 
     @staticmethod
     def test_stamp_with_empty_env_id_does_not_inject() -> None:

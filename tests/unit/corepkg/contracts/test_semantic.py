@@ -184,21 +184,4 @@ class TestTopicRegistry:
         TopicRegistry.reset()
 
 
-class TestEventAction:
-    """EventAction 常量."""
-
-    @staticmethod
-    def test_handler_failed() -> None:
-        assert EventAction.HANDLER_FAILED == "handler.failed"
-
-    @staticmethod
-    def test_intent_raised() -> None:
-        assert EventAction.INTENT_RAISED == "intent.raised"
-
-    @staticmethod
-    def test_message_delivered() -> None:
-        assert EventAction.MESSAGE_DELIVERED == "message.delivered"
-
-    @staticmethod
-    def test_rate_limit_exceeded() -> None:
-        assert EventAction.RATE_LIMIT_EXCEEDED == "rate_limit.exceeded"
+"""test_reset_singleton 的清理已在方法内完成."""

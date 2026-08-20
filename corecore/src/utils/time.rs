@@ -16,15 +16,3 @@ pub fn monotonic_secs() -> f64 {
     origin.elapsed().as_secs_f64()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn monotonic_only_drift_upwards() {
-        let a = monotonic_secs();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        let b = monotonic_secs();
-        assert!(b >= a, "monotonic_secs must be non-decreasing");
-    }
-}

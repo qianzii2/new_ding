@@ -163,14 +163,16 @@ class TestEventBusDispatch:
         bus = EventBus()
         await bus.start()
         received: list[HandlerFailed] = []
+        ready = asyncio.Event()
 
         async def _handler(event: HandlerFailed) -> None:
             received.append(event)
+            ready.set()
 
         bus.subscribe(HandlerFailed, _handler)
         bus.dispatch(HandlerFailed(handler_name="test", error="boom"))
-        # 等待异步投递完成
-        await asyncio.sleep(0.1)
+        # 使用 Event 屏障等待异步投递完成，替代 sleep(0.1)
+        await asyncio.wait_for(ready.wait(), timeout=2.0)
         await bus.stop()
         assert len(received) == 1, "dispatch 应投递事件"
 

@@ -78,6 +78,25 @@ class TestGenerationFence:
         cache.complete("k")
         cache.release("k")
 
+    @staticmethod
+    def test_generation_fence_release_then_reclaim() -> None:
+        """release 后新 claim 获得新 generation, 旧 generation 的 complete 无效."""
+        cache = _make_cache()
+        assert cache.claim("k")  # gen=1
+        cache.release("k")       # gen=1 被清除
+        assert cache.claim("k")  # gen=2 新 claim 成功
+        cache.complete("k")      # gen=2 正常完成
+        assert not cache.claim("k"), "completed 后不应再 claim"
+
+    @staticmethod
+    def test_generation_fence_complete_then_release_noop() -> None:
+        """complete 后 release 是 noop, 不影响已完成状态."""
+        cache = _make_cache()
+        assert cache.claim("k")
+        cache.complete("k")
+        cache.release("k")  # 已完成状态不受 release 影响
+        assert not cache.claim("k"), "completed 后 release 不应允许重新 claim"
+
 
 class TestStateChain:
     """状态验证链: 每步操作后验证状态."""
@@ -174,3 +193,34 @@ class TestConcurrency:
         await asyncio.gather(*[_reclaim() for _ in range(8)])
         winners = sum(1 for r in results if r)
         assert winners == 1, "release 后并发 reclaim 应恰好一个成功"
+
+
+class TestTTLExpiry:
+    """TTL 过期回收."""
+
+    @staticmethod
+    def test_ttl_expired_allows_reclaim() -> None:
+        """TTL 过期后 key 可被重新 claim."""
+        import time
+        cache = _make_cache(ttl_s=0)  # TTL=0: 立即过期
+        assert cache.claim("k"), "首次 claim 应成功"
+        cache.complete("k")
+        # TTL=0: 条目已过期, 新 claim 应成功
+        assert cache.claim("k"), "TTL 过期后应可重新 claim"
+
+    @staticmethod
+    def test_ttl_not_expired_blocks_reclaim() -> None:
+        """TTL 未过期时已完成的 key 不可重新 claim."""
+        cache = _make_cache(ttl_s=3600)  # TTL=1小时
+        assert cache.claim("k")
+        cache.complete("k")
+        assert not cache.claim("k"), "TTL 未过期不应重新 claim"
+
+    @staticmethod
+    def test_ttl_expired_processing_becomes_claimable() -> None:
+        """TTL 过期后 processing 状态的 key 可被新 claim."""
+        cache = _make_cache(ttl_s=0)  # TTL=0: 立即过期
+        assert cache.claim("k")
+        # 不 complete, 保持 processing 状态
+        # TTL=0: 条目已过期, 新 claim 应成功
+        assert cache.claim("k"), "TTL 过期后 processing 状态应可被覆盖"
