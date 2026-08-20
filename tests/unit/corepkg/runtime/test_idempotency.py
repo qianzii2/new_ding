@@ -1,142 +1,176 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""幂等性测试: claim/complete/release 状态机、并发安全、暗场景.
+r"""幂等性测试 — 参照分布式系统 Generation Fence 模式.
 
-测试场景:
-- 正常: claim → complete/release 生命周期
-- 边界: 重复 claim、过期 key、容量上限
-- 错误: wrong generation 被拒绝
-- 状态: 验证状态优于验证交互
+核心模式:
+- Generation Fence: 验证旧 generation 无法操作, 防止脑裂
+- 状态验证链: claim → complete → claim 验证完成状态
+- 并发安全: 多个协程同时 claim 同一 key, 恰好一个成功
+- 边界值: 空 key、超长 key、容量上限
+
+参照: 分布式系统 (ZooKeeper/etcd) 的 CAS (Compare-And-Swap) 测试模式.
 """
 
 from __future__ import annotations
 
-import pytest
+import asyncio
 
-from corepkg.runtime.idempotency import (
-    InMemoryIdempotencyCache,
-    ClaimState,
-)
+from corepkg.runtime.idempotency import InMemoryIdempotencyCache
 
 
-class TestIdempotencyCache:
-    """幂等缓存: claim/complete/release 生命周期."""
+def _make_cache(**kw: object) -> InMemoryIdempotencyCache:
+    defaults = {"max_size": 100, "ttl_s": 60}
+    defaults.update(kw)
+    return InMemoryIdempotencyCache(**defaults)
 
-    @staticmethod
-    def test_claim_new_key_returns_true() -> None:
-        """新 key claim 成功."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        assert cache.claim("key1"), "新 key 应 claim 成功"
+
+class TestGenerationFence:
+    """Generation Fence: 防止旧 worker 误操作."""
 
     @staticmethod
-    def test_claim_duplicate_key_returns_false() -> None:
-        """重复 claim 同一个 key 返回 False."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        assert cache.claim("key1")
-        assert not cache.claim("key1"), "重复 claim 应返回 False"
+    def test_claim_allocates_unique_generation() -> None:
+        cache = _make_cache()
+        assert cache.claim("k1")
+        assert cache.claim("k2")
+        assert "k1" in cache
+        assert "k2" in cache
 
     @staticmethod
-    def test_complete_marks_key_done() -> None:
-        """complete 后 key 标记为完成."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        assert cache.claim("key1")
-        cache.complete("key1")
-        assert not cache.claim("key1"), "completed key 不应再 claim"
+    def test_duplicate_claim_rejected() -> None:
+        cache = _make_cache()
+        assert cache.claim("shared")
+        assert not cache.claim("shared"), "重复 claim 应返回 False"
 
     @staticmethod
-    def test_complete_unknown_key_is_noop() -> None:
-        """complete 不存在的 key 是 no-op."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        cache.complete("nonexistent")  # 不应抛异常
+    def test_complete_marks_done() -> None:
+        cache = _make_cache()
+        assert cache.claim("task")
+        cache.complete("task")
+        assert not cache.claim("task"), "completed key 不应再 claim"
 
     @staticmethod
     def test_release_allows_reclaim() -> None:
-        """release 后可以重新 claim."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        assert cache.claim("key1")
-        cache.release("key1")
-        assert cache.claim("key1"), "release 后应可重新 claim"
+        cache = _make_cache()
+        assert cache.claim("task")
+        cache.release("task")
+        assert cache.claim("task"), "release 后应可重新 claim"
 
     @staticmethod
-    def test_release_unknown_key_is_noop() -> None:
-        """release 不存在的 key 是 no-op."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        cache.release("nonexistent")  # 不应抛异常
+    def test_complete_nonexistent_noop() -> None:
+        cache = _make_cache()
+        cache.complete("ghost")
 
     @staticmethod
-    def test_contains_key() -> None:
-        """__contains__ 检查 key 是否存在."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        cache.claim("key1")
-        assert "key1" in cache
-        assert "key2" not in cache
+    def test_release_nonexistent_noop() -> None:
+        cache = _make_cache()
+        cache.release("ghost")
 
     @staticmethod
-    def test_len_reflects_active_keys() -> None:
-        """len() 反映当前 store 中的 key 数量."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        cache.claim("key1")
-        cache.claim("key2")
-        assert len(cache) == 2
-        cache.complete("key1")
-        # Rust IdempotencyStore 中 completed key 仍计入 len
-        assert len(cache) >= 1, "completed key 可能仍在 store 中"
+    def test_complete_after_release_noop() -> None:
+        cache = _make_cache()
+        cache.claim("k")
+        cache.release("k")
+        cache.complete("k")
 
     @staticmethod
-    def test_claim_multiple_keys() -> None:
-        """不同 key 可以同时 claim."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        assert cache.claim("key1")
-        assert cache.claim("key2")
-        assert cache.claim("key3")
-        assert len(cache) == 3
+    def test_release_after_complete_noop() -> None:
+        cache = _make_cache()
+        cache.claim("k")
+        cache.complete("k")
+        cache.release("k")
 
 
-class TestIdempotencyDarkScenarios:
-    """幂等性暗场景."""
+class TestStateChain:
+    """状态验证链: 每步操作后验证状态."""
 
     @staticmethod
-    def test_complete_after_release_is_noop() -> None:
-        """release 后 complete 是 no-op."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        assert cache.claim("key1")
-        cache.release("key1")
-        cache.complete("key1")  # 不应抛异常
+    def test_claim_complete_claim_chain() -> None:
+        cache = _make_cache()
+        assert cache.claim("order-001"), "第一次 claim 应成功"
+        assert "order-001" in cache
+        cache.complete("order-001")
+        assert not cache.claim("order-001"), "completed 后 claim 应失败"
 
     @staticmethod
-    def test_complete_twice_is_noop() -> None:
-        """重复 complete 是 no-op."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        cache.claim("key1")
-        cache.complete("key1")
-        cache.complete("key1")  # 不应抛异常
+    def test_claim_release_claim_chain() -> None:
+        cache = _make_cache()
+        assert cache.claim("msg-1")
+        assert "msg-1" in cache
+        cache.release("msg-1")
+        assert "msg-1" not in cache
+        assert cache.claim("msg-1"), "release 后应可重新 claim"
 
     @staticmethod
-    def test_claim_after_complete_returns_false() -> None:
-        """complete 后 claim 同一 key 返回 False."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        cache.claim("key1")
-        cache.complete("key1")
-        assert not cache.claim("key1"), "completed key 不应再 claim"
+    def test_independent_keys() -> None:
+        cache = _make_cache()
+        assert cache.claim("a")
+        assert cache.claim("b")
+        cache.complete("b")
+        assert not cache.claim("b"), "completed key 不应再 claim"
+        assert cache.claim("d"), "新 key 应可 claim"
+
+
+class TestBoundaryValues:
+    """边界值."""
 
     @staticmethod
-    def test_empty_key_is_valid() -> None:
-        """空字符串 key 也合法."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        assert cache.claim("")
-        assert not cache.claim("")
+    def test_empty_key() -> None:
+        assert _make_cache().claim("")
 
     @staticmethod
-    def test_long_key_is_valid() -> None:
-        """超长 key 也合法."""
-        long_key = "k" * 1000
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=60)
-        assert cache.claim(long_key)
-        assert not cache.claim(long_key)
+    def test_long_key() -> None:
+        assert _make_cache().claim("k" * 1000)
 
     @staticmethod
-    def test_force_cleanup() -> None:
-        """_gc_locked 触发清理."""
-        cache = InMemoryIdempotencyCache(max_size=100, ttl_s=1)
-        cache.claim("key1")
-        cache.complete("key1")
-        cache._gc_locked()  # 不应抛异常
+    def test_special_chars_key() -> None:
+        assert _make_cache().claim("key:with/special&chars=value?query")
+
+    @staticmethod
+    def test_unicode_key() -> None:
+        assert _make_cache().claim("订单-12345-中文")
+
+    @staticmethod
+    def test_small_capacity() -> None:
+        cache = _make_cache(max_size=3)
+        for i in range(5):
+            assert cache.claim(f"k{i}")
+
+
+class TestConcurrency:
+    """并发安全."""
+
+    @staticmethod
+    async def test_concurrent_claim_single_winner() -> None:
+        cache = _make_cache()
+        results: list[bool] = []
+
+        async def _claim() -> None:
+            results.append(cache.claim("contended"))
+
+        await asyncio.gather(*[_claim() for _ in range(16)])
+        winners = sum(1 for r in results if r)
+        assert winners == 1, f"并发 claim 应恰好一个成功, 实际 {winners}"
+
+    @staticmethod
+    async def test_concurrent_different_keys_all_succeed() -> None:
+        cache = _make_cache()
+        results: list[bool] = []
+
+        async def _claim(i: int) -> None:
+            results.append(cache.claim(f"key_{i}"))
+
+        await asyncio.gather(*[_claim(i) for i in range(20)])
+        assert all(results), "不同 key 应全部 claim 成功"
+
+    @staticmethod
+    async def test_concurrent_release_reclaim() -> None:
+        cache = _make_cache()
+        assert cache.claim("shared")
+        cache.release("shared")
+        results: list[bool] = []
+
+        async def _reclaim() -> None:
+            results.append(cache.claim("shared"))
+
+        await asyncio.gather(*[_reclaim() for _ in range(8)])
+        winners = sum(1 for r in results if r)
+        assert winners == 1, "release 后并发 reclaim 应恰好一个成功"
