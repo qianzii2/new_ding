@@ -54,7 +54,14 @@ allowed-confusables = [
     "！",  # FULLWIDTH EXCLAMATION MARK
     "？",  # FULLWIDTH QUESTION MARK
     "、",  # IDEOGRAPHIC COMMA
+    "（",  # FULLWIDTH LEFT PARENTHESIS
+    "）",  # FULLWIDTH RIGHT PARENTHESIS
 ]
+
+[lint.per-file-ignores]
+# 测试文件允许 assert (S101) 和嵌套 with (SIM117)
+# 以及 async 函数不使用 await (RUF029: 因为测试回调需要匹配 async 签名)
+"tests/**/*.py" = ["assert", "multiple-with-statements", "unused-async"]
 [lint.mccabe]
 # 单个函数允许的最大圈复杂度；超过 10 通常意味着应拆分职责或简化分支。
 max-complexity = 10
