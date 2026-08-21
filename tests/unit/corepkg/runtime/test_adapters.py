@@ -156,7 +156,7 @@ class TestReconnectFSMFullFlow:
 
         import asyncio
         async def _run_and_stop() -> None:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)  # yield control: let FSM enter BACKOFF
             fsm.stop()
 
         await asyncio.gather(fsm.run(_connect, _on_connected), _run_and_stop())

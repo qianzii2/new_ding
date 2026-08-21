@@ -26,19 +26,21 @@ exclude = [
 # 只启用项目明确选择的规则族，避免 Ruff 新增规则后无意中扩大门禁范围。
 # 目前没有配置 ignore；下列规则族中的诊断默认全部有效。
 select = [
-    "E",    # pycodestyle 错误：缩进、空白、语法风格等基础规范。
-    "W",    # pycodestyle 警告：容易被忽略但会降低可读性的格式问题。
-    "F",    # Pyflakes：未使用导入、未定义名称等静态错误。
-    "UP",   # pyupgrade：将旧式 Python 写法升级为现代 Python 3.12 写法。
-    "I",    # isort：导入分组、排序和空行规范。
-    "ICN",  # flake8-import-conventions：导入别名和约定用法。
-    "B",    # flake8-bugbear：容易隐藏运行时缺陷的常见代码模式。
-    "C4",   # flake8-comprehensions：列表/集合/字典推导式的简化建议。
-    "SIM",  # flake8-simplify：可简化的条件、控制流和重复结构。
-    "RET",  # flake8-return：返回语句结构和无效返回路径检查。
-    "ISC",  # flake8-implicit-str-concat：隐式字符串拼接风险检查。
-    "PIE",  # flake8-pie：额外的 Python 代码质量和可维护性检查。
-    "RUF",  # Ruff 原生规则：针对 Ruff/Python 特性的补充检查。
+    "E",    # pycodestyle 错误
+    "W",    # pycodestyle 警告
+    "F",    # Pyflakes
+    "UP",   # pyupgrade
+    "I",    # isort
+    "ICN",  # flake8-import-conventions
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+    "RET",  # flake8-return
+    "ISC",  # flake8-implicit-str-concat
+    "PIE",  # flake8-pie
+    "RUF",  # Ruff 原生规则
+    "S",    # flake8-bandit: 安全静态检查 (P0-04 安全扫描)
+    "TRY",  # tryceratops: 异常处理检查 (P1-01 错误路径)
 ]
 # 在中英文混排的代码中,全角括号、逗号、冒号、分号、句号、感叹号、问号、
 # 顿号、破折号、省略号都是中文文本中的正常用法,不应被 Ruff 标记为

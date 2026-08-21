@@ -96,15 +96,6 @@ class TestCircuitBreakerBoundary:
         await cb.reset()
         assert await cb.can_proceed(), "reset 后应恢复 CLOSED"
 
-    @pytest.mark.asyncio
-    async def test_circuit_breaker_name(self):
-        """熔断器 name 属性."""
-        cb = CircuitBreaker(
-            name="my_breaker",
-            config=CircuitBreakerConfig(failure_threshold=5),
-        )
-        assert cb.name == "my_breaker"
-
 
 # =============================================================================
 # SC-022: 限流器窗口边界
@@ -119,14 +110,6 @@ class TestRateLimiterBoundary:
         from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
         limiter = SlidingWindowRateLimiter(max_per_minute=30, window_seconds=60.0)
         assert limiter.max_per_minute == 30
-
-    @staticmethod
-    def test_sliding_window_max_per_minute_setter():
-        """动态修改限流阈值."""
-        from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
-        limiter = SlidingWindowRateLimiter(max_per_minute=10)
-        limiter.max_per_minute = 20
-        assert limiter.max_per_minute == 20
 
     @staticmethod
     def test_apply_config():
@@ -193,16 +176,6 @@ class TestRetryBackoff:
         assert cfg.calculate_delay(0) >= 0
         assert cfg.calculate_delay(5) >= 0
 
-    @staticmethod
-    def test_retry_config_defaults():
-        """RetryConfig 默认值."""
-        cfg = RetryConfig()
-        assert cfg.max_attempts == 3
-        assert cfg.base_delay == 1.0
-        assert cfg.max_delay == 30.0
-        assert cfg.backoff_factor == 2.0
-        assert cfg.jitter == 0.3
-
 
 # =============================================================================
 # SC-024: NonRetryableError 立即抛出
@@ -210,11 +183,6 @@ class TestRetryBackoff:
 
 class TestNonRetryableError:
     """SC-024: NonRetryableError 不重试."""
-
-    @staticmethod
-    def test_non_retryable_error_is_exception():
-        """NonRetryableError 是 Exception 子类."""
-        assert issubclass(NonRetryableError, Exception)
 
     @pytest.mark.asyncio
     async def test_non_retryable_error_not_retried(self):
@@ -259,29 +227,3 @@ class TestNonRetryableError:
         result = await with_retry(success_fn, config=RetryConfig(max_attempts=3))
         assert result == "ok"
         assert call_count == 1
-
-
-# =============================================================================
-# CircuitBreakerConfig
-# =============================================================================
-
-class TestCircuitBreakerConfig:
-    """CircuitBreakerConfig 默认值."""
-
-    @staticmethod
-    def test_default_config():
-        cfg = CircuitBreakerConfig()
-        assert cfg.failure_threshold == 5
-        assert cfg.success_threshold == 2
-        assert cfg.recovery_timeout == 30.0
-
-    @staticmethod
-    def test_custom_config():
-        cfg = CircuitBreakerConfig(
-            failure_threshold=10,
-            success_threshold=3,
-            recovery_timeout=60.0,
-        )
-        assert cfg.failure_threshold == 10
-        assert cfg.success_threshold == 3
-        assert cfg.recovery_timeout == 60.0

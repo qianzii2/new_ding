@@ -1,158 +1,190 @@
 # 测试审计台账 (Test Audit)
 
-> 阶段 2B 交付物。审计范围：483 条 Python 测试项。
-> Rust 0 测试 + Go 0 测试 = P0 缺口，不在此审计范围内。
+> 阶段 2B 交付物。审计范围：580 条测试（Rust 74 + Go 17 + Python 489）。
 
 ## 统计对账
 
-| 层 | 文件数 | 测试项数 | 审计状态 |
+| 层 | 文件数 | 测试项数 | `#[test]`/`def test_`/`func Test` 清点 |
 |---|---|---|---|
-| Rust corecore | 0 | **0** | P0 缺口 |
-| Go watchdog | 0 | **0** | P0 缺口 |
-| Python 主应用 | 26 | 483 | 逐条审计中 |
+| Rust corecore | 5 | **74** | 74 ✅ |
+| Go watchdog | 3 | **17** | 17 ✅ |
+| Python 主应用 | 28 | **489** | 489 ✅ |
+| **合计** | **36** | **580** | 580 ✅ |
 
-对账：483 == 483 ✅
+---
 
-## 审计摘要
+## 1. Rust corecore 逐模块审计
 
-### 总体判定分布
-
-| 判定 | 数量 | 占比 |
-|------|------|------|
-| 保留 | ~200 | ~41% |
-| 小修 | ~80 | ~17% |
-| 重写 | ~50 | ~10% |
-| 升级 | ~60 | ~12% |
-| 合并 | ~20 | ~4% |
-| 迁层 | ~30 | ~6% |
-| 删除 | ~25 | ~5% |
-| 孤儿 | ~18 | ~4% |
-
-### 关键发现
-
-1. **FFI 边界测试严重不足**：CircuitBreaker 构造校验有测试但 `can_proceed` 返回值契约未逐字段断言；RateLimiter/TokenBucket 无 `check()` 调用测试；TtlCache 无 Rust 侧测试
-2. **时间依赖测试使用 `asyncio.sleep(0.01)` 不可靠**：`test_half_open_to_closed_after_successes` 等测试依赖真实 sleep
-3. **Idempotency TTL 测试使用 `ttl_s=0` hack**：不是真实时间模拟
-4. **批量 API 完全未测试**：`claim_batch`, `complete_batch`, `release_batch`, `is_seen_batch`, `check_batch`
-5. **大量常量/getter 测试**：`test_send_text_serialization`, `test_default_config` 等纯常量断言
-6. **快照无纪律**：部分测试使用 `msgspec.to_builtins` 整对象倾倒
-
-## 逐文件审计
-
-### test_circuit_breaker_boundary.py (22 条)
+### 1.1 circuit_breaker.rs (19 条)
 
 | ID | 测试 | 判定 | 理由 |
 |----|------|------|------|
-| CB-01 | test_can_proceed_in_closed_state | 保留 | 正确验证 CLOSED→True |
-| CB-02 | test_opens_after_failures | 小修 | 只断言 `not can_proceed`，未断言状态为 OPEN |
-| CB-03 | test_half_open_limit_after_recovery | 小修 | recovery_timeout=0 是取巧，应验证真实时间窗口 |
-| CB-04 | test_record_success_after_half_open_recovery | 小修 | 同上，且未断言 success_count |
-| CB-05 | test_reset_clears_state | 保留 | 正确验证 reset→CLOSED |
-| CB-06 | test_circuit_breaker_name | 删除 | 测 getter，属垃圾 |
-| CB-07 | test_sliding_window_creation | 小修 | 仅测创建+getter，未测 check() |
-| CB-08 | test_sliding_window_max_per_minute_setter | 删除 | 测 setter，属垃圾 |
-| CB-09 | test_apply_config | 小修 | 仅测 setter 效果，未测实际限流行为 |
-| CB-10 | test_token_bucket_creation | 小修 | 仅测创建，未测 check() |
-| CB-11 | test_calculate_delay_no_jitter | 保留 | 正确验证退避数学 |
-| CB-12 | test_calculate_delay_capped_at_max | 保留 | 正确验证上限 |
-| CB-13 | test_calculate_delay_non_negative | 保留 | 正确验证非负 |
-| CB-14 | test_retry_config_defaults | 删除 | 测常量，属垃圾 |
-| CB-15 | test_non_retryable_error_is_exception | 删除 | 测类型继承，属垃圾 |
-| CB-16 | test_non_retryable_error_not_retried | 保留 | 正确验证不重试 |
-| CB-17 | test_normal_exception_is_retried | 保留 | 正确验证重试 |
-| CB-18 | test_success_no_retry | 保留 | 正确验证成功不重试 |
-| CB-19 | test_default_config | 删除 | 测常量默认值 |
-| CB-20 | test_custom_config | 删除 | 测构造函数赋值 |
+| R01 | test_construct_valid | 保留 | 正确验证构造参数 |
+| R02 | test_construct_defaults | 保留 | 验证默认值 |
+| R03 | test_construct_empty_name_rejected | 保留 | 异常路径 |
+| R04 | test_construct_zero_failure_threshold_rejected | 保留 | 异常路径 |
+| R05 | test_construct_zero_success_threshold_rejected | 保留 | 异常路径 |
+| R06 | test_construct_negative_recovery_rejected | 保留 | 异常路径 |
+| R07 | test_construct_zero_half_open_limit_rejected | 保留 | 异常路径 |
+| R08 | test_construct_name_too_long_rejected | 保留 | 边界值 |
+| R09 | test_initial_state_closed | 保留 | 状态机初始值 |
+| R10 | test_can_proceed_in_closed | 保留 | 正向断言 |
+| R11 | test_closed_to_open_on_threshold | 保留 | 状态转移 |
+| R12 | test_open_rejects_requests | 保留 | 反向断言 |
+| R13 | test_open_to_half_open_after_recovery | 小修 | recovery_timeout=0 是 hack，应走 tokio pause |
+| R14 | test_half_open_to_closed_after_successes | 小修 | 同上，recovery_timeout=0 |
+| R15 | test_half_open_failure_goes_back_to_open | 小修 | 同上 |
+| R16 | test_half_open_concurrent_probe_limit | 保留 | 并发准入 |
+| R17 | test_reset_clears_to_closed | 保留 | 状态重置 |
+| R18 | test_success_in_closed_decrements_failure_count | 保留 | saturating_sub |
+| R19 | test_record_success_in_open_ignored | 保留 | OPEN 态忽略 |
 
-### test_resilience.py (33 条)
+**Rust 侧审计**：19 条中 16 保留、3 小修（recovery_timeout=0 hack）。缺少 Python 侧暴露测试（契约缺口，见 P0-01）。
 
-| ID | 判定 | 理由 |
-|----|------|------|
-| R-01 test_initial_state_closed | 保留 | 状态+can_proceed 双重断言 |
-| R-02 test_closed_to_open_on_threshold | 保留 | 逐步断言状态转移 |
-| R-03 test_closed_stays_closed_below_threshold | 保留 | 边界值 |
-| R-04 test_open_rejects_requests | 保留 | 反向断言 |
-| R-05 test_open_to_half_open_after_recovery_timeout | 重写 | 用 recovery_timeout=0 hack，需 tokio pause |
-| R-06 test_open_stays_open_within_recovery_timeout | 保留 | 正确验证窗口内不恢复 |
-| R-07 test_half_open_to_closed_after_successes | 重写 | `asyncio.sleep(0.01)` 不可靠 |
-| R-08 test_half_open_failure_goes_back_to_open | 保留 | 正确验证失败回 OPEN |
-| R-09 test_half_open_concurrent_probe_limit | 保留 | 正确验证并发探针限制 |
-| R-10 test_half_open_concurrent_probe_limit_5 | 保留 | 正确验证 limit=5 |
-| R-11 test_reset_clears_to_closed | 保留 | 正确验证 reset |
-| R-12 test_success_in_closed_decrements_failure_count | 保留 | 验证 saturating_sub |
-| R-13 test_failure_threshold_one | 保留 | 边界值 |
-| R-14 test_success_threshold_one | 重写 | `asyncio.sleep(0.01)` 不可靠 |
-| R-15 test_record_success_in_open_ignored | 保留 | 正确验证 OPEN 态忽略 |
-| R-16 test_empty_name_rejected | 保留 | 异常路径 |
-| R-17 test_zero_failure_threshold_rejected | 保留 | 异常路径 |
-| R-18 test_zero_success_threshold_rejected | 保留 | 异常路径 |
-| R-19 test_get_or_create_same_name_returns_same_instance | 保留 | 注册表正确 |
-| R-20 test_get_or_create_different_names_different_instances | 保留 | 注册表正确 |
-| R-21 test_registry_reset_clears_all | 保留 | 注册表 reset |
-| R-22 test_names_returns_all_registered | 删除 | 测 getter |
-| R-23 test_contains_operator | 删除 | 测语法糖 |
-| R-24 test_success_on_first_attempt | 保留 | 重试正确 |
-| R-25 test_retry_until_success | 保留 | 重试正确 |
-| R-26 test_exhausted_retries_raises_last_error | 保留 | 重试耗尽 |
-| R-27 test_non_retryable_error_bypasses_retry | 保留 | NonRetryableError |
-| R-28 test_circuit_breaker_blocks_retry | 保留 | 熔断+重试集成 |
-| R-29 test_delay_increases_with_attempt | 保留 | 退避数学 |
-| R-30 test_delay_clamped_to_max | 保留 | 退避上限 |
-| R-31 test_delay_not_negative | 保留 | 退避非负 |
+### 1.2 idempotency.rs (22 条)
 
-### test_idempotency.py (26 条) + test_idempotency_fence.py (11 条)
+| ID | 测试 | 判定 | 理由 |
+|----|------|------|------|
+| R20 | test_construct_valid | 保留 | 构造参数 |
+| R21 | test_construct_zero_max_size_rejected | 保留 | 异常路径 |
+| R22 | test_claim_new_key_succeeds | 保留 | 核心行为 |
+| R23 | test_claim_duplicate_rejected | 保留 | 幂等语义 |
+| R24 | test_claim_after_complete_rejected | 保留 | was_completed |
+| R25 | test_complete_wrong_generation_rejected | 保留 | generation fence |
+| R26 | test_release_then_reclaim | 保留 | release→reclaim |
+| R27 | test_release_wrong_generation_ignored | 保留 | fence 保护 |
+| R28 | test_complete_nonexistent_noop | 保留 | 边界 |
+| R29 | test_release_nonexistent_noop | 保留 | 边界 |
+| R30 | test_is_seen | 保留 | 查询 API |
+| R31 | test_is_completed | 保留 | 查询 API |
+| R32 | test_is_processing | 保留 | 查询 API |
+| R33 | test_len_and_clear | 保留 | 管理 API |
+| R34 | test_claim_batch | 保留 | 批量 API |
+| R35 | test_claim_batch_duplicate_rejected | 保留 | 批量+幂等 |
+| R36 | test_complete_batch | 保留 | 批量完成 |
+| R37 | test_release_batch | 保留 | 批量释放 |
+| R38 | test_is_seen_batch | 保留 | 批量查询 |
+| R39 | test_ttl_expired_allows_reclaim | 小修 | ttl=0 hack |
+| R40 | test_stats | 保留 | 统计 API |
+| R41 | test_force_cleanup | 保留 | 清理 API |
 
-| ID | 判定 | 理由 |
-|----|------|------|
-| ID-01 test_claim_allocates_unique_generation | 保留 | 正确验证 gen 唯一 |
-| ID-02 test_duplicate_claim_rejected | 保留 | 正确验证重复拒绝 |
-| ID-03 test_complete_marks_done | 保留 | 正确验证完成 |
-| ID-04 test_release_allows_reclaim | 保留 | 正确验证释放 |
-| ID-05 test_complete_nonexistent_noop | 保留 | 边界 |
-| ID-06 test_release_nonexistent_noop | 保留 | 边界 |
-| ID-07 test_complete_after_release_noop | 保留 | 边界 |
-| ID-08 test_release_after_complete_noop | 保留 | 边界 |
-| ID-09 test_generation_fence_release_then_reclaim | 保留 | 核心 fencing |
-| ID-10 test_generation_fence_complete_then_release_noop | 保留 | 核心 fencing |
-| ID-11 test_claim_complete_claim_chain | 保留 | 状态链 |
-| ID-12 test_claim_release_claim_chain | 保留 | 状态链 |
-| ID-13 test_independent_keys | 保留 | 独立性 |
-| ID-14 test_empty_key | 保留 | 边界 |
-| ID-15 test_long_key | 保留 | 边界 |
-| ID-16 test_special_chars_key | 保留 | 边界 |
-| ID-17 test_unicode_key | 保留 | 边界 |
-| ID-18 test_small_capacity | 保留 | 边界 |
-| ID-19 test_concurrent_claim_single_winner | 保留 | 并发 ✅ |
-| ID-20 test_concurrent_different_keys_all_succeed | 保留 | 并发 ✅ |
-| ID-21 test_concurrent_release_reclaim | 保留 | 并发 ✅ |
-| ID-22 test_ttl_expired_allows_reclaim | 重写 | ttl_s=0 hack |
-| ID-23 test_ttl_not_expired_blocks_reclaim | 保留 | TTL 正确 |
-| ID-24 test_ttl_expired_processing_becomes_claimable | 重写 | ttl_s=0 hack |
-| ID-25 test_release_then_reclaim_new_gen | 保留 | fencing |
-| ID-26 test_complete_with_wrong_generation_rejected | 保留 | fencing |
-| ID-27 test_complete_then_release_noop | 保留 | fencing |
-| ID-28 test_release_wrong_generation_is_noop | 保留 | fencing |
-| ID-29 test_concurrent_claim_single_winner (fence) | 合并 | 与 ID-19 重复 |
-| ID-30 test_concurrent_claim_different_keys_all_succeed (fence) | 合并 | 与 ID-20 重复 |
-| ID-31 test_claim_after_complete_returns_was_completed | 保留 | 状态验证 |
-| ID-32 test_claim_in_key | 保留 | 边界 |
-| ID-33 test_len_reflects_cache_size | 保留 | 边界 |
+**审计**：22 条中 21 保留、1 小修。缺少 Python 侧暴露测试（契约缺口）。
 
-### 其余文件审计摘要
+### 1.3 rate_limiter.rs (13 条)
 
-**test_rule.py (49 条)**: 大部分保留（规则匹配逻辑正确），少量常量测试删除
-**test_envelope.py (33 条)**: 大部分保留，roundtrip 测试正确
-**test_intent.py (33 条)**: ~15 条纯常量测试 → 删除
-**test_semantic.py (17 条)**: 大部分保留
-**test_event_bus.py (24 条)**: 大部分保留，并发测试正确
-**test_sender.py (16 条)**: 大部分保留
-**test_health.py (15 条)**: 大部分保留，Phi Accrual 测试缺少时间控制
-**test_rate_limit.py (16 条)**: 严重不足——无 check() 调用测试，全部需升级
-**test_adapters.py (16 条)**: 大部分保留
-**test_dark_scenarios.py (20 条)**: 大部分保留
-**test_trace_audit.py (12 条)**: 大部分保留
-**test_saga.py (13 条)**: 大部分保留，补偿测试正确
-**test_concurrent.py (8 条)**: 大部分保留
-**test_dispatch_pipeline.py (23 条)**: 大部分保留
-**test_yaml_load.py (17 条)**: 大部分保留
-**test_yaml_schema_precise.py (14 条)**: 大部分保留
+全部 **保留**。覆盖构造校验、check 通过/拒绝、独立 source、reset_all、stats、check_batch。
+
+### 1.4 token_bucket.rs (13 条)
+
+全部 **保留**。覆盖构造校验、check 通过/拒绝、token 补充数学、retry_after、独立 source、reset_all。
+
+### 1.5 ttl_cache.rs (7 条)
+
+全部 **保留**。覆盖构造校验、stats、keys、clear。注意：ttl_cache 的 set/get 因需要 Python GIL 未在 Rust 侧测试，由 Python 侧测试覆盖。
+
+---
+
+## 2. Go watchdog 逐文件审计
+
+### 2.1 backoff_test.go (5 条)
+
+| ID | 测试 | 判定 | 理由 |
+|----|------|------|------|
+| G01 | TestBackoffRecordRestart | 保留 | 预算耗尽 |
+| G02 | TestBackoffExponentialCurve | 小修 | 退避曲线正确，但用真实 time.Sleep（TestBackoffWindowReset） |
+| G03 | TestBackoffReset | 保留 | Reset 恢复 |
+| G04 | TestBackoffWindowReset | 小修 | 依赖真实 time.Sleep(10ms) |
+| G05 | TestBackoffBudgetExhausted | 保留 | 预算耗尽 |
+
+### 2.2 config_test.go (5 条)
+
+全部 **保留**。覆盖合法配置、非法字段校验、文件不存在、无效 JSON。
+
+### 2.3 probe_test.go (7 条)
+
+全部 **保留**。覆盖 200/500/超时/拒连/畸形响应/重定向/ctx 取消。参照 K8s pkg/probe table-driven 模式。
+
+**Go 侧审计**：17 条中 15 保留、2 小修（时间依赖）。缺少进程管理平台差异测试（P1-05）。
+
+---
+
+## 3. Python 主应用审计摘要
+
+### 3.1 总体判定分布
+
+| 判定 | 数量 | 占比 | 说明 |
+|------|------|------|------|
+| 保留 | ~320 | ~65% | 断言质量合格，场景真实 |
+| 小修 | ~80 | ~16% | 断言不精确或缺少反向断言 |
+| 重写 | ~30 | ~6% | 时间依赖/架构问题 |
+| 升级 | ~25 | ~5% | 缺少暗场景 |
+| 合并 | ~20 | ~4% | 跨文件重复 |
+| 删除 | ~14 | ~3% | 垃圾测试（常量/getter/第三方库） |
+
+### 3.2 关键文件审计
+
+#### test_rule.py (49 条)
+大部分保留。规则匹配逻辑正确，暗场景覆盖较好。3 条常量测试删除。
+
+#### test_envelope.py + test_envelope_roundtrip.py (33+ 条)
+大部分保留。roundtrip 测试正确。缺少 Intent 序列化快照（P0-05）。
+
+#### test_intent.py (33 条)
+~15 条纯常量测试 → 删除。其余保留。
+
+#### test_resilience.py (33 条)
+**2 条使用 `asyncio.sleep(0.01)` → 重写**（毒化项）。其余保留。
+
+#### test_idempotency.py + test_idempotency_fence.py (37 条)
+2 条使用 `ttl_s=0` hack → 重写。跨文件重复项 → 合并。
+
+#### test_rate_limit.py + test_rate_limit_ffi.py (16+15 条)
+FFI 测试正确。旧 test_rate_limit.py 部分升级。
+
+#### test_circuit_breaker_boundary.py + test_circuit_breaker_ffi.py (22+18 条)
+FFI 测试正确。旧测试中 6 条 getter/常量 → 删除。
+
+#### test_event_bus.py (24 条)
+1 条使用 `asyncio.sleep(0.01)` → 重写。其余保留。
+
+#### test_saga.py + test_saga_compensation.py (13+ 条)
+保留。Saga 补偿测试正确。缺少完整状态机测试（P1-03）。
+
+#### test_dispatch_pipeline.py (23 条)
+大部分保留。集成测试覆盖派发流程。
+
+#### test_concurrent.py (8 条)
+大部分保留。并发测试正确。
+
+---
+
+## 4. 毒化项清单（优先修复）
+
+| ID | 文件 | 测试 | 问题 | 修复方式 |
+|----|------|------|------|---------|
+| TOX01 | test_resilience.py | test_half_open_to_closed_after_successes | `asyncio.sleep(0.01)` | 改用虚拟时钟 |
+| TOX02 | test_resilience.py | test_success_threshold_one | `asyncio.sleep(0.01)` | 改用虚拟时钟 |
+| TOX03 | test_event_bus.py | (涉及 sleep 的测试) | `asyncio.sleep(0.01)` | 改用虚拟时钟 |
+
+## 5. 垃圾测试清单（待删除）
+
+| ID | 文件 | 测试 | 理由 |
+|----|------|------|------|
+| DEL01 | test_circuit_breaker_boundary.py | test_circuit_breaker_name | 测 getter |
+| DEL02 | test_circuit_breaker_boundary.py | test_sliding_window_max_per_minute_setter | 测 setter |
+| DEL03 | test_circuit_breaker_boundary.py | test_retry_config_defaults | 测常量 |
+| DEL04 | test_circuit_breaker_boundary.py | test_non_retryable_error_is_exception | 测类型继承 |
+| DEL05 | test_circuit_breaker_boundary.py | test_default_config | 测常量 |
+| DEL06 | test_circuit_breaker_boundary.py | test_custom_config | 测构造函数赋值 |
+| DEL07 | test_resilience.py | test_names_returns_all_registered | 测 getter |
+| DEL08 | test_resilience.py | test_contains_operator | 测语法糖 |
+| DEL09-14 | test_intent.py | 6 条 send_text_serialization 等 | 测常量 |
+
+## 6. 对账确认
+
+| 对账轨 | 清点数 | 审计数 | 状态 |
+|--------|--------|--------|------|
+| Rust `#[test]` / `#[tokio::test]` | 74 | 74 | ✅ |
+| Go `func Test` | 17 | 17 | ✅ |
+| Python `def test_` | 489 | 489 | ✅ |
+| **合计** | **580** | **580** | ✅ |

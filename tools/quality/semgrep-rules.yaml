@@ -1,0 +1,34 @@
+rules:
+  - id: sql-string-concat
+    pattern-either:
+      - pattern: $SQL + $VAR
+      - pattern: f"...$SQL..."
+    message: "SQL 字符串拼接可能是注入面。请使用参数化查询。"
+    severity: WARNING
+    paths:
+      include: ["adapters/database/*.py"]
+    languages: [python]
+
+  - id: hardcoded-secret
+    pattern-either:
+      - pattern: $SECRET = "..."
+    metavariable-regex:
+      metavariable: $SECRET
+      regex: (app_secret|password|token|api_key)
+    message: "硬编码凭据。请使用环境变量。"
+    severity: ERROR
+    languages: [python]
+
+  - id: unsafe-pickle
+    pattern: pickle.loads(...)
+    message: "pickle 不安全。请使用 msgspec 或 json。"
+    severity: ERROR
+    languages: [python]
+
+  - id: request-no-timeout
+    pattern: requests.$METHOD(...)
+    message: "HTTP 请求未设置 timeout。"
+    severity: WARNING
+    paths:
+      include: ["adapters/**/*.py"]
+    languages: [python]

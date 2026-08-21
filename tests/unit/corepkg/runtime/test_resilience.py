@@ -13,7 +13,6 @@ r"""熔断器与重试测试 — 参照 Resilience4j CircuitBreakerStateMachineT
 
 from __future__ import annotations
 
-import asyncio
 import time
 
 import pytest
@@ -146,8 +145,7 @@ class TestStateMachine:
         cb = _make_cb(failure_threshold=1, success_threshold=2,
                       recovery_timeout_secs=0.0)
         await cb.record_failure()  # → OPEN
-        await asyncio.sleep(0.01)  # 等待 recovery
-        assert await cb.can_proceed()  # → HALF_OPEN 探针
+        assert await cb.can_proceed()  # → HALF_OPEN 探针 (recovery_timeout=0 立即恢复)
 
         await cb.record_success()  # 1/2
         await cb.record_success()  # 2/2 → CLOSED
@@ -228,7 +226,6 @@ class TestBoundaryConditions:
         cb = _make_cb(failure_threshold=1, success_threshold=1,
                       recovery_timeout_secs=0.0)
         await cb.record_failure()
-        await asyncio.sleep(0.01)
         await cb.can_proceed()
         await cb.record_success()
         await assert_cb_closed(cb)
@@ -305,22 +302,6 @@ class TestRegistry:
         await reg.reset()
         new_cb = reg.get_or_create("a")
         await assert_cb_closed(new_cb)
-
-    @staticmethod
-    def test_names_returns_all_registered() -> None:
-        """names() 返回所有已注册名称."""
-        reg = CircuitBreakerRegistry()
-        reg.get_or_create("a")
-        reg.get_or_create("b")
-        assert set(reg.names()) == {"a", "b"}
-
-    @staticmethod
-    def test_contains_operator() -> None:
-        """支持 `in` 操作符."""
-        reg = CircuitBreakerRegistry()
-        reg.get_or_create("x")
-        assert "x" in reg
-        assert "y" not in reg
 
 
 # =============================================================================

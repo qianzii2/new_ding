@@ -9,10 +9,10 @@ cache-dir = ".cache/ruff"
 
 [tool.mutmut]
 source_paths = ["corepkg/"]
-only_mutate = ["corepkg/contracts/*"]
+only_mutate = ["corepkg/contracts/*", "corepkg/runtime/matching.py", "corepkg/runtime/sender.py", "corepkg/runtime/_orchestration.py", "corepkg/runtime/handler.py", "corepkg/runtime/event.py"]
 also_copy = ["tools/quality/mutmut_pytest.ini"]
 pytest_add_cli_args = ["-c", "tools/quality/mutmut_pytest.ini"]
-pytest_add_cli_args_test_selection = ["tests/unit/corepkg/contracts/"]
+pytest_add_cli_args_test_selection = ["tests/unit/corepkg/contracts/", "tests/unit/corepkg/runtime/"]
 
 [tool.deptry]
 # DEP001 (缺失依赖) 与 DEP003 (传递依赖) 均关闭:
