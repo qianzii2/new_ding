@@ -56,7 +56,7 @@ class _CardAdvancedCapabilityMixin:
             return False
         try:
             if self._card_client is None:
-                self._card_client = card_client.Client(self._token._sdk_config)
+                self._card_client = card_client.Client(self._token.sdk_config)
 
             request = StreamingUpdateRequest(
                 out_track_id=out_track_id,
@@ -105,7 +105,7 @@ class _CardAdvancedCapabilityMixin:
             return False
         try:
             if self._card_client is None:
-                self._card_client = card_client.Client(self._token._sdk_config)
+                self._card_client = card_client.Client(self._token.sdk_config)
 
             request = RegisterCallbackRequest(
                 callback_url=callback_url,
@@ -161,7 +161,7 @@ class _CardAdvancedCapabilityMixin:
             return None
         try:
             if self._card_client is None:
-                self._card_client = card_client.Client(self._token._sdk_config)
+                self._card_client = card_client.Client(self._token.sdk_config)
 
             request = CreateAndDeliverRequest(
                 card_template_id=card_template_id,
@@ -209,7 +209,7 @@ class _CardAdvancedCapabilityMixin:
 
         try:
             if self._card_client is None:
-                self._card_client = card_client.Client(self._token._sdk_config)
+                self._card_client = card_client.Client(self._token.sdk_config)
 
             request = ListTemplateRequest(template_ids=template_ids or [])
             resp = await asyncio.to_thread(
@@ -241,7 +241,7 @@ class _CardAdvancedCapabilityMixin:
 
         try:
             if self._card_client is None:
-                self._card_client = card_client.Client(self._token._sdk_config)
+                self._card_client = card_client.Client(self._token.sdk_config)
 
             request = GetTemplateRequest(template_id=template_id)
             resp = await asyncio.to_thread(

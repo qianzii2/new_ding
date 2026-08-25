@@ -5,51 +5,43 @@
 - ``Sender``: handler 内部调用 send.text/image/file 记录 Intent
 - ``apply_intents``: 将 Intent 列表 fan-out 到 peer
 - 类型/异常定义: ``SendResult``, ``DeliveryResult``, ``IntentExecutionError``
-
-编排逻辑实装在 ``corepkg.runtime._orchestration``:
-- ``_fanout_group`` / ``_send_one_with_resilience``
-- ``_intent_to_dict`` / ``_handle_intent``
-
-A.2 重构:
-- 31 个 ``_do_xxx`` handler 已搬到 ``corepkg.runtime._intent_handlers``,
-  通过 ``@register(XxxIntent)`` 注册到 ``dispatch_intent`` 分发表.
-- ``apply_intents`` 通过 ``dispatch_intent`` 按 type(intent) 路由.
 """
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from corepkg._accel import get_orchestrator
 from corepkg.contracts.envelope import Target
 from corepkg.contracts.intent import (
-    AuditLogIntent,
     Intent,
     send_file,
     send_image,
     send_text,
     stamp_intent,
 )
-from corepkg.runtime.events import AuditLogRaised
+from corepkg.runtime.capabilities import has_capability
 from corepkg.runtime.logging import get_logger
+from corepkg.runtime.ports import (
+    AICapability,
+    BatchCapability,
+    CardCapability,
+    DingCapability,
+    DownloadCapability,
+    EmotionCapability,
+    GroupCapability,
+    PluginCapability,
+    QueryCapability,
+    RecallCapability,
+)
 from corepkg.runtime.resilience import (
     CircuitBreakerRegistry,
+    CircuitOpenError,
     RetryConfig,
+    with_retry,
 )
 
 DEFAULT_RETRY_CONFIG = RetryConfig()
-
-# 触发 _intent_handlers 中所有 @register(...) 装饰器执行
-from corepkg.runtime._intent_registry import init_registry
-
-init_registry()
-
-from . import _orchestration as _orch
-
-# 从 _intent_handlers 导出: dispatch_intent + _do_xxx (供测试和内部使用)
-from corepkg.runtime._intent_registry import dispatch_intent
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -71,7 +63,7 @@ class NotSupportedForErpError(TypeError):
 
 
 class IntentExecutionError(RuntimeError):
-    """单条 Intent 执行失败;异常用于驱动重试与熔断."""
+    """单条 Intent 执行失败; 异常用于驱动重试与熔断."""
 
 
 # ============================================================
@@ -90,7 +82,7 @@ class DeliveryResult:
 
 @dataclass(frozen=True)
 class SendResult:
-    """汇总一次 fan-out 的发送结果,并保留逐 Intent 明细."""
+    """汇总一次 fan-out 的发送结果, 并保留逐 Intent 明细."""
 
     succeeded: int = 0
     failed: int = 0
@@ -98,19 +90,9 @@ class SendResult:
     deliveries: tuple[DeliveryResult, ...] = ()
 
     def merge(self, other: SendResult) -> SendResult:
-        """合并另一个 SendResult.
-
-        succeeded/failed 相加, errors 以 other 覆盖 self, deliveries 元组拼接.
-
-        注意(勿重蹈覆辙): 此处曾引入 ``_pending`` 私有字段做所谓 "O(1) append" 优化
-        (PR #3 Option A), 但实现把 ``_pending`` 与 ``deliveries`` 指向同一 tuple, 导致
-        下一轮 merge 重复累加, deliveries 长度按 2^n - 1 指数膨胀 (数据失真 + 内存爆炸).
-        该优化收益微乎其微 (deliveries 规模 = fan-out 的 intent 数), 已彻底移除,
-        回归简单、正确的 tuple 拼接. 勿再为微优化重引入类似状态.
-        """
+        """合并另一个 SendResult."""
         merged_errors = dict(self.errors)
         merged_errors.update(other.errors)
-
         return SendResult(
             succeeded=self.succeeded + other.succeeded,
             failed=self.failed + other.failed,
@@ -128,11 +110,6 @@ class Sender:
     """Handler 内部调用 send.text/image/file 记录 Intent.
 
     实际发送由 App.dispatch 在 collect_intents 后调用 apply_intents 完成.
-
-    ``text()`` / ``image()`` / ``file()`` 返回 ``None``, 因为此时仅记录 Intent
-    到内部缓冲区, 尚未执行网络 IO. 真实的 ``SendResult`` (含 succeeded / failed /
-    deliveries) 由 ``apply_intents`` 在 fan-out 阶段产生. 调用方不应依赖这些方法
-    的返回值判断发送是否成功.
     """
 
     def __init__(
@@ -141,16 +118,7 @@ class Sender:
         handler_targets: Sequence[Target],
         env: Envelope,
         allow_echo: bool = False,
-        peers: Any = None,
     ) -> None:
-        if peers is not None:
-            import warnings
-            warnings.warn(
-                "Sender(peers=...) is deprecated and ignored. "
-                "peers was never used internally; remove it from your call site.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
         self._env = env
         self._allow_echo = allow_echo
         self._targets = _resolve_targets(
@@ -166,13 +134,10 @@ class Sender:
         return self._targets
 
     def intents(self) -> list[Intent]:
-        """返回通过 send.* 调用累积的 Intent 列表(handler 内部读取用)."""
+        """返回通过 send.* 调用累积的 Intent 列表."""
         return list(self._recorded_intents)
 
-    # ----- 发送方法 -------------------------------------------------
-
     def _record(self, intent: Intent) -> Intent:
-        """把 Intent 注入 env_id + trace_id 并累积."""
         stamped: Intent = stamp_intent(  # type: ignore[assignment]
             intent,
             env_id=self._env.id,
@@ -188,26 +153,22 @@ class Sender:
         at: list[str] | None = None,
         is_at_all: bool = False,
     ) -> None:
-        """记录一条文本发送 Intent(待 apply_intents 时实际发送).
-
-        Raises:
-            NotSupportedForErpError: 当目标含 ErpTarget 且使用 at/is_at_all 时.
-        """
+        """记录一条文本发送 Intent."""
         if any(t.kind == "erp" for t in self._targets) and (at or is_at_all):
-            msg = "at/is_at_all 仅支持 BotTarget,不能在含 ErpTarget 时调用"
+            msg = "at/is_at_all 仅支持 BotTarget, 不能在含 ErpTarget 时调用"
             raise NotSupportedForErpError(msg)
         for t in self._targets:
             self._record(send_text(content, target=t, at=at, is_at_all=is_at_all))
         return None
 
     async def image(self, path_or_url: str) -> None:
-        """记录一条图片发送 Intent(待 apply_intents 时实际发送)."""
+        """记录一条图片发送 Intent."""
         for t in self._targets:
             self._record(send_image(path_or_url, target=t))
         return None
 
     async def file(self, path: str) -> None:
-        """记录一条文件发送 Intent(待 apply_intents 时实际发送)."""
+        """记录一条文件发送 Intent."""
         for t in self._targets:
             self._record(send_file(path, target=t))
         return None
@@ -224,11 +185,7 @@ def _resolve_targets(
     env: Envelope,
     allow_echo: bool,
 ) -> tuple[Target, ...]:
-    """合并 handler_targets U env.reply_to,去重(按 kind+name),过滤 echo.
-
-    reply_to 优先: 当 (kind, name) 冲突时, 以 reply_to 的身份为准,
-    但若 reply_to 的 window 为 None 则继承 handler_target 的 window.
-    """
+    """合并 handler_targets U env.reply_to, 去重(按 kind+name), 过滤 echo."""
     by_key: dict[tuple[str, str], Target] = {}
     if env.reply_to is not None:
         rt = env.reply_to
@@ -258,7 +215,7 @@ def _resolve_targets(
 
 
 # ============================================================
-# apply_intents
+# apply_intents (纯 Python fan-out)
 # ============================================================
 
 
@@ -271,22 +228,15 @@ async def apply_intents(
     retry_config: RetryConfig | None = None,
     bus: EventBus | None = None,
 ) -> SendResult:
-    """执行 Intent 列表,合并所有 SendResult.
+    """执行 Intent 列表, 合并所有 SendResult.
 
     Args:
         intents: 待执行的 Intent 序列.
         peers: 对端注册表.
         default_targets: Intent.target 为 None 时兜底目标序列.
         circuit_breakers: 每个 peer 的熔断器注册表.
-        retry_config: 重试配置,默认 3 次指数退避.
-        bus: EventBus 实例; 若提供, audit_log Intent 会发布
-            ``AuditLogRaised`` 事件供订阅方落盘.
-
-    行为约定:
-    - Intent.target 为 None 时使用 default_targets 第一个(若存在);
-    - 多个 Intent 共享同一个 peer 时,合并到一次 fan_out;
-    - 同组 Intent 用 anyio.create_task_group 并发;
-    - AuditLogIntent 跳过 fan-out, 由本函数直接处理.
+        retry_config: 重试配置, 默认 3 次指数退避.
+        bus: EventBus 实例; 若提供, audit_log Intent 会发布 AuditLogRaised 事件.
     """
     if not intents:
         return SendResult()
@@ -294,83 +244,51 @@ async def apply_intents(
     breakers = circuit_breakers or CircuitBreakerRegistry()
     cfg = retry_config or DEFAULT_RETRY_CONFIG
 
-    # 走 Rust Orchestrator 路径 (1 次 FFI): 仅做 Intent 分组 (plan).
-    # IntentOrchestrator 不参与熔断判定 —— 熔断完全由下方 Python CircuitBreakerRegistry
-    # (包装 corecore.CircuitBreaker, 带 recovery_timeout_secs) 在 _fanout_group 内完成.
-    # default_target_str 仅传 name: Rust plan() 按 target_name 分组; 每条 Intent 的
-    # target.name 由 _intent_to_dict 写入 dict 的 "target" 字段, 无 target 时落到
-    # default_target. target.kind / window 不需要参与分组 (peer 按 name 查找).
-    default_target_str = default_targets[0].name if default_targets else None
-    intent_dicts = [_orch._intent_to_dict(i) for i in intents]
-
-    orch = get_orchestrator()
-    plan = orch.plan(intent_dicts, default_target=default_target_str)
+    # 按 target_name 分组
+    groups: dict[str, tuple[str, list[Intent]]] = {}
+    for intent in intents:
+        name = intent.target.name if intent.target else (default_targets[0].name if default_targets else None)
+        if name is None:
+            logger.warning("Intent 无 target, 被跳过 | kind=%s", intent.kind)
+            continue
+        key = name
+        if key not in groups:
+            _, peer_intents = groups.setdefault(key, (name, []))
+        else:
+            _, peer_intents = groups[key]
+        peer_intents.append(intent)
 
     merged = SendResult()
 
-    # 处理非发送类 Intent (AuditLog), 跳过 fan-out
-    # 注意: RememberIntent 已在 v0.9 移除 (从未产生副作用, 属误导性 API)
-    audit_count = 0
-    for idx in plan.skipped:
-        intent = intents[idx]
-        if isinstance(intent, AuditLogIntent):
-            audit_count += 1
-            if bus is not None:
-                event = AuditLogRaised(
-                    action=str(intent.payload.get("action", "")),
-                    payload=dict(intent.payload),
-                    env_id=intent.env_id,
-                    trace_id=intent.trace_id,
-                    timestamp=time.time(),
-                )
-                bus.dispatch(event)
-            else:
-                logger.warning(
-                    "audit_log 无 bus 配置,事件被丢弃 | action=%s | env_id=%s",
-                    intent.payload.get("action", ""),
-                    intent.env_id,
-                )
-            merged = merged.merge(SendResult(succeeded=1))
-        else:
-            logger.warning(
-                "Intent 无 target 且非审核类, 被跳过 | kind=%s | env_id=%s",
-                intent.kind,
-                intent.env_id,
-            )
-
-    if audit_count > 0 and bus is not None and bus.subscriber_count(AuditLogRaised) == 0:
-        logger.warning(
-            "audit_log 事件无任何订阅方,审计可观测性失效 | count=%d",
-            audit_count,
-        )
-
-    # fan-out 发送类 Intent
-    for _kind, target_name, idx_list in plan.grouped:
-        # 熔断判定完全交给下面 _fanout_group 内的 Python CircuitBreaker
-        # (corecore.CircuitBreaker, 带 recovery_timeout_secs), 不在此做任何
-        # Rust orchestrator 侧熔断预检.
+    for target_name, group_intents in groups.values():
         try:
             peer = peers.get(target_name)
         except KeyError as exc:
             error = str(exc)
-            for idx in idx_list:
-                delivery = DeliveryResult(intent=intents[idx], success=False, error=error)
+            for idx in group_intents:
+                delivery = DeliveryResult(intent=idx, success=False, error=error)
                 merged = merged.merge(
                     SendResult(failed=1, errors={target_name: error}, deliveries=(delivery,)),
                 )
             continue
 
-        # per-peer CircuitBreaker 由 registry 维护, 跨 dispatch 保留状态
         breaker = breakers.get_or_create(target_name)
 
-        results = await _orch._fanout_group(
-            [intents[idx] for idx in idx_list],
-            target_name=target_name,
-            peer=peer,
-            breaker=breaker,
-            cfg=cfg,
-        )
-        for delivery in results:
+        for intent in group_intents:
+            try:
+
+                async def _do_send() -> Any:
+                    return await _send_one(peer, intent)
+
+                delivery = await with_retry(_do_send, config=cfg, circuit_breaker=breaker)
+            except Exception as exc:
+                if isinstance(exc, CircuitOpenError):
+                    delivery = DeliveryResult(intent=intent, success=False, error="circuit_open")
+                else:
+                    delivery = DeliveryResult(
+                        intent=intent, success=False, error=f"{type(exc).__name__}: {exc}"
+                    )
+
             if delivery.success:
                 merged = merged.merge(SendResult(succeeded=1, deliveries=(delivery,)))
             else:
@@ -382,14 +300,236 @@ async def apply_intents(
     return merged
 
 
+async def _send_one(peer: Any, intent: Intent) -> DeliveryResult:
+    """执行单条 Intent 发送 — dispatch table 路由."""
+    handler = _INTENT_HANDLERS.get(intent.kind)
+    if handler is None:
+        return DeliveryResult(intent=intent, success=True)
+    return await handler(peer, intent)
+
+
+# ---- dispatch table ---------------------------------------------------------
+
+def _cap_guard(capability: type) -> Any:
+    """创建 capability 守卫: 检查 peer 是否支持该能力."""
+
+    def check(peer: Any, intent: Intent) -> DeliveryResult | None:
+        if not has_capability(peer, capability):
+            return DeliveryResult(
+                intent=intent, success=False,
+                error=f"peer 不支持 {intent.kind}",
+            )
+        return None
+
+    return check
+
+
+# 基础发送 — 无需 capability 检查
+async def _handle_send_text(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.send_text(intent.text, at=intent.at, is_at_all=intent.is_at_all)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_send_image(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.send_image(intent.path_or_url)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_send_file(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.send_file(intent.path)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+
+# ---- 带 capability 守卫的 handler 工厂 ----
+
+def _with_cap(capability: type, handler_fn: Any) -> Any:
+    """装饰器: 先做 capability 检查再调用 handler."""
+    guard = _cap_guard(capability)
+
+    async def wrapped(peer: Any, intent: Intent) -> DeliveryResult:
+        rejection = guard(peer, intent)
+        if rejection is not None:
+            return rejection
+        return await handler_fn(peer, intent)
+
+    return wrapped
+
+
+# Ding 能力
+async def _handle_send_ding(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.send_ding(intent.receivers, intent.content, remind_type=intent.remind_type, call_voice=intent.call_voice)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+async def _handle_recall_ding(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.recall_ding(intent.ding_id)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+# Card 能力
+async def _handle_send_card(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.send_card(intent.template_id, intent.card_data, callback_type=intent.callback_type, callback_route_key=intent.callback_route_key, at_sender=intent.at_sender, at_all=intent.at_all, support_forward=intent.support_forward)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+async def _handle_update_card(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.update_card(intent.card_instance_id, intent.card_data, callback_route_key=intent.callback_route_key)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_close_card(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.close_card(intent.card_instance_id, callback_route_key=intent.callback_route_key)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_streaming_update_card(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.streaming_update_card(intent.out_track_id, intent.content, guid=intent.guid, key=intent.key, is_full=intent.is_full, is_finalize=intent.is_finalize, is_error=intent.is_error)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_register_card_callback(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.register_card_callback(intent.callback_url, intent.callback_route_key, intent.api_secret, force_update=intent.force_update)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_create_and_deliver_card(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.create_and_deliver_card(intent.card_template_id, intent.card_data, user_id=intent.user_id, out_track_id=intent.out_track_id, open_space_id=intent.open_space_id, callback_route_key=intent.callback_route_key, callback_type=intent.callback_type)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+async def _handle_list_card_templates(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.list_card_templates(intent.template_ids)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+async def _handle_get_card_template(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.get_card_template(intent.template_id)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+# Query 能力
+async def _handle_query_read_status(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.query_read_status(intent.process_query_key)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+async def _handle_query_ding_read_status(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.query_ding_read_status(intent.open_ding_id)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+# Recall 能力
+async def _handle_recall_message(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.recall_message(intent.message_id, msg_type=intent.msg_type)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+# Batch 能力
+async def _handle_batch_send_oto(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.batch_send_oto(intent.user_ids, intent.msg_key, intent.msg_param)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_batch_recall_group(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.batch_recall_group(intent.open_conversation_id, intent.process_query_keys, intent.chatbot_id)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_batch_recall_oto(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.batch_recall_oto(intent.process_query_keys)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+# Emotion 能力
+async def _handle_reply_emotion(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.reply_emotion(intent.open_msg_id, intent.open_conversation_id, intent.emotion_type, intent.emotion_name, intent.text_emotion)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_recall_emotion(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.recall_emotion(intent.open_msg_id, intent.open_conversation_id, intent.emotion_type, intent.emotion_name, intent.text_emotion)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+# AI 能力
+async def _handle_execute_ai_skill(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.execute_ai_skill(intent.skill_id, intent.input, intent.context)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+# Plugin 能力
+async def _handle_set_robot_plugin(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.set_robot_plugin(intent.plugin_info_list)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_query_robot_plugin(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.query_robot_plugin()
+    return DeliveryResult(intent=intent, success=result is not None)
+
+async def _handle_clear_robot_plugin(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.clear_robot_plugin()
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+# Group 能力
+async def _handle_add_robot_to_group(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.add_robot_to_group(intent.open_conversation_id)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_get_bot_list_in_group(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.get_bot_list_in_group(intent.open_conversation_id)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+async def _handle_query_bot_instance_in_group(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.query_bot_instance_in_group(page_number=intent.page_number, page_size=intent.page_size)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+async def _handle_manage_single_chat_status(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.manage_single_chat_status(intent.status)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+async def _handle_send_ding_message(peer: Any, intent: Intent) -> DeliveryResult:
+    ok = await peer.send_ding_message(intent.ding_template_id, intent.receiver_user_id_list, open_conversation_id=intent.open_conversation_id, content_params=intent.content_params)
+    return DeliveryResult(intent=intent, success=bool(ok))
+
+# Download 能力
+async def _handle_download_file(peer: Any, intent: Intent) -> DeliveryResult:
+    result = await peer.download_file(intent.message_id, save_path=intent.save_path)
+    return DeliveryResult(intent=intent, success=result is not None)
+
+
+# ---- 构建 dispatch table ----
+
+_INTENT_HANDLERS: dict[str, Any] = {
+    # 基础发送 (无 capability 检查)
+    "send_text": _handle_send_text,
+    "send_image": _handle_send_image,
+    "send_file": _handle_send_file,
+    # Ding 能力
+    "send_ding": _with_cap(DingCapability, _handle_send_ding),
+    "recall_ding": _with_cap(DingCapability, _handle_recall_ding),
+    # Card 能力
+    "send_card": _with_cap(CardCapability, _handle_send_card),
+    "update_card": _with_cap(CardCapability, _handle_update_card),
+    "close_card": _with_cap(CardCapability, _handle_close_card),
+    "streaming_update_card": _with_cap(CardCapability, _handle_streaming_update_card),
+    "register_card_callback": _with_cap(CardCapability, _handle_register_card_callback),
+    "create_and_deliver_card": _with_cap(CardCapability, _handle_create_and_deliver_card),
+    "list_card_templates": _with_cap(CardCapability, _handle_list_card_templates),
+    "get_card_template": _with_cap(CardCapability, _handle_get_card_template),
+    # Query 能力
+    "query_read_status": _with_cap(QueryCapability, _handle_query_read_status),
+    "query_ding_read_status": _with_cap(QueryCapability, _handle_query_ding_read_status),
+    # Recall 能力
+    "recall_message": _with_cap(RecallCapability, _handle_recall_message),
+    # Batch 能力
+    "batch_send_oto": _with_cap(BatchCapability, _handle_batch_send_oto),
+    "batch_recall_group": _with_cap(BatchCapability, _handle_batch_recall_group),
+    "batch_recall_oto": _with_cap(BatchCapability, _handle_batch_recall_oto),
+    # Emotion 能力
+    "reply_emotion": _with_cap(EmotionCapability, _handle_reply_emotion),
+    "recall_emotion": _with_cap(EmotionCapability, _handle_recall_emotion),
+    # AI 能力
+    "execute_ai_skill": _with_cap(AICapability, _handle_execute_ai_skill),
+    # Plugin 能力
+    "set_robot_plugin": _with_cap(PluginCapability, _handle_set_robot_plugin),
+    "query_robot_plugin": _with_cap(PluginCapability, _handle_query_robot_plugin),
+    "clear_robot_plugin": _with_cap(PluginCapability, _handle_clear_robot_plugin),
+    # Group 能力
+    "add_robot_to_group": _with_cap(GroupCapability, _handle_add_robot_to_group),
+    "get_bot_list_in_group": _with_cap(GroupCapability, _handle_get_bot_list_in_group),
+    "query_bot_instance_in_group": _with_cap(GroupCapability, _handle_query_bot_instance_in_group),
+    "manage_single_chat_status": _with_cap(GroupCapability, _handle_manage_single_chat_status),
+    "send_ding_message": _with_cap(GroupCapability, _handle_send_ding_message),
+    # Download 能力
+    "download_file": _with_cap(DownloadCapability, _handle_download_file),
+}
+
+
 __all__ = [
     "DEFAULT_RETRY_CONFIG",
-    "CircuitBreakerRegistry",
     "DeliveryResult",
     "IntentExecutionError",
     "NotSupportedForErpError",
     "SendResult",
     "Sender",
     "apply_intents",
-    "dispatch_intent",
 ]

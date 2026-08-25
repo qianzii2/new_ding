@@ -1,44 +1,20 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""令牌桶限流器 - 纯 Rust 实现.
-
-本模块完全依赖 corecore Rust 扩展,不包含任何 Python fallback.
-如果 corecore 未正确编译,导入此模块将失败.
-"""
+"""令牌桶限流器 - 纯 Python 实现."""
 
 from __future__ import annotations
 
+import time
+import threading
 from typing import TYPE_CHECKING, Any
-
-# 直接从 corecore 导入 Rust 实现(双探针兼容)
-_RUST_TOKEN_BUCKET: Any = None
-for _candidate in ("TokenBucketRateLimiter", "PyTokenBucketRateLimiter"):
-    try:
-        import corecore as _corecore_mod
-
-        _RUST_TOKEN_BUCKET = getattr(_corecore_mod, _candidate, None)
-        if _RUST_TOKEN_BUCKET is not None:
-            break
-    except ImportError:
-        continue
-
 
 if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
 
 
-# =============================================================================
-# Rust TokenBucketRateLimiter 适配层
-# =============================================================================
-
-
 class TokenBucketRateLimiter:
-    """Rust TokenBucketRateLimiter 的同步兼容包装器.
+    """纯 Python 令牌桶限流器.
 
-    将 Python API (接受 Envelope) 适配到 Rust API (接受 kind, name).
-
-    Attributes:
-        _impl: Rust 限流器实现.
-        _capacity: 桶容量.
+    令牌以恒定速率填充, 桶有容量上限.
     """
 
     def __init__(
@@ -47,69 +23,54 @@ class TokenBucketRateLimiter:
         rate: float = 0.5,
         capacity: int = 30,
     ) -> None:
-        if _RUST_TOKEN_BUCKET is None:
-            msg = "corecore Rust 扩展未正确编译,TokenBucketRateLimiter 不可用"
-            raise ImportError(msg)
-        self._impl = _RUST_TOKEN_BUCKET(rate=rate, capacity=capacity)
+        if rate <= 0:
+            raise ValueError(f"rate must be > 0, got {rate}")
+        if capacity <= 0:
+            raise ValueError(f"capacity must be > 0, got {capacity}")
         self._rate = float(rate)
         self._capacity = capacity
+        self._buckets: dict[str, tuple[float, float]] = {}  # key -> (tokens, last_refill)
+        self._lock = threading.Lock()
 
     def check(
         self,
         env: Envelope,
     ) -> tuple[bool, str | None]:
-        """判断 envelope 是否允许通过.
-
-        Args:
-            env: envelope.
-
-        Returns:
-            tuple[bool, str | None]: (allow, reason); reason 在拒绝时为 "rate_limit".
-        """
+        """判断 envelope 是否允许通过."""
         if env.source is None:
             return True, None
-        result = self._impl.check(env.source.kind.value, env.source.name)
-        if result.allowed:
-            return True, None
-        return False, result.reason
+
+        key = f"{env.source.kind.value}:{env.source.name}"
+        with self._lock:
+            now = time.time()
+
+            tokens, last_refill = self._buckets.get(key, (float(self._capacity), now))
+            elapsed = now - last_refill
+            tokens = min(float(self._capacity), tokens + elapsed * self._rate)
+            self._buckets[key] = (tokens, now)
+
+            if tokens < 1.0:
+                return False, "rate_limit"
+
+            self._buckets[key] = (tokens - 1.0, now)
+        return True, None
 
     def apply_config(self, **kwargs: Any) -> None:
-        """应用配置更新, 实现 GuardPillar.apply_config 协议.
-
-        支持的参数:
-            rate (float): 每秒产生 token 数.
-            capacity (int): 桶容量.
-
-        WARNING: 历史 bug 修复 -- 早期版本把 ``rate`` 错写到
-        ``self._capacity`` 字段 (rate=浮点 token/s 与 capacity=整型桶大小互窜).
-        现拆分到 ``self._rate`` / ``self._capacity`` 并下发到 Rust 侧.
-        """
-        if "rate" in kwargs:
-            new_rate = float(kwargs["rate"])
-            self._rate = new_rate
-            setter = getattr(self._impl, "set_rate", None)
-            if callable(setter):
-                setter(new_rate)
-        if "capacity" in kwargs:
-            new_cap = int(kwargs["capacity"])
-            self._capacity = new_cap
-            setter = getattr(self._impl, "set_capacity", None)
-            if callable(setter):
-                setter(new_cap)
+        """应用配置更新."""
+        with self._lock:
+            if "rate" in kwargs:
+                self._rate = float(kwargs["rate"])
+            if "capacity" in kwargs:
+                self._capacity = int(kwargs["capacity"])
 
     def get_usage(self, env: Envelope) -> int:
-        """获取当前使用量.
-
-        Args:
-            env: envelope.
-
-        Returns:
-            int: 已消耗 token 估算值.
-        """
+        """获取当前使用量."""
         if env.source is None:
             return 0
-        remaining = self._impl.get_usage(env.source.kind.value, env.source.name)
-        return max(0, self._capacity - int(remaining))
+        key = f"{env.source.kind.value}:{env.source.name}"
+        with self._lock:
+            tokens, _ = self._buckets.get(key, (float(self._capacity), 0.0))
+            return max(0, self._capacity - int(tokens))
 
 
 def create_limiter(
@@ -117,15 +78,7 @@ def create_limiter(
     rate: float = 0.5,
     capacity: int = 30,
 ) -> TokenBucketRateLimiter:
-    """创建限流器.
-
-    Args:
-        rate: 每秒产生 token 数.
-        capacity: 桶容量.
-
-    Returns:
-        TokenBucketRateLimiter: 限流器实例.
-    """
+    """创建限流器."""
     return TokenBucketRateLimiter(rate=rate, capacity=capacity)
 
 

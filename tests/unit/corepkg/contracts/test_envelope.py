@@ -94,15 +94,12 @@ class TestEnvelopeCreation:
     @staticmethod
     def test_envelope_with_meta() -> None:
         """with_meta() 设置 meta 字段."""
-        from corepkg.contracts.semantic import SemanticTopic
-        meta = SemanticMeta(
-            topic=SemanticTopic(kind="intent", version=1, action="order.query"),
-        )
+        meta = SemanticMeta(topic="order.query")
         env = Envelope()
         updated = env.with_meta(meta)
         assert updated.meta is not None
         assert updated.topic is not None
-        assert_field(updated.topic, "action", "order.query")
+        assert updated.topic == "order.query"
         # 原实例 meta 不变
         assert env.meta is None
 
@@ -115,11 +112,9 @@ class TestEnvelopeCreation:
     @staticmethod
     def test_envelope_topic_property_returns_from_meta() -> None:
         """有 meta 时, topic property 返回 meta.topic."""
-        from corepkg.contracts.semantic import SemanticTopic
-        topic = SemanticTopic(kind="intent", version=1, action="order.query")
-        env = Envelope(meta=SemanticMeta(topic=topic))
+        env = Envelope(meta=SemanticMeta(topic="order.query"))
         assert env.topic is not None
-        assert_field(env.topic, "action", "order.query")
+        assert env.topic == "order.query"
 
 
 class TestEnvelopeBoundary:
@@ -273,20 +268,17 @@ class TestEnvelopeSerialization:
     def test_envelope_roundtrip_with_meta() -> None:
         """带 meta 的 Envelope 序列化往返."""
         import msgspec
-        from corepkg.contracts.semantic import SemanticTopic
         original = Envelope(
             id="test-meta",
             type="order.query",
             text="查询订单",
-            meta=SemanticMeta(
-                topic=SemanticTopic(kind="intent", version=1, action="order.query"),
-            ),
+            meta=SemanticMeta(topic="order.query"),
         )
         encoded = msgspec.json.encode(original)
         decoded = msgspec.json.decode(encoded, type=Envelope)
         assert decoded.meta is not None
         assert decoded.meta.topic is not None
-        assert_field(decoded.meta.topic, "action", "order.query")
+        assert decoded.meta.topic == "order.query"
 
 
 class TestEnvelopeDarkScenarios:

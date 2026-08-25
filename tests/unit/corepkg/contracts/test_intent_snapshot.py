@@ -70,8 +70,14 @@ class TestIntentSerialization:
         assert d["payload"]["order_id"] == "123"
 
     def test_raise_command_roundtrip(self):
-        from corepkg.contracts.commands import CancelOrder
-        cmd = CancelOrder(order_id="42", reason="test")
+        import msgspec
+
+        class FakeCmd(msgspec.Struct):
+            kind: str = "cancel_order"
+            order_id: str = "42"
+            reason: str = "test"
+
+        cmd = FakeCmd()
         i = raise_command(cmd)
         d = self._roundtrip(i)
         assert "command" in d["payload"]

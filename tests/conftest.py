@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import enum
 import time
 import uuid
@@ -453,24 +454,29 @@ class _StubPeer:
     """测试用 Peer, 实现 CoreChannel 协议.
 
     所有 send_* 调用记录到 sent 列表, 供断言验证.
+    sent_event 在每个 send_* 调用时被 set, 供测试同步等待.
     """
     def __init__(self, name: str, kind: str = "bot") -> None:
         self.name = name
         self.kind = kind
         self.sent: list[dict[str, Any]] = []
+        self.sent_event = asyncio.Event()
 
     async def send_text(self, content: str, *, at: list[str] | None = None,
                         is_at_all: bool = False, **kw: Any) -> bool:
         self.sent.append({"method": "send_text", "content": content, "at": at,
                           "is_at_all": is_at_all, "kw": kw})
+        self.sent_event.set()
         return True
 
     async def send_image(self, path_or_url: str, **kw: Any) -> bool:
         self.sent.append({"method": "send_image", "path_or_url": path_or_url, "kw": kw})
+        self.sent_event.set()
         return True
 
     async def send_file(self, path: str, **kw: Any) -> bool:
         self.sent.append({"method": "send_file", "path": path, "kw": kw})
+        self.sent_event.set()
         return True
 
     async def stop(self) -> None:
@@ -509,18 +515,6 @@ def handler_group(event_bus: Any) -> Any:
     """HandlerGroup 含 EventBus."""
     from corepkg.runtime.matching import HandlerGroup
     return HandlerGroup(bus=event_bus)
-
-
-# =============================================================================
-# Trace fixtures
-# =============================================================================
-
-
-@pytest.fixture
-def trace_store(tmp_path: Any) -> Any:
-    """TraceStore 将 trace 写入临时目录."""
-    from corepkg.crosscutting.trace_store import TraceStore
-    return TraceStore(root=str(tmp_path / "traces"), sample_rate=1.0)
 
 
 # =============================================================================

@@ -1,12 +1,9 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""智能路由钩子..
-
-只搭 Protocol + 默认 regex 实现. 不实装 LLM (原 LLMRouterStub 已删除,
-如需接入 LLM, 直接实现 IntentClassifier Protocol 即可).
+"""智能路由钩子 (精简版).
 
 接口:
-- IntentClassifier.classify(env) -> (SemanticTopic | None, float)
-- RegexClassifier: 基于 topic_from_type 文本分类, confidence 1.0 / 0.0 二值
+- IntentClassifier.classify(env) -> (str | None, float)
+- RegexClassifier: 基于文本关键词分类, confidence 1.0 / 0.0 二值
 """
 
 from __future__ import annotations
@@ -15,7 +12,6 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol, runtime_checkable
 
 from corepkg.contracts.envelope import Envelope
-from corepkg.contracts.semantic import SemanticTopic
 from corepkg.runtime.logging import get_logger
 
 logger = get_logger(__name__)
@@ -25,21 +21,20 @@ logger = get_logger(__name__)
 class IntentClassifier(Protocol):
     """语义分类器接口. 返回 (topic, confidence)."""
 
-    async def classify(self, env: Envelope) -> tuple[SemanticTopic | None, float]:
+    async def classify(self, env: Envelope) -> tuple[str | None, float]:
         """对 envelope 做语义分类.
 
         Args:
             env: 待分类的 envelope.
 
         Returns:
-            tuple[SemanticTopic | None, float]: topic 或 None 与置信度 [0, 1].
+            tuple[str | None, float]: topic 字符串或 None 与置信度 [0, 1].
         """
         ...
 
 
-# 工厂别名, 方便测试 / 调用方显式类型化
 ClassifierFn = Callable[
-    [Envelope], "tuple[SemanticTopic | None, float] | Awaitable[tuple[SemanticTopic | None, float]]"
+    [Envelope], "tuple[str | None, float] | Awaitable[tuple[str | None, float]]"
 ]
 
 
@@ -48,12 +43,6 @@ class RegexClassifier:
 
     - 命中 topic 的 keywords 子串 -> 返回 (topic, 1.0)
     - 未命中 -> 返回 (None, 0.0), 调用方退回 Rule 链
-    - threshold 字段仅占位, 业务方在 App.init 注入时可调, 默认 0.7
-
-    Args:
-        threshold: 置信度阈值, 默认 0.7.
-        keywords: action -> 关键词元组 的映射; 为 None 时为空 (无内置业务关键词).
-            业务关键词应由调用方显式注入 (见 ``features.semantic``).
     """
 
     def __init__(
@@ -63,30 +52,19 @@ class RegexClassifier:
         keywords: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         self.threshold = threshold
-        # 默认无业务关键词; 业务关键词由调用方显式注入, 避免平台层硬编码业务领域.
-        # 预 lower 一次, 避免 classify 热路径对每个关键词重复调用 kw.lower().
         raw_keywords = keywords or {}
         self._keywords: dict[str, tuple[str, ...]] = {
             action: tuple(kw.lower() for kw in kws)
             for action, kws in raw_keywords.items()
         }
 
-    async def classify(self, env: Envelope) -> tuple[SemanticTopic | None, float]:
-        """对 envelope 做关键词分类.
-
-        Args:
-            env: 待分类的 envelope.
-
-        Returns:
-            tuple[SemanticTopic | None, float]: 匹配到的 SemanticTopic 或 None,
-            以及置信度 1.0 或 0.0.
-        """
+    async def classify(self, env: Envelope) -> tuple[str | None, float]:
+        """对 envelope 做关键词分类."""
         text = (env.text or "").lower()
         for action, kws in self._keywords.items():
             for kw in kws:
                 if kw in text:
-                    topic = SemanticTopic(kind="intent", version=1, action=action)
-                    return topic, 1.0
+                    return action, 1.0
         return None, 0.0
 
 

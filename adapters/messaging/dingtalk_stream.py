@@ -17,17 +17,12 @@ import dingtalk_stream
 from dingtalk_stream import CallbackHandler
 
 from corepkg.contracts.envelope import Envelope, MsgKind, SemanticMeta, SourceKind, SourceRef, Target
-from corepkg.contracts.semantic import topic_from_type
 from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.source import DispatchFn, Source
 
 logger = get_logger(__name__)
 
-# 时间戳位数阈值
-_TIMESTAMP_DIGITS_SECONDS: int = 10
-_TIMESTAMP_DIGITS_MILLIS: int = 13
-_TIMESTAMP_DIGITS_MICROS: int = 16
 _MSG_DELAY_THRESHOLD: float = 30.0
 
 
@@ -46,10 +41,12 @@ class DingtalkStreamSource(Source):
         name: str,
         app_key: str,
         app_secret: str,
+        shutdown_timeout: float = 10.0,
     ) -> None:
         self.name = name
         self._app_key = app_key
         self._app_secret = app_secret
+        self._shutdown_timeout = shutdown_timeout
         self._queue: asyncio.Queue[dict[str, Any]] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._consumer_task: asyncio.Task[None] | None = None
@@ -149,14 +146,16 @@ class DingtalkStreamSource(Source):
         logger.info("注册卡片回调处理器 | bot=%s | route_key=%s", self.name, route_key)
 
     def _build_envelope(self, raw: dict[str, Any]) -> Envelope:
-        # P1-B: 走 Rust parser 路径 (dict 直传, 无需 JSON 化)
         msgtype = raw.get("msgtype", "")
         text = ""
         content_obj = raw.get("text") or {}
         if isinstance(content_obj, dict):
             text = (content_obj.get("content") or "").strip()
         # 群聊 @机器人 会带 "@机器人名 " 前缀，去掉后 handler 正则才能匹配
+        # 注：钉钉 SDK 始终在 @机器人名 后加空格，此正则假设此行为
         text = re.sub(r"^@\S+\s+", "", text)
+        # 兜底：空格被吃掉的情况（理论上不会发生，但防御性处理）
+        text = re.sub(r"^@\S+", "", text) if text.startswith("@") else text
         kind = _msg_kind(msgtype)
 
         # 构造 reply_to: 复合编码会话信息, 让 BotInstance 能正确路由发送通道
@@ -200,7 +199,7 @@ class DingtalkStreamSource(Source):
             conversation_id=conv_id,
             source_msg_id=raw.get("msgId"),
             trace_id=new_trace_id(),
-            meta=SemanticMeta(topic=topic_from_type("dingtalk.message")),
+            meta=SemanticMeta(topic="dingtalk.message"),
             reply_to=reply_to,
         )
 
@@ -219,18 +218,6 @@ class DingtalkStreamSource(Source):
         if loop is None or queue is None:
             return
 
-        # 注入 DingtalkStreamClient 到 BotInstance（在事件循环线程中执行）
-        try:
-            loop.call_soon_threadsafe(
-                lambda: asyncio.create_task(self._inject_client_to_bot(client))
-            )
-        except Exception as exc:
-            logger.warning(
-                "DingtalkStream %s 注入 client 到 BotInstance 失败 | %s",
-                self.name,
-                exc,
-            )
-
         try:
             adapter = CallbackAdapter(self.name, loop, queue, self._stop_event)
             client.register_callback_handler(
@@ -242,25 +229,6 @@ class DingtalkStreamSource(Source):
             logger.exception("DingtalkStream %s 线程异常", self.name)
             self._stop_event.set()
 
-    async def _inject_client_to_bot(self, client: Any) -> None:
-        """将 DingtalkStreamClient 注入到对应的 BotInstance.
-
-        Args:
-            client: DingTalkStreamClient 实例.
-        """
-        # 延迟一点等待 BotInstance 完全初始化
-        await asyncio.sleep(0.1)
-
-        # 动态导入避免循环依赖
-        from corepkg.runtime.peer import BotInstanceRegistry
-
-        bot = BotInstanceRegistry.instance().get(self.name)
-        if bot is not None:
-            bot.set_dingtalk_stream_client(client)
-            logger.info("DingtalkStreamClient 已注入到 BotInstance | bot=%s", self.name)
-        else:
-            logger.debug("未找到对应的 BotInstance | bot=%s", self.name)
-
     @override
     async def stop(self) -> None:
         self._stop_event.set()
@@ -270,7 +238,13 @@ class DingtalkStreamSource(Source):
                 await self._consumer_task
             self._consumer_task = None
         if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=self._shutdown_timeout)
+            if self._thread.is_alive():
+                logger.warning(
+                    "DingtalkStream %s 线程未在 %.1fs 内退出 | 可能残留",
+                    self.name,
+                    self._shutdown_timeout,
+                )
         self._thread = None
         self._client = None
         self._queue = None
@@ -325,14 +299,15 @@ class CallbackAdapter(CallbackHandler):
         create_at = data.get("createAt", 0)
         ts = int(create_at) if create_at else 0
         if ts > 0:
-            digits = len(str(ts))
-            if digits <= _TIMESTAMP_DIGITS_SECONDS:
-                msg_time = float(ts)
-            elif digits <= _TIMESTAMP_DIGITS_MILLIS:
+            # 时间戳单位检测：与当前时间比较推断单位，避免位数假设随年份变化
+            now = time.time()
+            if ts > now * 1000:          # 毫秒级
                 msg_time = ts / 1000
-            elif digits <= _TIMESTAMP_DIGITS_MICROS:
+            elif ts > now * 100:         # 秒级（10位或11位，2038年后安全）
+                msg_time = float(ts)
+            elif ts > now / 10:          # 微秒级
                 msg_time = ts / 1_000_000
-            else:
+            else:                         # 纳秒级
                 msg_time = ts / 1_000_000_000
         if msg_time is not None and time.time() - msg_time > _MSG_DELAY_THRESHOLD:
             return ack_bad

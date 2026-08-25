@@ -10,8 +10,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from corepkg.contracts.envelope import Target
 from corepkg.contracts.intent import (
     Intent,
@@ -203,8 +201,7 @@ class TestRaiseCommandIntent:
 
     @staticmethod
     def test_create_with_factory() -> None:
-        from corepkg.contracts.commands import CancelOrder
-        cmd = CancelOrder(order_id="12345", reason="测试")
+        cmd = type("FakeCmd", (), {"kind": "cancel_order", "order_id": "12345", "reason": "测试"})()
         intent = raise_command(cmd)
         assert_intent_kind(intent, "raise_command")
         assert intent.payload is not None

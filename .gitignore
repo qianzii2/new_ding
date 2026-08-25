@@ -18,7 +18,6 @@ configs/*.yaml
 
 # 日志与下载
 logs/
-!logs/README.md
 downloads/
 *.log
 
@@ -28,35 +27,19 @@ downloads/
 htmlcov/
 .codegraph/
 
-# pytest 内置 cache（默认目录；当前 pytest.ini 已重定向到 .cache/pytest，但留作兜底）
+# pytest 内置 cache
 .pytest_cache/
-
-# pytest-benchmark 默认 storage 目录（当前 pytest.ini 已指向 .cache/benchmarks，保留兜底）
-.benchmarks/
 
 # IDE
 .idea/
 .vscode/
 *.swp
 
-# Reasonix 工具状态/配置（本地会话产物，不入库）
+# Reasonix 工具状态/配置
 .reasonix/
 reasonix.toml
 
-# Corecore (Rust + Python hybrid)
-corecore/target/
-corecore/Cargo.lock
-corecore/.venv/
-corecore/.benchmarks/
-corecore/dist/
-
-# Corecore benchmark 产物（本地生成的快照/历史，自动忽略避免污染 git status）
-corecore/benchmarks/*_baseline.json
-corecore/benchmarks/*_history.json
-corecore/benchmarks/current_baseline.json
-corecore/benchmarks/init_baseline.json
-
-# 临时源码备份（探索/回滚留下的 .roundN.bak / .tmp 等）
+# 临时源码备份
 *.round0.bak
 *.round*.bak
 *.bak
@@ -64,10 +47,4 @@ corecore/benchmarks/init_baseline.json
 *.orig
 
 # uv
-# 注意: pyproject.toml 目前没有 [project.dependencies]（依赖以 requirements*.txt 为
-# 权威），因此 uv.lock 只会生成残缺的 virtual-only 锁文件，无实际锁定意义。
-# 待依赖迁入 pyproject.toml 并 `uv lock` 后再移除本忽略规则、让 uv.lock 入库。
 uv.lock
-
-# Watchdog 编译产物（二进制不入库，构建命令见 watchdog/README.md）
-watchdog/*.exe

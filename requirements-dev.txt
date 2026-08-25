@@ -1,19 +1,11 @@
 # DingTalk bot 开发与质量检查依赖
 -r requirements.txt
 
-# 项目管理工具（参考版本）
-# uv: https://docs.astral.sh/uv/
-# codegraph: https://github.com/colbymchenry/codegraph
-
 # 静态分析：Ruff 统一负责代码风格、import、安全、复杂度与文档
 ruff
 pyrefly
 pydoclint
 codespell
-
-# 架构与依赖卫生
-import-linter
-deptry
 
 # 安全与供应链审计
 pip-audit

@@ -1,55 +1,20 @@
 # ============================================================
-# 钉钉机器人 - 生产依赖
+# 钉钉机器人 - 生产依赖 (精简版)
 # ============================================================
 # 基础运行时依赖
 msgspec
-pydantic
-pyyaml
-websockets
 anyio
 
 # 钉钉 SDK（消息收发必需）
 alibabacloud-dingtalk
 dingtalk-stream
 
-# Web 服务（ERP Server Source）
-fastapi
-uvicorn
-
-# HTTP 客户端（健康监控必需）
-aiohttp
-aiofiles
+# HTTP 客户端（BotInstance 用 requests.Session）
 requests
+
+# 配置
+pyyaml
 
 # 钉钉 SDK 的直接导入依赖
 alibabacloud-tea-openapi
 alibabacloud-tea-util
-
-# 链路追踪
-opentelemetry-api
-opentelemetry-sdk
-
-# 数据库
-aiomysql
-asyncpg
-
-# ============================================================
-# 网页爬虫
-# ============================================================
-# Playwright 核心
-playwright
-
-# 网页解析
-selectolax
-
-# 验证码识别
-ddddocr
-
-# 数据管理
-duckdb
-polars
-
-# ============================================================
-# 监控前端
-# ============================================================
-streamlit

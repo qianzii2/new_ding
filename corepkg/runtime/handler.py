@@ -44,9 +44,6 @@ class HandlerSpec:
     priority: int
     block: bool
     allow_echo: bool = False
-    # 标记该 handler 是否触发 Workflow 执行.
-    is_workflow: bool = False
-    workflow_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -73,8 +70,6 @@ class HandlerConfigError(ValueError):
 
     _messages: ClassVar[dict[str, str]] = {
         "rules_empty": "@handler 规则不能为空",
-        "workflow_block_must_be_true": "is_workflow=True 要求 block=True(工作流自行管理生命周期)",
-        "workflow_name_required": "is_workflow=True 要求设置 workflow_name",
     }
 
 
@@ -146,8 +141,6 @@ def handler(
     priority: int = 100,
     block: bool = True,
     allow_echo: bool = False,
-    is_workflow: bool = False,
-    workflow_name: str | None = None,
 ) -> Callable[[Any], Any]:
     """注册 handler 的装饰器..
 
@@ -161,26 +154,16 @@ def handler(
         priority: 优先级,默认 100.
         block: 是否阻塞后续 handler.
         allow_echo: 是否允许回声到原 source.
-        is_workflow: 是否为工作流 handler.
-        workflow_name: 工作流 handler 的 workflow 名称.
 
     Returns:
         装饰器将 ``__handler_spec__`` 附加到目标类或函数并原样返回.
 
     Raises:
-        HandlerConfigError: ``rules`` 为空,或 ``is_workflow=True`` 违反约束
-            (block 必须为 True,workflow_name 必须提供).
+        HandlerConfigError: ``rules`` 为空.
     """
     if not rules:
         rules_empty_code = "rules_empty"
         raise HandlerConfigError(rules_empty_code)
-    if is_workflow:
-        if not block:
-            workflow_block_code = "workflow_block_must_be_true"
-            raise HandlerConfigError(workflow_block_code)
-        if not workflow_name:
-            workflow_name_code = "workflow_name_required"
-            raise HandlerConfigError(workflow_name_code)
 
     def decorator(target: Any) -> Any:
         resolved_name = name or _infer_name(target)
@@ -205,8 +188,6 @@ def handler(
             priority=priority,
             block=block,
             allow_echo=allow_echo,
-            is_workflow=is_workflow,
-            workflow_name=workflow_name,
         )
         target.__handler_spec__ = spec
         logger.debug(

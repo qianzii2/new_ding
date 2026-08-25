@@ -131,7 +131,7 @@ class _CardCapabilityMixin:
         """通过 card_1_0 SDK 发送卡片."""
         # 懒加载 card_1_0 SDK 客户端
         if self._card_client is None:
-            self._card_client = card_client.Client(self._token._sdk_config)
+            self._card_client = card_client.Client(self._token.sdk_config)
 
         # 构建请求
         request = card_models.CreateAndDeliverRequest(
@@ -212,7 +212,7 @@ class _CardCapabilityMixin:
         try:
             # 懒加载 card_1_0 SDK 客户端
             if self._card_client is None:
-                self._card_client = card_client.Client(self._token._sdk_config)
+                self._card_client = card_client.Client(self._token.sdk_config)
 
             request = UpdateCardRequest(
                 out_track_id=card_instance_id,
@@ -258,7 +258,7 @@ class _CardCapabilityMixin:
         try:
             # 懒加载 card_1_0 SDK 客户端
             if self._card_client is None:
-                self._card_client = card_client.Client(self._token._sdk_config)
+                self._card_client = card_client.Client(self._token.sdk_config)
 
             request = CloseTopCardRequest(
                 out_track_id=card_instance_id,

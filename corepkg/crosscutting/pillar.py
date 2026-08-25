@@ -23,7 +23,6 @@ from corepkg.runtime.peer import PeerRegistry
 if TYPE_CHECKING:
     from corepkg.contracts.envelope import Envelope
     from corepkg.contracts.intent import Intent
-    from corepkg.contracts.semantic import SemanticTopic
 
 
 # ---------- Pillar Context ----------
@@ -146,12 +145,12 @@ class AuditPillar(Protocol):
 
 
 class TopicRouterPillar(Protocol):
-    """基于 SemanticTopic 的 handler 预筛.
+    """基于 topic 字符串的 handler 预筛.
 
     resolve 返回 None 表示"该 topic 不参与路由", 调用方退回 Rule 链全匹配.
     """
 
-    def resolve(self, topic: SemanticTopic | None) -> list[Any] | None:
+    def resolve(self, topic: str | None) -> list[Any] | None:
         """根据 topic 返回候选 handler 列表; None 表示不参与路由."""
         ...
 
@@ -199,10 +198,6 @@ class Container:
 
     def __post_init__(self) -> None:
         """初始化 handlers; 延迟 import 是为了避免循环依赖."""
-        # dispatch_evt 默认 None: 由 App.after_container() 通过 set_dispatch_evt() 注入.
-        # 历史上 ``App._container`` 走 ``self.container.handlers._dispatch_evt = ...`` 这种
-        # 戳私有属性的写法; 现在通过 :meth:`set_dispatch_evt` 公开 API, 防止后续 refactor
-        # 把 ``_dispatch_evt`` 重命名/移除时把 App 一起拖崩.
         object.__setattr__(self, "handlers", HandlerGroup(bus=self.bus))
 
     trace: TracePillar | None = None
@@ -310,21 +305,6 @@ class Container:
             msg = f"pillar {name!r} 未安装"
             raise RuntimeError(msg)
         return v
-
-    def set_dispatch_evt(self, dispatch_evt: Any) -> None:
-        """把 App 的事件回调注入到 ``self.handlers``, 取代戳私有属性.
-
-        历史: 旧 ``App._container`` 走 ``self.container.handlers._dispatch_evt = ...``
-        这种方式直接戳 ``_HandlerGroup._dispatch_evt``. 现在 App 持有事件回调
-        句柄, 通过 ``HandlerGroup.set_dispatch_evt`` 公开方法注入,
-        内部属性重命名/重构时不再牵连 App.
-
-        Args:
-            dispatch_evt: App._emit 风格的回调, 接收事件对象, 在 App 任务生命周期
-                内被调用.
-        """
-        self.handlers.set_dispatch_evt(dispatch_evt)
-
 
 __all__ = [
     "AuditPillar",

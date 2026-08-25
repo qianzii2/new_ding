@@ -7,8 +7,6 @@ B.4 重构: 钉钉 Bot 拆包, _BotInstance 移到此文件作为骨架,
 
 from __future__ import annotations
 
-import asyncio
-import json
 import pathlib
 from typing import Any
 
@@ -25,17 +23,10 @@ from alibabacloud_dingtalk.robot_1_0.models import (
 from alibabacloud_tea_util import models as util_models
 
 from corepkg.runtime.logging import get_logger
-from corepkg.runtime.peer import BotInstanceRegistry
 
 logger = get_logger(__name__)
 # E402: SDK 边界——dingtalk_token 导入放在 logger 之后，确保 token 初始化失败时能记录日志
 from adapters.messaging.dingtalk_token import DingtalkToken   # ruff: ignore[module-import-not-at-top-of-file]
-
-# 全局 BotInstance 注册表，用于 DingtalkStreamSource 注入 DingtalkStreamClient
-# （由 corepkg.runtime.peer.BotInstanceRegistry 单例提供）
-
-# 钉钉消息内容长度上限
-_MAX_CONTENT_LENGTH: int = 2048
 
 
 def _file_kind(path: str) -> str:
@@ -134,8 +125,7 @@ class _BotInstance:
                 raise ValueError(msg)
         self._token = DingtalkToken(app_key=app_key, app_secret=app_secret)
         self._session = requests.Session()
-        # 访问 _sdk_config 是必要的,因为 SDK 需要此配置对象
-        self._robot_client = RobotClient(self._token._sdk_config)
+        self._robot_client = RobotClient(self._token.sdk_config)
         # 卡片 SDK 客户端（懒加载）
         self._card_client: Any = None
         # DingtalkStream 客户端引用（用于 CardReplier 发送卡片）
@@ -143,9 +133,7 @@ class _BotInstance:
         # Ding 频率限制状态
         self._ding_sent_count: int = 0
         self._ding_window_start: float = 0.0
-
-        # 注册到全局注册表（供 DingtalkStreamSource 查找并注入）
-        BotInstanceRegistry.instance().register(self)
+        self._stopped: bool = False
 
     def _resolve_window(self, window: str | None) -> str:
         """将 window 解析为可路由的标识.
@@ -164,6 +152,11 @@ class _BotInstance:
             KeyError: window 无法解析到任何已知通道.
         """
         chosen = window if window is not None else self._default_window
+
+        # 空字符串: 无预配置窗口且无显式 window, 无法路由
+        if not chosen:
+            msg = f"bot={self.name} 无可用的会话窗口 (window 为空且 default_window 未配置)"
+            raise KeyError(msg)
 
         # 复合编码 (session:url|prefix:conv_id): 直接透传
         if chosen.startswith("session:"):
@@ -248,57 +241,13 @@ class _BotInstance:
         PR-18:_session = requests.Session() 在 __init__ 创建,若 App.stop 不显式关闭,
         进程退出前会一直挂着,造成资源泄漏 + 连接不释放.
         """
+        if self._stopped:
+            return
+        self._stopped = True
         try:
             self._session.close()
         except Exception as exc:
             logger.debug("bot=%s session close 异常 | %s", self.name, exc)
-
-    async def send_text_and_get_key(
-        self,
-        content: str,
-        *,
-        window: str | None = None,
-    ) -> str | None:
-        """发送文本并返回 process_query_key (仅群聊 SDK 通道有效).
-
-        用于已读状态查询: 先发消息拿 key, 再调 query_read_status.
-        sessionWebhook/webhook/私聊不返回 key (协议限制), 返回 None.
-
-        Args:
-            content: 消息内容 (超长自动截断).
-            window: 目标窗口.
-
-        Returns:
-            str | None: process_query_key.
-        """
-        text = content[:_MAX_CONTENT_LENGTH] if len(content) > _MAX_CONTENT_LENGTH else content
-        return await asyncio.to_thread(self._send_text_for_key_sync, text, window)
-
-    def _send_text_for_key_sync(self, content: str, window: str | None) -> str | None:
-        """send_text_and_get_key 的同步实现."""
-        try:
-            resolved = self._resolve_window(window)
-        except KeyError:
-            logger.warning("send_text_for_key 无法解析 window=%r | bot=%s", window, self.name)
-            return None
-        channel, conv_id, fb_ch, fb_id = self._parse_window(resolved)
-        open_id: str | None = None
-        if channel == "org_group":
-            open_id = conv_id
-        elif channel == "session" and fb_ch == "org_group" and fb_id:
-            open_id = fb_id
-        elif channel == "webhook":
-            open_id = self._windows.get(conv_id)
-        if open_id is None:
-            logger.warning(
-                "send_text_for_key: 通道 %r 不支持已读查询 | bot=%s", channel, self.name,
-            )
-            return None
-        return self._org_group_send_with_key(
-            open_id, "sampleText", json.dumps({"content": content}),
-        )
-
-    # -- 内部 ---------------------------------------------------------------
 
     def _upload_file(self, path: str, kind: str) -> str | None:
         """上传文件到钉钉媒体接口.
@@ -486,6 +435,6 @@ class _BotInstance:
 
 
 # Backward-compat: 顶层模块 import _BotInstance 时可从 _base 拿到.
-# _MAX_CONTENT_LENGTH / _file_kind 是内部工具 (被 _text.py 显式 import),
+# _file_kind 是内部工具 (被 _text.py 显式 import),
 # 不应出现在 __all__ 里, 收紧避免内部符号泄漏.
 __all__ = ["_BotInstance"]

@@ -1,17 +1,14 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""Platform crosscutting — 横切关注点(trace / pillar / router / plugin)..
+"""Platform crosscutting — 横切关注点(trace / pillar / router / plugin).
 
-包含 Protocol + 默认实现 + WorkflowPillar(saga 入口).
+包含 Protocol + 默认实现.
 
 布局:
 |- pillar.py — 所有 Pillar Protocol + Container 组合根
-|- trace_store.py — 默认 TracePillar 实现(进程内 JSONL 落盘)
-|- router.py — IntentClassifier Protocol + RegexClassifier (LLMRouterStub 已删除)
-|- plugin.py — PluginManifest + load_plugin / install_plugin
-|- pillars/ — 具体的 pillar 实现(topic_router / rate_limit / otel_trace)
+|- router.py — IntentClassifier Protocol + RegexClassifier
+|- pillars/ — 具体的 pillar 实现(topic_router / rate_limit / token_bucket)
 """
 
-# 横切关注点,各自从子模块导入,这里只汇总对外公开符号
 from corepkg.crosscutting.pillar import (
     AuditPillar,
     AutoInjectable,
@@ -22,43 +19,28 @@ from corepkg.crosscutting.pillar import (
     TracePillar,
     WorkflowPillar,
 )
-
-# pillars/ 中的默认实现
-from corepkg.crosscutting.pillars.otel_trace import OTelTracePillar
 from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
-from corepkg.crosscutting.plugin import (
-    PluginManifest,
-    install_plugin,
-    load_plugin,
-)
+from corepkg.crosscutting.pillars.token_bucket import TokenBucketRateLimiter
+from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar as _DefaultTopicRouter
 from corepkg.crosscutting.router import (
     ClassifierFn,
     IntentClassifier,
     RegexClassifier,
 )
-from corepkg.crosscutting.trace_store import DispatchTrace, TraceStore
 
 __all__ = [
     "AuditPillar",
     "AutoInjectable",
     "ClassifierFn",
     "Container",
-    # 追踪
-    "DispatchTrace",
     "GuardPillar",
-    # 路由器
     "IntentClassifier",
-    # Pillar Protocol + 容器
-    "OTelTracePillar",
-    # 插件
     "PillarContext",
-    "PluginManifest",
     "RegexClassifier",
     "SlidingWindowRateLimiter",
+    "TokenBucketRateLimiter",
     "TopicRouterPillar",
     "TracePillar",
-    "TraceStore",
     "WorkflowPillar",
-    "install_plugin",
-    "load_plugin",
+    "_DefaultTopicRouter",
 ]

@@ -23,6 +23,9 @@ from alibabacloud_dingtalk.oauth2_1_0.client import (  # ruff: ignore[module-imp
 from alibabacloud_tea_openapi import (  # ruff: ignore[module-import-not-at-top-of-file]
     models as open_api_models,
 )
+from alibabacloud_tea_openapi.exceptions import (  # ruff: ignore[module-import-not-at-top-of-file]
+    ClientException,
+)
 
 
 class DingtalkToken:
@@ -39,6 +42,11 @@ class DingtalkToken:
         self._sdk_config.protocol = "https"
         self._sdk_config.region_id = "central"
         self._oauth_client = OAuth2Client(self._sdk_config)
+
+    @property
+    def sdk_config(self) -> open_api_models.Config:
+        """公开的 SDK 配置对象, 供 BotInstance 创建 RobotClient 等客户端."""
+        return self._sdk_config
 
     @property
     def access_token(self) -> str:
@@ -65,6 +73,13 @@ class DingtalkToken:
                     app_secret=self._app_secret,
                 )
                 resp = self._oauth_client.get_access_token(req)
+            except ClientException:
+                # 客户端错误（无效 app_key/app_secret 等），重试无意义
+                logger.exception(
+                    "DingtalkToken 认证失败 (ClientException) | app_key=%s",
+                    self._app_key,
+                )
+                raise
             except Exception:
                 if attempt < max_retries:
                     time.sleep(base_delay * (2 ** (attempt - 1)))

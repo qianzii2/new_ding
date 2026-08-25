@@ -1,83 +1,113 @@
 # Copyright (c) 2026 new_ding contributors. SPDX-License-Identifier: Apache-2.0
-"""入口:启动 App..
+"""入口: 启动 DingApp.
 
 用法::
 
-    python -m main --config configs/app.yaml
-    # 或
-    python main.py --config configs/app.yaml
+    python main.py [--config configs/app.yaml]
+
+配置优先级: 环境变量 > YAML 文件 > 默认值
+
+环境变量:
+    DING_APP_KEY       — 全局 app_key 覆盖
+    DING_APP_SECRET    — 全局 app_secret 覆盖
+    DING_ROBOT_CODE    — 全局 robot_code 覆盖
 """
 
 from __future__ import annotations
 
-import argparse
-import importlib
+import os
 import sys
-from pathlib import Path
 
 import anyio
 
-from corepkg.runtime.logging import get_logger
+from ding_app import DingApp
+from adapters.messaging import BotInstance, DingtalkStreamSource
+
+# 从代码中注册 handler（规则在装饰器中定义，不写 YAML）
+from my_handlers import order_query, order_help, order_issue, order_submit_handler
 
 
-def _parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        prog="new_ding",
-        description="Unified event bus (new_ding)",
-    )
-    parser.add_argument(
-        "--config",
-        default="configs/app.yaml",
-        help="YAML config path (default: configs/app.yaml)",
-    )
-    return parser.parse_args(argv)
-
-
-def main(argv: list[str] | None = None) -> None:
+def main() -> None:
     """Main entry point."""
-    args = _parse_args(sys.argv[1:] if argv is None else argv)
+    app = DingApp()
 
-    # Start logger; level can be overridden via APP_LOG_LEVEL
-    logger = get_logger("main")
+    # ---- 尝试加载 YAML 配置 ----
+    config_path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
+        "DING_CONFIG_PATH", "configs/app.yaml",
+    )
+
+    peers_loaded = False
+    sources_loaded = False
 
     try:
-        _run_app(args.config)
-    except KeyboardInterrupt:
-        logger.info("Received KeyboardInterrupt, exiting")
-    except FileNotFoundError as exc:
-        logger.critical("Startup failed | %s", exc)
-        sys.exit(2)
+        from configs.loader import load_config
+
+        cfg = load_config(config_path)
+        for peer_cfg in cfg.peers:
+            app.register_peer(
+                BotInstance(
+                    name=peer_cfg.name,
+                    app_key=peer_cfg.app_key,
+                    app_secret=peer_cfg.app_secret,
+                    robot_code=peer_cfg.robot_code,
+                    conversation_windows=peer_cfg.conversation_windows,
+                    webhooks=peer_cfg.webhooks,
+                )
+            )
+        peers_loaded = bool(cfg.peers)
+
+        for src_cfg in cfg.sources:
+            app.register_source(
+                DingtalkStreamSource(
+                    name=src_cfg.name,
+                    app_key=src_cfg.app_key,
+                    app_secret=src_cfg.app_secret,
+                )
+            )
+        sources_loaded = bool(cfg.sources)
+
+    except FileNotFoundError:
+        print(f"[WARN] 配置文件不存在: {config_path}，使用代码注册")
     except Exception as exc:
-        logger.critical(
-            "App startup failed | %s: %s",
-            type(exc).__name__,
-            exc,
-            exc_info=True,
+        print(f"[WARN] 配置加载失败: {exc}，使用代码注册")
+
+    # ---- 回退：YAML 未加载时使用代码注册 ----
+    if not peers_loaded:
+        app_key = os.environ.get("DING_APP_KEY", "")
+        app_secret = os.environ.get("DING_APP_SECRET", "")
+        robot_code = os.environ.get("DING_ROBOT_CODE", "")
+        if not app_key or not app_secret or not robot_code:
+            msg = (
+                "缺少必要环境变量: DING_APP_KEY, DING_APP_SECRET, DING_ROBOT_CODE。"
+                "请设置环境变量或提供 configs/app.yaml 配置文件。"
+            )
+            raise RuntimeError(msg)
+        app.register_peer(
+            BotInstance(
+                name="order_bot",
+                app_key=app_key,
+                app_secret=app_secret,
+                robot_code=robot_code,
+                conversation_windows={"default": "oc_xxxxxxxx"},
+                webhooks={"default": "https://oapi.dingtalk.com/robot/send?access_token=xxxxxx"},
+            )
         )
-        raise
 
+    if not sources_loaded:
+        app.register_source(
+            DingtalkStreamSource(
+                name="order_bot",
+                app_key=os.environ.get("DING_APP_KEY", "YOUR_APP_KEY"),
+                app_secret=os.environ.get("DING_APP_SECRET", "YOUR_APP_SECRET"),
+            )
+        )
 
-def _run_app(config_path_str: str) -> None:
-    """运行应用.
+    # ---- 注册 Handlers（规则在 @handler 装饰器中定义）----
+    app.register_handler(order_query)
+    app.register_handler(order_help)
+    app.register_handler(order_issue)
+    app.register_handler(order_submit_handler)
 
-    使用 anyio 作为事件循环抽象（默认 asyncio 后端），未来可切换 trio。
-
-    Args:
-        config_path_str: 配置文件路径字符串.
-
-    Raises:
-        FileNotFoundError: 如果配置文件不存在.
-    """
-    app_module = importlib.import_module("app")
-
-    config_path = Path(config_path_str)
-    if not config_path.exists():
-        example = config_path.with_suffix(f"{config_path.suffix}.example")
-        msg = f"Config file not found: {config_path}"
-        if example.exists():
-            msg += f"\nSee example: {example}"
-        raise FileNotFoundError(msg)
-    app = app_module.App.from_yaml(str(config_path))
     anyio.run(app.run)
 
 
