@@ -27,7 +27,6 @@ else:
     def _new_id() -> str:
         return uuid.uuid4().hex[:12]
 
-# 保持 ``from core.envelope import replace`` (旧 dataclass 接口) 可用.
 replace = _structs.replace
 
 

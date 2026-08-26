@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import anyio
+import asyncio
 
 from corepkg.crosscutting.pillar import Container
 from corepkg.runtime.event import EventBus
@@ -57,6 +57,10 @@ class DingApp:
         use_rate_limit: bool = True,
         rate_limit_max_per_minute: int = 30,
     ) -> None:
+        if hop_limit <= 0:
+            raise ValueError(f"hop_limit must be > 0, got {hop_limit}")
+        if rate_limit_max_per_minute <= 0:
+            raise ValueError(f"rate_limit_max_per_minute must be > 0, got {rate_limit_max_per_minute}")
         self.hop_limit = hop_limit
         self.bus = EventBus()
         self.container = Container(bus=self.bus)
@@ -109,8 +113,8 @@ class DingApp:
         # 等待所有 source 停止 (或外部取消)
         try:
             while not self._stopped:
-                await anyio.sleep(1)
-        except anyio.get_cancelled_exc_class():
+                await asyncio.sleep(1)
+        except asyncio.CancelledError:
             pass
         finally:
             await self.stop()
@@ -130,9 +134,10 @@ class DingApp:
         # guard 检查
         guard = self.container.guard
         if guard is not None:
-            ok, reason = guard.check(env)
+            ok, reason = await guard.check(env)
             if not ok:
-                logger.warning("guard rejected | trace_id=%s | reason=%s", env.trace_id, reason)
+                source_info = f"{env.source.kind.value}:{env.source.name}" if env.source else "unknown"
+                logger.warning("guard rejected | trace_id=%s | reason=%s | source=%s", env.trace_id, reason, source_info)
                 return
 
         # 收集 intents

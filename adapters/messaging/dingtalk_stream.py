@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-import threading
 import time
 from typing import Any, override
 
@@ -48,41 +47,27 @@ class DingtalkStreamSource(Source):
         self._app_secret = app_secret
         self._shutdown_timeout = shutdown_timeout
         self._queue: asyncio.Queue[dict[str, Any]] | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
         self._consumer_task: asyncio.Task[None] | None = None
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._client_task: asyncio.Task[None] | None = None
         self._client: Any = None
         # 卡片回调处理器注册表
         self._card_callback_registry: dict[str, Any] = {}
 
     @override
     async def start(self, dispatch: DispatchFn) -> None:
-        self._queue = asyncio.Queue(maxsize=1024)  # asyncio.Queue 在 Python 3.8+ 线程安全
-        self._loop = asyncio.get_running_loop()
+        self._queue = asyncio.Queue(maxsize=1024)
         self._consumer_task = asyncio.create_task(self._consume(dispatch))
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._run_client,
-            daemon=True,
-            name=f"DingtalkStream-{self.name}",
-        )
-        self._thread.start()
+        self._client_task = asyncio.create_task(self._run_client())
 
     async def _consume(self, dispatch: DispatchFn) -> None:
-        """消费队列消息.
-
-        Raises:
-            RuntimeError: 如果在 start() 前调用.
-        """
         if self._queue is None:
             msg = "_consume called before start()"
             raise RuntimeError(msg)
-        while not self._stop_event.is_set():
+        while True:
             try:
-                raw = await asyncio.wait_for(self._queue.get(), timeout=0.1)
-            except TimeoutError:
-                continue
+                raw = await self._queue.get()
+            except asyncio.CancelledError:
+                break
 
             # 检查是否为卡片回调消息
             callback_route_key = raw.get("callbackRouteKey", "")
@@ -203,125 +188,76 @@ class DingtalkStreamSource(Source):
             reply_to=reply_to,
         )
 
-    def _run_client(self) -> None:
-        """在独立线程跑 DingTalkStreamClient."""
+    async def _run_client(self) -> None:
+        """异步运行 DingTalkStreamClient，可被 CancelledError 中断."""
         try:
             credential = dingtalk_stream.Credential(self._app_key, self._app_secret)
             client = dingtalk_stream.DingTalkStreamClient(credential)
         except Exception:
             logger.exception("DingtalkStream %s 初始化异常", self.name)
-            self._stop_event.set()
             return
         self._client = client
-        loop = self._loop
         queue = self._queue
-        if loop is None or queue is None:
+        if queue is None:
             return
 
+        adapter = _StreamAdapter(self.name, queue)
+        client.register_callback_handler(
+            dingtalk_stream.chatbot.ChatbotMessage.TOPIC,
+            adapter,
+        )
         try:
-            adapter = CallbackAdapter(self.name, loop, queue, self._stop_event)
-            client.register_callback_handler(
-                dingtalk_stream.chatbot.ChatbotMessage.TOPIC,
-                adapter,
-            )
-            client.start_forever()
+            await client.start()
+        except asyncio.CancelledError:
+            pass
         except Exception:
-            logger.exception("DingtalkStream %s 线程异常", self.name)
-            self._stop_event.set()
+            logger.exception("DingtalkStream %s 连接异常", self.name)
 
     @override
     async def stop(self) -> None:
-        self._stop_event.set()
+        if self._client_task is not None:
+            self._client_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                await asyncio.wait_for(self._client_task, timeout=self._shutdown_timeout)
+            self._client_task = None
         if self._consumer_task is not None:
             self._consumer_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._consumer_task
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                await asyncio.wait_for(self._consumer_task, timeout=self._shutdown_timeout)
             self._consumer_task = None
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=self._shutdown_timeout)
-            if self._thread.is_alive():
-                logger.warning(
-                    "DingtalkStream %s 线程未在 %.1fs 内退出 | 可能残留",
-                    self.name,
-                    self._shutdown_timeout,
-                )
-        self._thread = None
         self._client = None
         self._queue = None
-        self._loop = None
 
 
-class CallbackAdapter(CallbackHandler):
-    """dingtalk_stream SDK callback adapter.
-
-    SDK 调用 process(payload) 返回 (status, message),我们把 payload
-    投到 asyncio Queue 让消费者的协程构造 Envelope.
-    """
+class _StreamAdapter(CallbackHandler):
+    """SDK 回调适配器 — 同事件循环，无需线程安全机制."""
 
     def __init__(
         self,
         bot_name: str,
-        loop: asyncio.AbstractEventLoop,
         queue: asyncio.Queue[dict[str, Any]] | None,
-        stop_event: threading.Event,
     ) -> None:
         super().__init__()
         self._bot_name = bot_name
-        self._loop = loop
         self._queue = queue
-        self._stop_event = stop_event
 
     @override
-    async def process(self, message: Any) -> tuple[int, str]:  # type: ignore[bad-override]
-        """处理钉钉回调消息.
-
-        Args:
-            message: 回调消息.
-
-        Returns:
-            tuple[int, str]: (status_code, message) 元组.
-        """
+    async def process(self, message: Any) -> tuple[int, str]:
         payload = message
-        try:
-            ack_ok = dingtalk_stream.AckMessage.STATUS_OK, "OK"
-            ack_bad = dingtalk_stream.AckMessage.STATUS_SYSTEM_EXCEPTION, "internal error"
-        except (AttributeError, ImportError):
-            ack_ok = (200, "OK")
-            ack_bad = (500, "internal error")
-
-        if self._stop_event.is_set() or self._queue is None or self._loop is None:
-            return ack_bad
         data = getattr(payload, "data", None)
         if not isinstance(data, dict):
-            return ack_bad
+            return (500, "internal error")
 
-        msg_time: float | None = None
-        create_at = data.get("createAt", 0)
-        ts = int(create_at) if create_at else 0
-        if ts > 0:
-            # 时间戳单位检测：与当前时间比较推断单位，避免位数假设随年份变化
-            now = time.time()
-            if ts > now * 1000:          # 毫秒级
-                msg_time = ts / 1000
-            elif ts > now * 100:         # 秒级（10位或11位，2038年后安全）
-                msg_time = float(ts)
-            elif ts > now / 10:          # 微秒级
-                msg_time = ts / 1_000_000
-            else:                         # 纳秒级
-                msg_time = ts / 1_000_000_000
+        msg_time = _parse_msg_time(data.get("createAt", 0))
         if msg_time is not None and time.time() - msg_time > _MSG_DELAY_THRESHOLD:
-            return ack_bad
+            return (500, "internal error")
 
-        try:
-            self._loop.call_soon_threadsafe(self._queue.put_nowait, dict(data))
-        except RuntimeError as exc:
-            logger.warning(
-                "CallbackAdapter[%s] 投递队列失败,事件循环可能已关闭 | %s",
-                self._bot_name,
-                exc,
-            )
-            return ack_bad
-        return ack_ok
+        if self._queue is not None:
+            try:
+                self._queue.put_nowait(dict(data))
+            except asyncio.QueueFull:
+                return (500, "internal error")
+        return (200, "OK")
 
 
 def _msg_kind(s: str) -> MsgKind:
@@ -329,6 +265,21 @@ def _msg_kind(s: str) -> MsgKind:
         return MsgKind(s)
     except ValueError:
         return MsgKind.UNKNOWN
+
+
+def _parse_msg_time(create_at: int) -> float | None:
+    """解析消息时间戳，与当前时间比较推断单位."""
+    ts = int(create_at) if create_at else 0
+    if ts <= 0:
+        return None
+    now = time.time()
+    if ts > now * 1000:
+        return ts / 1000
+    if ts > now * 100:
+        return float(ts)
+    if ts > now / 10:
+        return ts / 1_000_000
+    return ts / 1_000_000_000
 
 
 __all__ = ["DingtalkStreamSource"]

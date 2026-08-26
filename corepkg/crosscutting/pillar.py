@@ -107,7 +107,7 @@ class GuardPillar(Protocol):
             避免 isinstance 检查具体实现类型.
     """
 
-    def check(self, env: Envelope) -> tuple[bool, str | None]:
+    async def check(self, env: Envelope) -> tuple[bool, str | None]:
         """判断 envelope 是否允许通过, reason 在拒绝时提供原因."""
         ...
 

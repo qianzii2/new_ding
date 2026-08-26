@@ -101,7 +101,9 @@ class _TextCapabilityMixin:
             return False
 
         if len(content) > 2048:
+            original_len = len(content)
             content = content[:2048]
+            logger.warning("bot=%s send_text 内容被截断 | 原始长度=%d | 截断到2048", self.name, original_len)
 
         channel, conv_id, fb_ch, fb_id = self._parse_window(resolved)
 

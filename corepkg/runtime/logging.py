@@ -26,6 +26,7 @@ from typing import Literal, override
 from .trace import current_trace_id
 
 _LOCK = threading.Lock()
+_RUNTIME_LOCK = threading.Lock()  # set_level / get_logger 初始化锁
 
 _LOG_FORMAT = (
     "%(asctime)s [%(levelname)s] [%(threadName)s] "
@@ -118,7 +119,7 @@ _LogCategory = Literal["main", "dispatch", "handler", "saga", "sender"]
 _CATEGORY_ROUTES: list[tuple[str, _LogCategory]] = [
     # 精确前缀 (越长越靠前，做最长前缀匹配)
     ("corepkg.orchestration.saga", "saga"),
-    ("saga", "saga"),  # 简短名称兼容 (原 substring 匹配行为); 被 test_logging_advanced 锚定, 勿删
+    ("saga", "saga"),
     ("corepkg.runtime.sender", "sender"),
     ("corepkg.runtime.peer", "sender"),
     ("adapters.messaging", "sender"),
@@ -342,15 +343,16 @@ def set_level(name: str, level: str) -> None:
         level: 日志级别 (DEBUG/INFO/WARNING/ERROR/CRITICAL)
     """
     parsed_level = _parse_level(level)
-    _RUNTIME_LEVELS[name.lower()] = parsed_level
+    with _RUNTIME_LOCK:
+        _RUNTIME_LEVELS[name.lower()] = parsed_level
 
-    # 更新所有已存在的 logger 的 level
-    root = logging.getLogger()
-    for logger in list(root.manager.loggerDict.values()):
-        if isinstance(logger, logging.Logger):
-            logger_name = logger.name.lower()
-            if logger_name == name.lower() or logger_name.startswith(f"{name.lower()}."):
-                logger.setLevel(parsed_level)
+        # 更新所有已存在的 logger 的 level
+        root = logging.getLogger()
+        for logger in list(root.manager.loggerDict.values()):
+            if isinstance(logger, logging.Logger):
+                logger_name = logger.name.lower()
+                if logger_name == name.lower() or logger_name.startswith(f"{name.lower()}."):
+                    logger.setLevel(parsed_level)
 
 
 def get_level(name: str) -> int:
@@ -393,12 +395,13 @@ def _apply_runtime_level(logger: logging.Logger) -> None:
     优先级: 运行时 set_level > 模块级 env 覆盖.
     """
     lowered = logger.name.lower()
-    # 运行时覆盖 (最长前缀优先)
-    best_runtime: tuple[int, int] | None = None
-    for name, level in _RUNTIME_LEVELS.items():
-        if lowered == name or lowered.startswith(f"{name}."):
-            if best_runtime is None or len(name) > best_runtime[0]:
-                best_runtime = (len(name), level)
+    with _RUNTIME_LOCK:
+        # 运行时覆盖 (最长前缀优先)
+        best_runtime: tuple[int, int] | None = None
+        for name, level in _RUNTIME_LEVELS.items():
+            if lowered == name or lowered.startswith(f"{name}."):
+                if best_runtime is None or len(name) > best_runtime[0]:
+                    best_runtime = (len(name), level)
     if best_runtime is not None:
         logger.setLevel(best_runtime[1])
         return

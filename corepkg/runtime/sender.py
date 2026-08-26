@@ -21,6 +21,7 @@ from corepkg.contracts.intent import (
     stamp_intent,
 )
 from corepkg.runtime.capabilities import has_capability
+from corepkg.runtime.events import MessageDelivered
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.ports import (
     AICapability,
@@ -236,7 +237,7 @@ async def apply_intents(
         default_targets: Intent.target 为 None 时兜底目标序列.
         circuit_breakers: 每个 peer 的熔断器注册表.
         retry_config: 重试配置, 默认 3 次指数退避.
-        bus: EventBus 实例; 若提供, audit_log Intent 会发布 AuditLogRaised 事件.
+        bus: 可选 EventBus, 用于发布 MessageDelivered 事件.
     """
     if not intents:
         return SendResult()
@@ -247,6 +248,9 @@ async def apply_intents(
     # 按 target_name 分组
     groups: dict[str, tuple[str, list[Intent]]] = {}
     for intent in intents:
+        # audit_log/raise_command 等非发送类 Intent 无需 target
+        if intent.kind == "audit_log":
+            continue
         name = intent.target.name if intent.target else (default_targets[0].name if default_targets else None)
         if name is None:
             logger.warning("Intent 无 target, 被跳过 | kind=%s", intent.kind)
@@ -270,9 +274,22 @@ async def apply_intents(
                 merged = merged.merge(
                     SendResult(failed=1, errors={target_name: error}, deliveries=(delivery,)),
                 )
+                if bus is not None:
+                    try:
+                        bus.dispatch(MessageDelivered(
+                            target_kind=idx.target.kind if idx.target else "unknown",
+                            target_name=idx.target.name if idx.target else target_name,
+                            intent_kind=idx.kind,
+                            intent_id=idx.env_id,
+                            success=False,
+                            error=error,
+                            trace_id=idx.trace_id,
+                        ))
+                    except Exception as exc2:
+                        logger.warning("MessageDelivered 发布失败 | %s: %s", type(exc2).__name__, exc2)
             continue
 
-        breaker = breakers.get_or_create(target_name)
+        breaker = await breakers.get_or_create(target_name)
 
         for intent in group_intents:
             try:
@@ -296,6 +313,20 @@ async def apply_intents(
                 merged = merged.merge(
                     SendResult(failed=1, errors=err, deliveries=(delivery,)),
                 )
+            # 发布 MessageDelivered 事件
+            if bus is not None:
+                try:
+                    bus.dispatch(MessageDelivered(
+                        target_kind=intent.target.kind if intent.target else "unknown",
+                        target_name=intent.target.name if intent.target else target_name,
+                        intent_kind=intent.kind,
+                        intent_id=intent.env_id,
+                        success=delivery.success,
+                        error=delivery.error,
+                        trace_id=intent.trace_id,
+                    ))
+                except Exception as exc:
+                    logger.warning("MessageDelivered 发布失败 | %s: %s", type(exc).__name__, exc)
 
     return merged
 
@@ -317,7 +348,7 @@ def _cap_guard(capability: type) -> Any:
         if not has_capability(peer, capability):
             return DeliveryResult(
                 intent=intent, success=False,
-                error=f"peer 不支持 {intent.kind}",
+                error=f"peer {getattr(peer, 'name', '?')} 不支持 {intent.kind} (缺少 {capability.__name__})",
             )
         return None
 
@@ -325,6 +356,10 @@ def _cap_guard(capability: type) -> Any:
 
 
 # 基础发送 — 无需 capability 检查
+async def _handle_audit_log(peer: Any, intent: Intent) -> DeliveryResult:
+    """审计日志 — 非发送类 Intent，由 AuditLogRaised 事件处理（当前未实现），此处为显式 no-op."""
+    return DeliveryResult(intent=intent, success=True)
+
 async def _handle_send_text(peer: Any, intent: Intent) -> DeliveryResult:
     ok = await peer.send_text(intent.text, at=intent.at, is_at_all=intent.is_at_all)
     return DeliveryResult(intent=intent, success=bool(ok))
@@ -479,6 +514,8 @@ async def _handle_download_file(peer: Any, intent: Intent) -> DeliveryResult:
 # ---- 构建 dispatch table ----
 
 _INTENT_HANDLERS: dict[str, Any] = {
+    # 非发送类 (无 capability 检查)
+    "audit_log": _handle_audit_log,
     # 基础发送 (无 capability 检查)
     "send_text": _handle_send_text,
     "send_image": _handle_send_image,

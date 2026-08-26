@@ -27,131 +27,134 @@ class TestGenerationFence:
     """Generation Fence: 防止旧 worker 误操作."""
 
     @staticmethod
-    def test_claim_allocates_unique_generation() -> None:
+    async def test_claim_allocates_unique_generation() -> None:
         cache = _make_cache()
-        assert cache.claim("k1")
-        assert cache.claim("k2")
+        assert await cache.claim("k1")
+        assert await cache.claim("k2")
         assert "k1" in cache
         assert "k2" in cache
 
     @staticmethod
-    def test_duplicate_claim_rejected() -> None:
+    async def test_duplicate_claim_rejected() -> None:
         cache = _make_cache()
-        assert cache.claim("shared")
-        assert not cache.claim("shared"), "重复 claim 应返回 False"
+        assert await cache.claim("shared")
+        assert not await cache.claim("shared"), "重复 claim 应返回 False"
 
     @staticmethod
-    def test_complete_marks_done() -> None:
+    async def test_complete_marks_done() -> None:
         cache = _make_cache()
-        assert cache.claim("task")
-        cache.complete("task")
-        assert not cache.claim("task"), "completed key 不应再 claim"
+        assert await cache.claim("task")
+        await cache.complete("task")
+        assert not await cache.claim("task"), "completed key 不应再 claim"
 
     @staticmethod
-    def test_release_allows_reclaim() -> None:
+    async def test_release_allows_reclaim() -> None:
         cache = _make_cache()
-        assert cache.claim("task")
-        cache.release("task")
-        assert cache.claim("task"), "release 后应可重新 claim"
+        assert await cache.claim("task")
+        await cache.release("task")
+        assert await cache.claim("task"), "release 后应可重新 claim"
 
     @staticmethod
-    def test_complete_nonexistent_noop() -> None:
+    async def test_complete_nonexistent_noop() -> None:
         cache = _make_cache()
-        cache.complete("ghost")
+        await cache.complete("ghost")
 
     @staticmethod
-    def test_release_nonexistent_noop() -> None:
+    async def test_release_nonexistent_noop() -> None:
         cache = _make_cache()
-        cache.release("ghost")
+        await cache.release("ghost")
 
     @staticmethod
-    def test_complete_after_release_noop() -> None:
+    async def test_complete_after_release_noop() -> None:
         cache = _make_cache()
-        cache.claim("k")
-        cache.release("k")
-        cache.complete("k")
+        await cache.claim("k")
+        await cache.release("k")
+        await cache.complete("k")
 
     @staticmethod
-    def test_release_after_complete_noop() -> None:
+    async def test_release_after_complete_noop() -> None:
         cache = _make_cache()
-        cache.claim("k")
-        cache.complete("k")
-        cache.release("k")
+        await cache.claim("k")
+        await cache.complete("k")
+        await cache.release("k")
 
     @staticmethod
-    def test_generation_fence_release_then_reclaim() -> None:
+    async def test_generation_fence_release_then_reclaim() -> None:
         """release 后新 claim 获得新 generation, 旧 generation 的 complete 无效."""
         cache = _make_cache()
-        assert cache.claim("k")  # gen=1
-        cache.release("k")       # gen=1 被清除
-        assert cache.claim("k")  # gen=2 新 claim 成功
-        cache.complete("k")      # gen=2 正常完成
-        assert not cache.claim("k"), "completed 后不应再 claim"
+        assert await cache.claim("k")  # gen=1
+        await cache.release("k")       # gen=1 被清除
+        assert await cache.claim("k")  # gen=2 新 claim 成功
+        await cache.complete("k")      # gen=2 正常完成
+        assert not await cache.claim("k"), "completed 后不应再 claim"
 
     @staticmethod
-    def test_generation_fence_complete_then_release_noop() -> None:
+    async def test_generation_fence_complete_then_release_noop() -> None:
         """complete 后 release 是 noop, 不影响已完成状态."""
         cache = _make_cache()
-        assert cache.claim("k")
-        cache.complete("k")
-        cache.release("k")  # 已完成状态不受 release 影响
-        assert not cache.claim("k"), "completed 后 release 不应允许重新 claim"
+        assert await cache.claim("k")
+        await cache.complete("k")
+        await cache.release("k")  # 已完成状态不受 release 影响
+        assert not await cache.claim("k"), "completed 后 release 不应允许重新 claim"
 
 
 class TestStateChain:
     """状态验证链: 每步操作后验证状态."""
 
     @staticmethod
-    def test_claim_complete_claim_chain() -> None:
+    async def test_claim_complete_claim_chain() -> None:
         cache = _make_cache()
-        assert cache.claim("order-001"), "第一次 claim 应成功"
+        assert await cache.claim("order-001"), "第一次 claim 应成功"
         assert "order-001" in cache
-        cache.complete("order-001")
-        assert not cache.claim("order-001"), "completed 后 claim 应失败"
+        await cache.complete("order-001")
+        assert not await cache.claim("order-001"), "completed 后 claim 应失败"
 
     @staticmethod
-    def test_claim_release_claim_chain() -> None:
+    async def test_claim_release_claim_chain() -> None:
         cache = _make_cache()
-        assert cache.claim("msg-1")
+        assert await cache.claim("msg-1")
         assert "msg-1" in cache
-        cache.release("msg-1")
+        await cache.release("msg-1")
         assert "msg-1" not in cache
-        assert cache.claim("msg-1"), "release 后应可重新 claim"
+        assert await cache.claim("msg-1"), "release 后应可重新 claim"
 
     @staticmethod
-    def test_independent_keys() -> None:
+    async def test_independent_keys() -> None:
         cache = _make_cache()
-        assert cache.claim("a")
-        assert cache.claim("b")
-        cache.complete("b")
-        assert not cache.claim("b"), "completed key 不应再 claim"
-        assert cache.claim("d"), "新 key 应可 claim"
+        assert await cache.claim("a")
+        assert await cache.claim("b")
+        await cache.complete("b")
+        assert not await cache.claim("b"), "completed key 不应再 claim"
+        assert await cache.claim("d"), "新 key 应可 claim"
 
 
 class TestBoundaryValues:
     """边界值."""
 
     @staticmethod
-    def test_empty_key() -> None:
-        assert _make_cache().claim("")
+    async def test_empty_key() -> None:
+        assert await _make_cache().claim("")
 
     @staticmethod
-    def test_long_key() -> None:
-        assert _make_cache().claim("k" * 1000)
+    async def test_long_key() -> None:
+        assert await _make_cache().claim("k" * 1000)
 
     @staticmethod
-    def test_special_chars_key() -> None:
-        assert _make_cache().claim("key:with/special&chars=value?query")
+    async def test_special_chars_key() -> None:
+        assert await _make_cache().claim("key:with/special&chars=value?query")
 
     @staticmethod
-    def test_unicode_key() -> None:
-        assert _make_cache().claim("订单-12345-中文")
+    async def test_unicode_key() -> None:
+        assert await _make_cache().claim("订单-12345-中文")
 
     @staticmethod
-    def test_small_capacity() -> None:
+    async def test_small_capacity() -> None:
         cache = _make_cache(max_size=3)
-        for i in range(5):
-            assert cache.claim(f"k{i}")
+        for i in range(3):
+            assert await cache.claim(f"k{i}"), f"k{i} 应可 claim"
+        # 超出容量应拒绝
+        assert not await cache.claim("k3"), "超容量应拒绝"
+        assert not await cache.claim("k4"), "超容量应拒绝"
 
 
 class TestConcurrency:
@@ -163,7 +166,7 @@ class TestConcurrency:
         results: list[bool] = []
 
         async def _claim() -> None:
-            results.append(cache.claim("contended"))
+            results.append(await cache.claim("contended"))
 
         await asyncio.gather(*[_claim() for _ in range(16)])
         winners = sum(1 for r in results if r)
@@ -175,7 +178,7 @@ class TestConcurrency:
         results: list[bool] = []
 
         async def _claim(i: int) -> None:
-            results.append(cache.claim(f"key_{i}"))
+            results.append(await cache.claim(f"key_{i}"))
 
         await asyncio.gather(*[_claim(i) for i in range(20)])
         assert all(results), "不同 key 应全部 claim 成功"
@@ -183,12 +186,12 @@ class TestConcurrency:
     @staticmethod
     async def test_concurrent_release_reclaim() -> None:
         cache = _make_cache()
-        assert cache.claim("shared")
-        cache.release("shared")
+        assert await cache.claim("shared")
+        await cache.release("shared")
         results: list[bool] = []
 
         async def _reclaim() -> None:
-            results.append(cache.claim("shared"))
+            results.append(await cache.claim("shared"))
 
         await asyncio.gather(*[_reclaim() for _ in range(8)])
         winners = sum(1 for r in results if r)
@@ -199,28 +202,27 @@ class TestTTLExpiry:
     """TTL 过期回收."""
 
     @staticmethod
-    def test_ttl_expired_allows_reclaim() -> None:
+    async def test_ttl_expired_allows_reclaim() -> None:
         """TTL 过期后 key 可被重新 claim."""
-        import time
         cache = _make_cache(ttl_s=0)  # TTL=0: 立即过期
-        assert cache.claim("k"), "首次 claim 应成功"
-        cache.complete("k")
+        assert await cache.claim("k"), "首次 claim 应成功"
+        await cache.complete("k")
         # TTL=0: 条目已过期, 新 claim 应成功
-        assert cache.claim("k"), "TTL 过期后应可重新 claim"
+        assert await cache.claim("k"), "TTL 过期后应可重新 claim"
 
     @staticmethod
-    def test_ttl_not_expired_blocks_reclaim() -> None:
+    async def test_ttl_not_expired_blocks_reclaim() -> None:
         """TTL 未过期时已完成的 key 不可重新 claim."""
         cache = _make_cache(ttl_s=3600)  # TTL=1小时
-        assert cache.claim("k")
-        cache.complete("k")
-        assert not cache.claim("k"), "TTL 未过期不应重新 claim"
+        assert await cache.claim("k")
+        await cache.complete("k")
+        assert not await cache.claim("k"), "TTL 未过期不应重新 claim"
 
     @staticmethod
-    def test_ttl_expired_processing_becomes_claimable() -> None:
+    async def test_ttl_expired_processing_becomes_claimable() -> None:
         """TTL 过期后 processing 状态的 key 可被新 claim."""
         cache = _make_cache(ttl_s=0)  # TTL=0: 立即过期
-        assert cache.claim("k")
+        assert await cache.claim("k")
         # 不 complete, 保持 processing 状态
         # TTL=0: 条目已过期, 新 claim 应成功
-        assert cache.claim("k"), "TTL 过期后 processing 状态应可被覆盖"
+        assert await cache.claim("k"), "TTL 过期后 processing 状态应可被覆盖"

@@ -27,7 +27,7 @@ from corepkg.runtime.idempotency import (
 from corepkg.runtime.ids import new_envelope_id, new_trace_id
 from corepkg.runtime.logging import get_logger
 from corepkg.runtime.matching import HOP_LIMIT, HandlerGroup
-from corepkg.runtime.ports import CoreChannel, EventStream
+from corepkg.runtime.ports import CoreChannel
 from corepkg.runtime.resilience import (
     CircuitBreaker,
     CircuitBreakerConfig,
@@ -63,7 +63,6 @@ __all__ = [
     "CoreChannel",
     "DispatchFn",
     "EventBus",
-    "EventStream",
     "HandlerFailed",
     "HandlerGroup",
     "HandlerOutcome",

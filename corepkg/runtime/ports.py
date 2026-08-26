@@ -17,9 +17,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
-    from corepkg.contracts.envelope import Envelope
     from corepkg.contracts.intent import ReadStatusResult
 
 
@@ -322,28 +319,6 @@ class EmotionCapability(Protocol):
         ...
 
 
-# ============================================================
-# EventStream
-# ============================================================
-
-
-class EventStream(Protocol):
-    """事件流抽象. Source / Stream 类必须满足此 Protocol."""
-
-    name: str
-
-    async def start(
-        self,
-        on_event: Callable[[Envelope], Awaitable[None]],
-    ) -> None:
-        """开始事件流, 收到事件调用 on_event."""
-        ...
-
-    async def stop(self) -> None:
-        """停止事件流."""
-        ...
-
-
 __all__ = [
     "AICapability",
     "BatchCapability",
@@ -352,7 +327,6 @@ __all__ = [
     "DingCapability",
     "DownloadCapability",
     "EmotionCapability",
-    "EventStream",
     "GroupCapability",
     "PluginCapability",
     "QueryCapability",

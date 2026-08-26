@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import anyio
+import asyncio
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -17,7 +17,7 @@ _RANDOM = random.SystemRandom()
 
 
 class _CircuitState:
-    """熔断器状态对象, 兼容旧 Rust API 的 .state 属性."""
+    """熔断器状态对象."""
     __slots__ = ("state",)
 
     def __init__(self, state: str) -> None:
@@ -34,7 +34,7 @@ class CircuitBreaker:
 
     __slots__ = ("_name", "_failure_threshold", "_success_threshold", "_recovery_timeout",
                  "_half_open_limit", "_failure_count", "_success_count", "_state",
-                 "_last_failure_time", "_half_open_probes")
+                 "_last_failure_time", "_half_open_probes", "_lock")
 
     def __init__(
         self,
@@ -62,6 +62,7 @@ class CircuitBreaker:
         self._state = "CLOSED"
         self._last_failure_time = 0.0
         self._half_open_probes = 0
+        self._lock = asyncio.Lock()
 
     @property
     def name(self) -> str:
@@ -69,55 +70,60 @@ class CircuitBreaker:
 
     async def can_proceed(self) -> bool:
         """检查是否可以继续执行请求."""
-        if self._state == "OPEN":
-            if time.time() - self._last_failure_time >= self._recovery_timeout:
-                self._state = "HALF_OPEN"
-                self._half_open_probes = 0
-        # HALF_OPEN: 允许有限探测请求
-        if self._state == "HALF_OPEN":
-            if self._half_open_probes < self._half_open_limit:
-                self._half_open_probes += 1
-                return True
-            return False
-        return self._state == "CLOSED"
+        async with self._lock:
+            if self._state == "OPEN":
+                if time.time() - self._last_failure_time >= self._recovery_timeout:
+                    self._state = "HALF_OPEN"
+                    self._half_open_probes = 0
+            # HALF_OPEN: 允许有限探测请求
+            if self._state == "HALF_OPEN":
+                if self._half_open_probes < self._half_open_limit:
+                    self._half_open_probes += 1
+                    return True
+                return False
+            return self._state == "CLOSED"
 
     async def record_success(self) -> None:
         """记录成功."""
-        if self._state == "HALF_OPEN":
-            self._success_count += 1
-            if self._success_count >= self._success_threshold:
-                self._state = "CLOSED"
-                self._failure_count = 0
-                self._success_count = 0
-        elif self._state == "CLOSED":
-            self._failure_count = max(0, self._failure_count - 1)
+        async with self._lock:
+            if self._state == "HALF_OPEN":
+                self._success_count += 1
+                if self._success_count >= self._success_threshold:
+                    self._state = "CLOSED"
+                    self._failure_count = 0
+                    self._success_count = 0
+            elif self._state == "CLOSED":
+                self._failure_count = max(0, self._failure_count - 1)
 
     async def record_failure(self) -> None:
         """记录失败."""
-        self._last_failure_time = time.time()
-        if self._state == "HALF_OPEN":
-            self._state = "OPEN"
-            self._success_count = 0
-        elif self._state == "CLOSED":
-            self._failure_count += 1
-            if self._failure_count >= self._failure_threshold:
+        async with self._lock:
+            self._last_failure_time = time.time()
+            if self._state == "HALF_OPEN":
                 self._state = "OPEN"
+                self._success_count = 0
+            elif self._state == "CLOSED":
+                self._failure_count += 1
+                if self._failure_count >= self._failure_threshold:
+                    self._state = "OPEN"
 
     async def get_state(self) -> _CircuitState:
         """获取熔断器状态."""
-        return _CircuitState(self._state)
+        async with self._lock:
+            return _CircuitState(self._state)
 
     async def reset(self) -> None:
         """重置熔断器."""
-        self._state = "CLOSED"
-        self._failure_count = 0
-        self._success_count = 0
+        async with self._lock:
+            self._state = "CLOSED"
+            self._failure_count = 0
+            self._success_count = 0
 
 
 class CircuitBreakerRegistry:
     """熔断器注册表."""
 
-    __slots__ = ("_config", "_breakers")
+    __slots__ = ("_config", "_breakers", "_lock")
 
     def __init__(
         self,
@@ -132,17 +138,20 @@ class CircuitBreakerRegistry:
             "recovery_timeout_secs": recovery_timeout_secs,
         }
         self._breakers: dict[str, CircuitBreaker] = {}
+        self._lock = asyncio.Lock()
 
-    def get_or_create(self, name: str) -> CircuitBreaker:
+    async def get_or_create(self, name: str) -> CircuitBreaker:
         """按名称获取或创建熔断器."""
-        if name not in self._breakers:
-            self._breakers[name] = CircuitBreaker(name=name, **self._config)
-        return self._breakers[name]
+        async with self._lock:
+            if name not in self._breakers:
+                self._breakers[name] = CircuitBreaker(name=name, **self._config)
+            return self._breakers[name]
 
     async def reset(self, name: str | None = None) -> None:
         """重置单个或全部熔断器."""
         if name is None:
-            self._breakers.clear()
+            async with self._lock:
+                self._breakers.clear()
             return
         breaker = self._breakers.get(name)
         if breaker is not None:
@@ -224,7 +233,7 @@ async def with_retry[T](
             if attempt >= cfg.max_attempts - 1:
                 raise
             delay = cfg.calculate_delay(attempt)
-            await anyio.sleep(delay)
+            await asyncio.sleep(delay)
         else:
             if circuit_breaker:
                 await circuit_breaker.record_success()

@@ -208,20 +208,20 @@ class _BotInstance:
         # 复合编码: session:url|prefix:conv_id
         if resolved.startswith("session:"):
             parts = resolved.split("|", 1)
-            url = parts[0][8:]
+            url = parts[0].split(":", 1)[1]  # 去掉 "session:" 前缀
             fb_ch, fb_id = None, None
             if len(parts) > 1:
                 fb = parts[1]
                 if fb.startswith("cid:"):
-                    fb_ch, fb_id = "org_group", fb[4:]
+                    fb_ch, fb_id = "org_group", fb.split(":", 1)[1]
                 elif fb.startswith("p2p:"):
-                    fb_ch, fb_id = "private", fb[4:]
+                    fb_ch, fb_id = "private", fb.split(":", 1)[1]
             return ("session", url, fb_ch, fb_id)
 
         if resolved.startswith("cid:"):
-            return ("org_group", resolved[4:], None, None)
+            return ("org_group", resolved.split(":", 1)[1], None, None)
         if resolved.startswith("p2p:"):
-            return ("private", resolved[4:], None, None)
+            return ("private", resolved.split(":", 1)[1], None, None)
         if resolved.startswith("oc_"):
             return ("private", resolved, None, None)
         return ("webhook", resolved, None, None)
@@ -248,6 +248,14 @@ class _BotInstance:
             self._session.close()
         except Exception as exc:
             logger.debug("bot=%s session close 异常 | %s", self.name, exc)
+        # 关闭 SDK 客户端（释放连接池）
+        for client_attr in ("_robot_client", "_card_client"):
+            client = getattr(self, client_attr, None)
+            if client is not None and hasattr(client, "close"):
+                try:
+                    client.close()
+                except Exception as exc:
+                    logger.debug("bot=%s %s close 异常 | %s", self.name, client_attr, exc)
 
     def _upload_file(self, path: str, kind: str) -> str | None:
         """上传文件到钉钉媒体接口.
@@ -262,9 +270,9 @@ class _BotInstance:
         url = "https://oapi.dingtalk.com/media/upload"
         body = {"type": kind}
         try:
-            params = {"access_token": self._token.access_token}
             with pathlib.Path(path).open("rb") as f:
                 files = {"media": f}
+                params = {"access_token": self._token.access_token}
                 resp = self._session.post(url, data=body, files=files, params=params, timeout=30)
             resp.raise_for_status()
         except FileNotFoundError:

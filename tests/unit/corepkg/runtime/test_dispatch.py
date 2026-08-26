@@ -25,7 +25,6 @@ from corepkg.contracts.intent import (
     send_ding,
     send_card,
     audit_log,
-    raise_command,
     query_read_status,
     recall_message,
     update_card,
@@ -549,7 +548,7 @@ class TestFullDispatch:
 
 
 class TestNonSendIntents:
-    """非发送类 Intent (audit_log / raise_command)."""
+    """非发送类 Intent (audit_log)."""
 
     @pytest.mark.asyncio
     async def test_audit_log_returns_success(self, full_peer: _FullCapPeer) -> None:
@@ -557,14 +556,6 @@ class TestNonSendIntents:
         result = await _send_one(full_peer, intent)
         assert result.success
         # 反向断言: 不应调用 peer 方法
-        assert len(full_peer.calls) == 0
-
-    @pytest.mark.asyncio
-    async def test_raise_command_returns_success(self, full_peer: _FullCapPeer) -> None:
-        cmd = type("FakeCmd", (), {"kind": "cancel_order"})()
-        intent = raise_command(cmd)
-        result = await _send_one(full_peer, intent)
-        assert result.success
         assert len(full_peer.calls) == 0
 
     @pytest.mark.asyncio

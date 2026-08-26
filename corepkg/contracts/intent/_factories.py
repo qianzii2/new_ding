@@ -12,7 +12,6 @@ from typing import Any
 from ._base import Target
 from ._internal import (
     AuditLogIntent,
-    RaiseCommandIntent,
 )
 from .ai_plugin import (
     ClearRobotPluginIntent,
@@ -112,7 +111,7 @@ def send_file(
     )
 
 
-# ----- internal (audit_log/raise_command) -----
+# ----- internal (audit_log) -----
 
 
 def audit_log(
@@ -128,21 +127,6 @@ def audit_log(
         trace_id=trace_id,
         env_id=env_id,
         payload=payload,
-    )
-
-
-def raise_command(
-    cmd: Any,
-    *,
-    trace_id: str = "",
-    env_id: str = "",
-) -> RaiseCommandIntent:
-    """构造 raise_command 意图."""
-    return RaiseCommandIntent(
-        kind="raise_command",
-        trace_id=trace_id,
-        env_id=env_id,
-        payload={"command": cmd},
     )
 
 
@@ -740,7 +724,6 @@ __all__ = [
     "query_ding_read_status",
     "query_read_status",
     "query_robot_plugin",
-    "raise_command",
     "recall_ding",
     "recall_emotion",
     "recall_message",

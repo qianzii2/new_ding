@@ -9,7 +9,7 @@ from __future__ import annotations
 import bisect
 from typing import TYPE_CHECKING, Any
 
-import anyio
+import asyncio
 
 from corepkg.contracts.intent import Intent, stamp_intent
 
@@ -41,7 +41,7 @@ class HandlerGroup:
     """handler 注册表, 提供 dispatch 与 collect_intents 两种调度模式.
 
     - ``collect_intents``: App 生产路径, 返回 ``list[Intent]``.
-    - ``dispatch``: 历史 API, 返回 ``list[HandlerOutcome]``.
+    - ``dispatch``: 返回 ``list[HandlerOutcome]`` (诊断/测试 API).
     两者共用同一套 Rule.matches() 匹配逻辑.
 
     Args:
@@ -131,9 +131,9 @@ class HandlerGroup:
                         env.type,
                     )
 
-            async with anyio.create_task_group() as tg:
+            async with asyncio.TaskGroup() as tg:
                 for i, (s, m) in enumerate(non_block_matches):
-                    tg.start_soon(_invoke_one, i, s, m)
+                    tg.create_task(_invoke_one(i, s, m))
 
             for (spec, _m), res in zip(non_block_matches, results, strict=False):
                 if res is not None:
@@ -190,14 +190,16 @@ class HandlerGroup:
     def _match_spec(spec: HandlerSpec, env: Envelope) -> Any:
         """用 Python Rule 匹配一个 spec.
 
-        返回 re.Match 或 None.
-        一次遍历完成所有规则匹配并缓存结果，避免重复计算。
+        返回第一个规则的 re.Match，或 None.
+        一次遍历完成所有规则匹配，返回首个 match（保留捕获组）。
         """
         match = None
         for rule in spec.rules:
-            match = rule.matches(env)
-            if match is None:
+            m = rule.matches(env)
+            if m is None:
                 return None
+            if match is None:
+                match = m
         return match
 
     async def _handle_regular(
@@ -227,13 +229,16 @@ class HandlerGroup:
         except Exception as exc:
             logger.exception("handler 异常 | name=%s | type=%s", spec.name, env.type)
             if self._bus is not None:
-                self._bus.dispatch(
-                    HandlerFailed(
-                        handler_name=spec.name,
-                        error=f"{type(exc).__name__}: {exc}",
-                        trace_id=env.trace_id,
-                    ),
-                )
+                try:
+                    self._bus.dispatch(
+                        HandlerFailed(
+                            handler_name=spec.name,
+                            error=f"{type(exc).__name__}: {exc}",
+                            trace_id=env.trace_id,
+                        ),
+                    )
+                except Exception as dispatch_exc:
+                    logger.warning("HandlerFailed 发布失败 | %s: %s", type(dispatch_exc).__name__, dispatch_exc)
             return []
         return self._collect_intents_from_result(result, env, spec, sender)
 

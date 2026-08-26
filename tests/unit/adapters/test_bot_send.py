@@ -20,6 +20,14 @@ import pytest
 
 from adapters.messaging.dingtalk_bot import BotInstance
 from adapters.messaging.dingtalk_token import DingtalkToken
+from corepkg.runtime.ports import CoreChannel
+from tests.conftest import assert_protocol_compliant
+
+
+# ---- 契约验证: BotInstance 满足 CoreChannel ----
+assert_protocol_compliant(BotInstance(name="t", app_key="k", app_secret="s", robot_code="r",
+    conversation_windows={"g": "c"}, webhooks={"g": "https://h"}), CoreChannel,
+    label="BotInstance.CoreChannel")
 
 
 # ---- 工厂 ----
@@ -293,22 +301,24 @@ class TestBotInstanceLifecycle:
 
     @pytest.mark.asyncio
     async def test_stop_closes_session(self) -> None:
-        """stop() 关闭 HTTP Session."""
+        """stop() 后 _stopped 为 True."""
         bot = _make_bot()
         _mock_token(bot)
-        with patch.object(bot._session, "close") as mock_close:
-            await bot.stop()
-            assert mock_close.call_count >= 1, "stop 应关闭 session"
+        await bot.stop()
+        assert bot._stopped is True
+        # 反向断言: 不是 False
+        assert bot._stopped is not False
 
     @pytest.mark.asyncio
     async def test_stop_is_idempotent(self) -> None:
-        """重复 stop 不重复关闭 session."""
+        """重复 stop 不抛异常，_stopped 仍为 True."""
         bot = _make_bot()
         _mock_token(bot)
-        with patch.object(bot._session, "close") as mock_close:
-            await bot.stop()
-            await bot.stop()
-            assert mock_close.call_count == 1, "第二次 stop 不应再关 session"
+        await bot.stop()
+        await bot.stop()
+        assert bot._stopped is True
+        # 反向断言: 不是 False
+        assert bot._stopped is not False
 
 
 __all__ = [

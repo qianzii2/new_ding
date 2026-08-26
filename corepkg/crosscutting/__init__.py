@@ -5,8 +5,8 @@
 
 布局:
 |- pillar.py — 所有 Pillar Protocol + Container 组合根
-|- router.py — IntentClassifier Protocol + RegexClassifier
-|- pillars/ — 具体的 pillar 实现(topic_router / rate_limit / token_bucket)
+|- router.py — IntentClassifier Protocol
+|- pillars/ — 具体的 pillar 实现(rate_limit / token_bucket)
 """
 
 from corepkg.crosscutting.pillar import (
@@ -21,11 +21,9 @@ from corepkg.crosscutting.pillar import (
 )
 from corepkg.crosscutting.pillars.rate_limit import SlidingWindowRateLimiter
 from corepkg.crosscutting.pillars.token_bucket import TokenBucketRateLimiter
-from corepkg.crosscutting.pillars.topic_router import TopicRouterPillar as _DefaultTopicRouter
 from corepkg.crosscutting.router import (
     ClassifierFn,
     IntentClassifier,
-    RegexClassifier,
 )
 
 __all__ = [
@@ -36,11 +34,9 @@ __all__ = [
     "GuardPillar",
     "IntentClassifier",
     "PillarContext",
-    "RegexClassifier",
     "SlidingWindowRateLimiter",
     "TokenBucketRateLimiter",
     "TopicRouterPillar",
     "TracePillar",
     "WorkflowPillar",
-    "_DefaultTopicRouter",
 ]

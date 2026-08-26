@@ -2,6 +2,7 @@
 name = "new_ding"
 version = "1.0.0"
 requires-python = "==3.12.*"
+# 异步后端: 仅支持 asyncio (EventBus 使用 asyncio.Task/asyncio.TaskGroup 原生 API)
 
 [tool.ruff]
 extend = "tools/quality/ruff.toml"

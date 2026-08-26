@@ -21,8 +21,6 @@ IntentKind = Literal[
     "send_image",
     "send_file",
     "audit_log",
-    # "remember" — 已在 v0.9 移除, 从未产生副作用 (仅计 succeeded=1), 属误导性 API
-    "raise_command",
     "send_ding",
     "send_card",
     "query_read_status",

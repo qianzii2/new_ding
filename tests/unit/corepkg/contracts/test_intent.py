@@ -21,7 +21,6 @@ from corepkg.contracts.intent import (
     SendCardIntent,
     QueryReadStatusIntent,
     AuditLogIntent,
-    RaiseCommandIntent,
     stamp_intent,
     send_text,
     send_image,
@@ -29,7 +28,6 @@ from corepkg.contracts.intent import (
     send_ding,
     send_card,
     audit_log,
-    raise_command,
     query_read_status,
 )
 from tests.conftest import (
@@ -194,18 +192,6 @@ class TestAuditLogIntent:
         """审计日志不应有 target."""
         intent = audit_log("action")
         assert_intent_no_target(intent)
-
-
-class TestRaiseCommandIntent:
-    """RaiseCommandIntent — 命令触发."""
-
-    @staticmethod
-    def test_create_with_factory() -> None:
-        cmd = type("FakeCmd", (), {"kind": "cancel_order", "order_id": "12345", "reason": "测试"})()
-        intent = raise_command(cmd)
-        assert_intent_kind(intent, "raise_command")
-        assert intent.payload is not None
-        assert "command" in intent.payload
 
 
 class TestQueryReadStatusIntent:

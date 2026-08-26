@@ -16,8 +16,6 @@ from ._base import Intent, IntentKind, Target
 from ._internal import (
     AuditLogIntent,
     AuditLogPayload,
-    RaiseCommandIntent,
-    RaiseCommandPayload,
 )
 from .send import (
     SendCardIntent,
@@ -80,7 +78,6 @@ from ._factories import (
     query_ding_read_status,
     query_read_status,
     query_robot_plugin,
-    raise_command,
     recall_ding,
     recall_emotion,
     recall_message,
@@ -103,7 +100,6 @@ if TYPE_CHECKING:
         | SendImageIntent
         | SendFileIntent
         | AuditLogIntent
-        | RaiseCommandIntent
         | SendDingIntent
         | SendCardIntent
         | QueryReadStatusIntent
@@ -170,8 +166,6 @@ __all__ = [
     "QueryDingReadStatusIntent",
     "QueryReadStatusIntent",
     "QueryRobotPluginIntent",
-    "RaiseCommandIntent",
-    "RaiseCommandPayload",
     "ReadStatusResult",
     "RecallDingIntent",
     "RecallEmotionIntent",
@@ -206,7 +200,6 @@ __all__ = [
     "query_ding_read_status",
     "query_read_status",
     "query_robot_plugin",
-    "raise_command",
     "recall_ding",
     "recall_emotion",
     "recall_message",

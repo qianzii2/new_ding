@@ -24,7 +24,6 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-import anyio
 
 from .logging import get_logger
 
@@ -63,7 +62,7 @@ class EventBus:
     TaskGroup / CancelScope 要求 ``__aenter__`` 与 ``__aexit__`` 在同一个 task
     内调用, 而 App.start()/App.stop() 可能在不同 task 触发 (信号处理器、测试),
     这里采用"宿主 task"模式: start() 时 spawn 一个宿主 task, 该 task 内部
-    ``async with anyio.create_task_group()`` 持有 task group 并等待停止信号;
+    ``async with asyncio.TaskGroup()`` 持有 task group 并等待停止信号;
     stop() 只发信号并 await 宿主 task 结束. 这样 dispatch 不绑定任何调用方 task.
 
     契约: dispatch 前必须 ``await bus.start()``, 否则抛 RuntimeError (fail-fast,
@@ -72,15 +71,15 @@ class EventBus:
 
     def __init__(self) -> None:
         self._subs: dict[type, list[Handler[Any]]] = defaultdict(list)
-        self._task_group: anyio.abc.TaskGroup | None = None
+        self._task_group: asyncio.TaskGroup | None = None
         # 注意: _host_task 类型当前绑定 asyncio.Task (非 anyio 抽象).
         # 原因: anyio 不提供裸后台任务 spawn API, 且 trio 后端的
         # TaskGroup/CancelScope 要求 __aenter__/__aexit__ 在同一 task 内,
         # 而 App.start()/App.stop() 可能跨 task (信号处理器/测试).
         # 若未来切换到 trio 后端, 需将 _host_loop 改为 trio 原生方式.
         self._host_task: asyncio.Task[None] | None = None
-        self._stop_signal: anyio.Event | None = None
-        self._ready_event: anyio.Event | None = None  # host task 就绪信号
+        self._stop_signal: asyncio.Event | None = None
+        self._ready_event: asyncio.Event | None = None  # host task 就绪信号
 
     async def start(self) -> None:
         """启动后台派发宿主 task, 供 dispatch 使用.
@@ -91,8 +90,8 @@ class EventBus:
             RuntimeError: 宿主 task 在就绪前退出 (启动失败).
         """
         if self._host_task is None:
-            self._stop_signal = anyio.Event()
-            self._ready_event = anyio.Event()
+            self._stop_signal = asyncio.Event()
+            self._ready_event = asyncio.Event()
             self._host_task = asyncio.create_task(self._host_loop())
             # 等待宿主 task 建立 task group; 用 Event 替代轮询 (anyio.sleep(0)).
             await self._ready_event.wait()
@@ -112,7 +111,7 @@ class EventBus:
         (anyio 不提供裸后台任务 spawn API).
         """
         try:
-            async with anyio.create_task_group() as tg:
+            async with asyncio.TaskGroup() as tg:
                 self._task_group = tg
                 # 通知 start() 宿主 task 已就绪
                 ready = self._ready_event
@@ -143,7 +142,7 @@ class EventBus:
         try:
             await host
         except BaseException as exc:
-            if not isinstance(exc, anyio.get_cancelled_exc_class()):
+            if not isinstance(exc, asyncio.CancelledError):
                 logger.exception("EventBus 宿主 task 退出异常")
 
     def subscribe(self, event_type: type[E], handler: Handler[E]) -> Subscription:
@@ -207,9 +206,9 @@ class EventBus:
         if not subs:
             return
         # 异常隔离: _safe 内部 try/except, 单个 subscriber 崩溃不影响其他订阅者
-        async with anyio.create_task_group() as tg:
+        async with asyncio.TaskGroup() as tg:
             for h in subs:
-                tg.start_soon(self._safe, h, event)
+                tg.create_task(self._safe(h, event))
 
     def dispatch(self, event: E) -> None:
         """fire-and-forget. 派发到后台 task group, 不等待完成.
@@ -227,7 +226,7 @@ class EventBus:
         if tg is None:
             msg = "EventBus 未 start, 无法 dispatch; 请先 await bus.start() 或改用 publish"
             raise RuntimeError(msg)
-        tg.start_soon(self.publish, event)
+        tg.create_task(self.publish(event))
 
     @staticmethod
     async def _safe(h: Handler[Any], event: E) -> None:
@@ -239,7 +238,9 @@ class EventBus:
         """
         try:
             await h(event)
-        except Exception as exc:
+        except BaseException as exc:
+            if isinstance(exc, (SystemExit, KeyboardInterrupt, asyncio.CancelledError)):
+                raise
             logger.warning(
                 "subscriber raised | type=%s | handler=%s | %s: %s",
                 type(event).__name__,

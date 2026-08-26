@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
-import threading
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, Any
 
@@ -31,7 +31,8 @@ class SlidingWindowRateLimiter:
         self._max = max_per_minute
         self._window_seconds = window_seconds
         self._buckets: dict[str, deque[float]] = defaultdict(lambda: deque())
-        self._lock = threading.Lock()
+        self._lock = asyncio.Lock()
+        self._check_count = 0  # 定期清理计数器
 
     @property
     def max_per_minute(self) -> int:
@@ -40,11 +41,10 @@ class SlidingWindowRateLimiter:
 
     @max_per_minute.setter
     def max_per_minute(self, value: int) -> None:
-        """公开写阈值."""
-        with self._lock:
-            self._max = int(value)
+        """公开写阈值（无锁，简单赋值）."""
+        self._max = int(value)
 
-    def check(
+    async def check(
         self,
         env: Envelope,
     ) -> tuple[bool, str | None]:
@@ -60,7 +60,7 @@ class SlidingWindowRateLimiter:
             return True, None
 
         key = f"{env.source.kind.value}:{env.source.name}"
-        with self._lock:
+        async with self._lock:
             bucket = self._buckets[key]
             now = time.time()
             cutoff = now - self._window_seconds
@@ -73,6 +73,12 @@ class SlidingWindowRateLimiter:
                 return False, "rate_limit"
 
             bucket.append(now)
+            # 每 100 次 check 全局清理一次空桶，防止内存泄漏
+            self._check_count += 1
+            if self._check_count % 100 == 0:
+                empty = [k for k, v in self._buckets.items() if not v]
+                for k in empty:
+                    del self._buckets[k]
         return True, None
 
     def apply_config(self, **kwargs: Any) -> None:
@@ -81,20 +87,18 @@ class SlidingWindowRateLimiter:
             self._max = kwargs["max_per_minute"]
 
     def get_usage(self, env: Envelope) -> int:
-        """获取当前使用量."""
+        """获取当前使用量（无锁，近似值）."""
         if env.source is None:
             return 0
         key = f"{env.source.kind.value}:{env.source.name}"
-        with self._lock:
-            bucket = self._buckets.get(key)
-            if bucket is None:
-                return 0
-            return len(bucket)
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            return 0
+        return len(bucket)
 
     def reset_all(self) -> None:
         """清空所有 source 的桶计数."""
-        with self._lock:
-            self._buckets.clear()
+        self._buckets.clear()
 
 
 def create_limiter(

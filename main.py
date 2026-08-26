@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import sys
 
-import anyio
+import asyncio
 
 from ding_app import DingApp
 from adapters.messaging import BotInstance, DingtalkStreamSource
@@ -108,7 +108,7 @@ def main() -> None:
     app.register_handler(order_issue)
     app.register_handler(order_submit_handler)
 
-    anyio.run(app.run)
+    asyncio.run(app.run)
 
 
 if __name__ == "__main__":

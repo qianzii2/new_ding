@@ -164,10 +164,10 @@ class TestCircuitBreakerOpen:
             success_threshold=2,
             recovery_timeout_secs=30.0,
         )
-        cb1 = registry.get_or_create("peer1")
-        cb2 = registry.get_or_create("peer1")
+        cb1 = await registry.get_or_create("peer1")
+        cb2 = await registry.get_or_create("peer1")
         assert cb1 is cb2, "同一 name 应返回同一实例"
-        cb3 = registry.get_or_create("peer2")
+        cb3 = await registry.get_or_create("peer2")
         assert cb1 is not cb3, "不同 name 应返回不同实例"
 
     @pytest.mark.asyncio
@@ -178,7 +178,7 @@ class TestCircuitBreakerOpen:
             success_threshold=2,
             recovery_timeout_secs=30.0,
         )
-        registry.get_or_create("peer1")
+        await registry.get_or_create("peer1")
         assert len(registry) == 1
         await registry.reset()
         assert len(registry) == 0

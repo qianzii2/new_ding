@@ -20,11 +20,24 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from adapters.messaging.dingtalk_stream import (
-    CallbackAdapter,
+    _StreamAdapter,
     DingtalkStreamSource,
     _msg_kind,
 )
 from corepkg.contracts.envelope import MsgKind
+from tests.conftest import assert_protocol_compliant
+
+
+# ---- 契约验证: _StreamAdapter mock payload 必须满足最小接口 ----
+class _MockPayloadProtocol:
+    """SDK 消息 payload 的最小契约."""
+    data: Any
+
+
+# 验证 MagicMock 满足契约
+_mock = MagicMock()
+_mock.data = {"createAt": 0}
+assert_protocol_compliant(_mock, _MockPayloadProtocol, label="MockPayload")
 
 
 # ---- _build_envelope 测试 ----
@@ -222,10 +235,10 @@ class TestMsgKind:
         assert _msg_kind("garbage") != MsgKind.TEXT
 
 
-# ---- CallbackAdapter 时间戳过滤 ----
+# ---- _StreamAdapter 时间戳过滤 ----
 
-class TestCallbackAdapter:
-    """CallbackAdapter.process() — 消息时间戳过滤."""
+class Test_StreamAdapter:
+    """_StreamAdapter.process() — 消息时间戳过滤."""
 
     @staticmethod
     def _make_payload(create_at: int, data: dict[str, Any] | None = None) -> Any:
@@ -237,12 +250,8 @@ class TestCallbackAdapter:
     @pytest.mark.asyncio
     async def test_recent_message_accepted(self) -> None:
         """最近的消息应被接受（ack_ok）."""
-        loop = asyncio.get_running_loop()
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-        stop_event = MagicMock()
-        stop_event.is_set.return_value = False
-
-        adapter = CallbackAdapter("bot1", loop, queue, stop_event)
+        adapter = _StreamAdapter("bot1", queue)
         now_ts = int(time.time())
         payload = self._make_payload(now_ts * 1000)  # 毫秒级时间戳
 
@@ -255,12 +264,8 @@ class TestCallbackAdapter:
     @pytest.mark.asyncio
     async def test_old_message_rejected(self) -> None:
         """>30s 前的消息应被拒绝."""
-        loop = asyncio.get_running_loop()
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-        stop_event = MagicMock()
-        stop_event.is_set.return_value = False
-
-        adapter = CallbackAdapter("bot1", loop, queue, stop_event)
+        adapter = _StreamAdapter("bot1", queue)
         old_ts = int(time.time()) - 60  # 60 秒前
         payload = self._make_payload(old_ts)  # 秒级时间戳
 
@@ -270,6 +275,6 @@ class TestCallbackAdapter:
 
 __all__ = [
     "TestBuildEnvelope",
-    "TestCallbackAdapter",
+    "Test_StreamAdapter",
     "TestMsgKind",
 ]

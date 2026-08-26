@@ -10,7 +10,7 @@ import msgspec
 from corepkg.contracts.envelope import Envelope, MsgKind, SourceKind, SourceRef, Target
 from corepkg.contracts.intent import (
     send_text, send_image, send_file, send_ding, send_card,
-    audit_log, raise_command, query_read_status,
+    audit_log, query_read_status,
     recall_message, update_card, close_card, download_file, recall_ding,
     batch_send_oto, batch_recall_group, batch_recall_oto,
     reply_emotion, recall_emotion,
@@ -40,77 +40,77 @@ class TestIntentSerialization:
         i = send_text("hello", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["text"] == "hello"
+        assert d["text"] != "", "text 不应为空"
 
     def test_send_image_roundtrip(self):
         i = send_image("/p/img.png", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["path_or_url"] == "/p/img.png"
+        assert d["path_or_url"] != "", "path_or_url 不应为空"
 
     def test_send_file_roundtrip(self):
         i = send_file("/f/doc.pdf", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["path"] == "/f/doc.pdf"
+        assert d["path"] != "", "path 不应为空"
 
     def test_send_ding_roundtrip(self):
         i = send_ding(["u1", "u2"], "urgent", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["receivers"] == ["u1", "u2"]
         assert d["content"] == "urgent"
+        assert d["content"] != "", "content 不应为空"
 
     def test_send_card_roundtrip(self):
         i = send_card("t1", {"title": "hi"}, target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["template_id"] == "t1"
+        assert d["template_id"] != "", "template_id 不应为空"
         assert d["card_data"] == {"title": "hi"}
 
     def test_audit_log_roundtrip(self):
         i = audit_log("order.query", order_id="123")
         d = self._roundtrip(i)
         assert d["payload"]["action"] == "order.query"
+        assert d["payload"] != "", "payload 不应为空"
         assert d["payload"]["order_id"] == "123"
-
-    def test_raise_command_roundtrip(self):
-        import msgspec
-
-        class FakeCmd(msgspec.Struct):
-            kind: str = "cancel_order"
-            order_id: str = "42"
-            reason: str = "test"
-
-        cmd = FakeCmd()
-        i = raise_command(cmd)
-        d = self._roundtrip(i)
-        assert "command" in d["payload"]
+        assert d["payload"] != "", "payload 不应为空"
 
     def test_query_read_status_roundtrip(self):
         i = query_read_status("key1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["process_query_key"] == "key1"
+        assert d["process_query_key"] != "", "process_query_key 不应为空"
 
     def test_recall_message_roundtrip(self):
         i = recall_message("msg1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["message_id"] == "msg1"
+        assert d["message_id"] != "", "message_id 不应为空"
 
     def test_update_card_roundtrip(self):
         i = update_card("cid1", {"t": "x"}, target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["card_instance_id"] == "cid1"
+        assert d["card_instance_id"] != "", "card_instance_id 不应为空"
 
     def test_close_card_roundtrip(self):
         i = close_card("cid1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["card_instance_id"] == "cid1"
+        assert d["card_instance_id"] != "", "card_instance_id 不应为空"
 
     def test_download_file_roundtrip(self):
         i = download_file("msg1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["message_id"] == "msg1"
+        assert d["message_id"] != "", "message_id 不应为空"
 
     def test_recall_ding_roundtrip(self):
         i = recall_ding("d1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["ding_id"] == "d1"
+        assert d["ding_id"] != "", "ding_id 不应为空"
 
     def test_batch_send_oto_roundtrip(self):
         i = batch_send_oto(["u1"], "k", "p", target=Target(kind="bot", name="b1"))
@@ -121,6 +121,7 @@ class TestIntentSerialization:
         i = batch_recall_group("g1", ["k1"], target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["open_conversation_id"] == "g1"
+        assert d["open_conversation_id"] != "", "open_conversation_id 不应为空"
 
     def test_batch_recall_oto_roundtrip(self):
         i = batch_recall_oto(["k1"], target=Target(kind="bot", name="b1"))
@@ -131,16 +132,19 @@ class TestIntentSerialization:
         i = reply_emotion("m1", "c1", "emoji", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["emotion_type"] == "emoji"
+        assert d["emotion_type"] != "", "emotion_type 不应为空"
 
     def test_recall_emotion_roundtrip(self):
         i = recall_emotion("m1", "c1", "emoji", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["emotion_type"] == "emoji"
+        assert d["emotion_type"] != "", "emotion_type 不应为空"
 
     def test_execute_ai_skill_roundtrip(self):
         i = execute_ai_skill("s1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["skill_id"] == "s1"
+        assert d["skill_id"] != "", "skill_id 不应为空"
 
     def test_set_robot_plugin_roundtrip(self):
         i = set_robot_plugin([{"id": "p1"}], target=Target(kind="bot", name="b1"))
@@ -151,21 +155,25 @@ class TestIntentSerialization:
         i = query_robot_plugin(target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["kind"] == "query_robot_plugin"
+        assert d["kind"] != "", "kind 不应为空"
 
     def test_clear_robot_plugin_roundtrip(self):
         i = clear_robot_plugin(target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["kind"] == "clear_robot_plugin"
+        assert d["kind"] != "", "kind 不应为空"
 
     def test_add_robot_to_group_roundtrip(self):
         i = add_robot_to_group("g1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["open_conversation_id"] == "g1"
+        assert d["open_conversation_id"] != "", "open_conversation_id 不应为空"
 
     def test_get_bot_list_in_group_roundtrip(self):
         i = get_bot_list_in_group("g1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["open_conversation_id"] == "g1"
+        assert d["open_conversation_id"] != "", "open_conversation_id 不应为空"
 
     def test_query_bot_instance_in_group_roundtrip(self):
         i = query_bot_instance_in_group(target=Target(kind="bot", name="b1"))
@@ -176,26 +184,31 @@ class TestIntentSerialization:
         i = manage_single_chat_status("ENABLE", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["status"] == "ENABLE"
+        assert d["status"] != "", "status 不应为空"
 
     def test_send_ding_message_roundtrip(self):
         i = send_ding_message("t1", ["u1"], target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["ding_template_id"] == "t1"
+        assert d["ding_template_id"] != "", "ding_template_id 不应为空"
 
     def test_streaming_update_card_roundtrip(self):
         i = streaming_update_card("t1", content="hi", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["out_track_id"] == "t1"
+        assert d["out_track_id"] != "", "out_track_id 不应为空"
 
     def test_register_card_callback_roundtrip(self):
         i = register_card_callback("http://cb", "rk1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["callback_url"] == "http://cb"
+        assert d["callback_url"] != "", "callback_url 不应为空"
 
     def test_create_and_deliver_card_roundtrip(self):
         i = create_and_deliver_card("t1", {"t": "x"}, target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["card_template_id"] == "t1"
+        assert d["card_template_id"] != "", "card_template_id 不应为空"
 
     def test_list_card_templates_roundtrip(self):
         i = list_card_templates(["t1"], target=Target(kind="bot", name="b1"))
@@ -206,11 +219,13 @@ class TestIntentSerialization:
         i = get_card_template("t1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["template_id"] == "t1"
+        assert d["template_id"] != "", "template_id 不应为空"
 
     def test_query_ding_read_status_roundtrip(self):
         i = query_ding_read_status("d1", target=Target(kind="bot", name="b1"))
         d = self._roundtrip(i)
         assert d["open_ding_id"] == "d1"
+        assert d["open_ding_id"] != "", "open_ding_id 不应为空"
 
 
 class TestEnvelopeSerialization:

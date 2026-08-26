@@ -276,31 +276,31 @@ class TestRegistry:
     """熔断器注册表: 参照 Resilience4j CircuitBreakerRegistryTest."""
 
     @staticmethod
-    def test_get_or_create_same_name_returns_same_instance() -> None:
+    async def test_get_or_create_same_name_returns_same_instance() -> None:
         """同一名称返回相同实例."""
         reg = CircuitBreakerRegistry(failure_threshold=3)
-        a = reg.get_or_create("svc")
-        b = reg.get_or_create("svc")
+        a = await reg.get_or_create("svc")
+        b = await reg.get_or_create("svc")
         assert a is b
 
     @staticmethod
-    def test_get_or_create_different_names_different_instances() -> None:
+    async def test_get_or_create_different_names_different_instances() -> None:
         """不同名称返回不同实例."""
         reg = CircuitBreakerRegistry()
-        a = reg.get_or_create("a")
-        b = reg.get_or_create("b")
+        a = await reg.get_or_create("a")
+        b = await reg.get_or_create("b")
         assert a is not b
 
     @staticmethod
     async def test_registry_reset_clears_all() -> None:
         """reset() 清空注册表, 新实例回到 CLOSED."""
         reg = CircuitBreakerRegistry(failure_threshold=1)
-        cb = reg.get_or_create("a")
+        cb = await reg.get_or_create("a")
         await cb.record_failure()
         await assert_cb_open(cb)
 
         await reg.reset()
-        new_cb = reg.get_or_create("a")
+        new_cb = await reg.get_or_create("a")
         await assert_cb_closed(new_cb)
 
 

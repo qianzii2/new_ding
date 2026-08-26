@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
-import threading
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -30,9 +30,10 @@ class TokenBucketRateLimiter:
         self._rate = float(rate)
         self._capacity = capacity
         self._buckets: dict[str, tuple[float, float]] = {}  # key -> (tokens, last_refill)
-        self._lock = threading.Lock()
+        self._lock = asyncio.Lock()
+        self._check_count = 0  # 定期清理计数器
 
-    def check(
+    async def check(
         self,
         env: Envelope,
     ) -> tuple[bool, str | None]:
@@ -41,7 +42,7 @@ class TokenBucketRateLimiter:
             return True, None
 
         key = f"{env.source.kind.value}:{env.source.name}"
-        with self._lock:
+        async with self._lock:
             now = time.time()
 
             tokens, last_refill = self._buckets.get(key, (float(self._capacity), now))
@@ -53,24 +54,29 @@ class TokenBucketRateLimiter:
                 return False, "rate_limit"
 
             self._buckets[key] = (tokens - 1.0, now)
+            # 每 100 次 check 清理一次空闲桶（满桶或长时间未访问），防止内存泄漏
+            self._check_count += 1
+            if self._check_count % 100 == 0:
+                now_ts = time.time()
+                idle = [k for k, (t, lr) in self._buckets.items() if t >= self._capacity or (now_ts - lr) > 3600]
+                for k in idle:
+                    del self._buckets[k]
         return True, None
 
     def apply_config(self, **kwargs: Any) -> None:
-        """应用配置更新."""
-        with self._lock:
-            if "rate" in kwargs:
-                self._rate = float(kwargs["rate"])
-            if "capacity" in kwargs:
-                self._capacity = int(kwargs["capacity"])
+        """应用配置更新（无锁，简单赋值）."""
+        if "rate" in kwargs:
+            self._rate = float(kwargs["rate"])
+        if "capacity" in kwargs:
+            self._capacity = int(kwargs["capacity"])
 
     def get_usage(self, env: Envelope) -> int:
-        """获取当前使用量."""
+        """获取当前使用量（无锁，近似值）."""
         if env.source is None:
             return 0
         key = f"{env.source.kind.value}:{env.source.name}"
-        with self._lock:
-            tokens, _ = self._buckets.get(key, (float(self._capacity), 0.0))
-            return max(0, self._capacity - int(tokens))
+        tokens, _ = self._buckets.get(key, (float(self._capacity), 0.0))
+        return max(0, self._capacity - int(tokens))
 
 
 def create_limiter(
